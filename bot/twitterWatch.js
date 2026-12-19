@@ -80,6 +80,12 @@ function buildEyestalkConfig(watchConfig = config.TWITTER_WATCH || {}) {
     };
 }
 
+function compareTweetIds(a, b) {
+    const idA = BigInt(String(a || "0"));
+    const idB = BigInt(String(b || "0"));
+    return idA < idB ? -1 : idA > idB ? 1 : 0;
+}
+
 function readWatermark(store, handle, accountCount, watermarkKeyFor, watermarkKey) {
     const value = store.getMeta(watermarkKeyFor(handle));
     if (value !== null && value !== undefined && value !== "") return value;
@@ -283,14 +289,14 @@ async function runTwitterWatchRound(client, options = {}) {
 
             let fresh = [...tweets];
             if (sinceId && sinceId !== "0") {
-                fresh = fresh.filter((t) => Number(t.tweet_id) > Number(sinceId));
+                fresh = fresh.filter((t) => compareTweetIds(t.tweet_id, sinceId) > 0);
             }
-            fresh.sort((a, b) => Number(a.tweet_id) - Number(b.tweet_id));
+            fresh.sort((a, b) => compareTweetIds(a.tweet_id, b.tweet_id));
             stats.fetched += fresh.length;
 
             if (sinceId === null) {
                 const newest = tweets.reduce(
-                    (max, t) => (Number(t.tweet_id) > Number(max) ? t.tweet_id : max),
+                    (max, t) => (compareTweetIds(t.tweet_id, max) > 0 ? t.tweet_id : max),
                     "0"
                 );
                 store.setMeta(wmKey, newest);
