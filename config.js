@@ -206,7 +206,7 @@ const TWITTER_WATCH = {
     channelId: "",
     handles: [],
     intervalMs: 10 * 60 * 1000,
-    backendOrder: ["x_ssr", "fxtwitter"],
+    backendOrder: ["nitter", "x_ssr", "fxtwitter"],
     nitterBaseUrl: "",
     proxy: "",
     skipRetweets: false,
