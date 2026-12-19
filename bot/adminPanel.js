@@ -60,10 +60,11 @@ const {
     isFeatureAvailableInServer,
     isAdminUser,
     applyServerProfile,
-    getContainerColor
+    getContainerColor,
+    getTrackerRoutes
 } = require("../functions/serverConfig.js");
 const { newContainer } = require("../functions/container.js");
-const { exportConfig, importConfig } = require("../functions/configTransfer.js");
+const { exportConfig, importConfig, UPLOAD_LIMITS } = require("../functions/configTransfer.js");
 const { syncGuildCommands, COMMAND_DESCRIPTIONS } = require("./commands.js");
 const { getVersion } = require("./version.js");
 const { getBotUserAgent } = require("./name.js");
@@ -129,7 +130,8 @@ const PLACEHOLDER_WIKI_MAP = { "000000000000000000": "Wiki Name" };
 const PLACEHOLDER_DISTRIBUTION = { channelId: ["universeId"] };
 
 // setTimeout can't handle delays above 2^31-1 ms.
-const MAX_INTERVAL_MINUTES = Math.floor((2 ** 31 - 1) / 60000);
+const MAX_TIMER_MS = 2 ** 31 - 1;
+const MAX_INTERVAL_MINUTES = Math.floor(MAX_TIMER_MS / 60000);
 
 // discord caps a channel select at 25 values; every relay honours that cap.
 const MAX_CHANNEL_SELECT_VALUES = 25;
@@ -951,6 +953,19 @@ function getTrackerDisplayDistribution(guildId) {
     return foldLegacyTrackerRoutes(getTrackerConfig(guildId));
 }
 
+// the editor may only write routes this server owns (or operator routes from
+// config.js). a route imported from another server is not re-saved here.
+function getOwnedTrackerDistribution(guildId, distribution) {
+    const routes = getTrackerRoutes();
+    const owned = {};
+    for (const [channelId, universes] of Object.entries(distribution || {})) {
+        const owner = routes.get(channelId)?.ownerGuildId;
+        if (owner && owner !== String(guildId)) continue;
+        owned[channelId] = universes;
+    }
+    return owned;
+}
+
 // one entry per universe across every route, used to seed a channel that is
 // newly selected in a modal.
 function trackerUnionEntries(distribution) {
@@ -1012,8 +1027,9 @@ function formatTrackerAspect(distribution, aspect) {
             } else {
                 if ((object.updateSet ?? object.update) === false) out.updateSet = false;
                 if ((object.updatePing ?? object.ping) === false) out.updatePing = false;
-                if (object.rootPlaceOnly === true) out.rootPlaceOnly = true;
             }
+            // shown in both modals: it can be set from either one.
+            if (object.rootPlaceOnly === true) out.rootPlaceOnly = true;
             entries.set(universeId, Object.keys(out).length === 1 ? universeId : out);
         }
     }
@@ -1072,6 +1088,9 @@ function applyTrackerAspect(knownDistribution, selectedIds, entries, aspect) {
                     next.updateSet = entry.updateSet !== false;
                     next.updatePing = entry.updatePing !== false;
                 }
+                // both modals can set it, so both apply it.
+                if (entry.rootPlaceOnly === true) next.rootPlaceOnly = true;
+                else delete next.rootPlaceOnly;
                 byId.set(universeId, next);
             }
             for (const [universeId, entry] of byId) {
@@ -1314,7 +1333,7 @@ function buildModal(type, guild, { origin = "component" } = {}) {
             new LabelBuilder().setLabel("Visit milestone interval").setTextInputComponent(
                 textInput({ id: "frequency", value: String(tracker.frequency || "") })
             ),
-            new LabelBuilder().setLabel("Universes (JSON)").setDescription("\"id\" or {\"id\", visitSet, visitPing, frequency}").setTextInputComponent(
+            new LabelBuilder().setLabel("Universes (JSON)").setDescription("\"id\" or {\"id\", visitSet, visitPing, frequency, rootPlaceOnly} (rootPlaceOnly = no subplaces)").setTextInputComponent(
                 textInput({ id: "universes", value: formatTrackerAspect(distribution, "visit"), style: TextInputStyle.Paragraph })
             )
         );
@@ -1343,7 +1362,7 @@ function buildModal(type, guild, { origin = "component" } = {}) {
             new LabelBuilder().setLabel("Ping again after (hours)").setDescription("Quiet period before a single update can ping again (0 = always)").setTextInputComponent(
                 textInput({ id: "pingAfterHours", value: String(Math.round((tracker.updatePingAfterMs || 0) / 3600000)) })
             ),
-            new LabelBuilder().setLabel("Universes (JSON)").setDescription("\"id\" or {\"id\", updateSet, updatePing, rootPlaceOnly} (rootPlaceOnly = only root updates)").setTextInputComponent(
+            new LabelBuilder().setLabel("Universes (JSON)").setDescription("\"id\" or {\"id\", updateSet, updatePing, rootPlaceOnly} (rootPlaceOnly = no subplaces)").setTextInputComponent(
                 textInput({ id: "universes", value: formatTrackerAspect(distribution, "update"), style: TextInputStyle.Paragraph })
             )
         );
@@ -1828,10 +1847,11 @@ async function applyNewWikis(guildId, raw, setDefault) {
         const emojiInput = wiki.emoji !== undefined && wiki.emoji !== null ? String(wiki.emoji).trim() : "";
         const emoji = emojiInput || existing?.emoji || "";
 
-        // apiEndpoint and articlePath default to the existing values; discovery
-        // only runs when one is still missing.
-        let apiEndpoint = String(wiki.apiEndpoint || existing?.apiEndpoint || "").trim();
-        let articlePath = String(wiki.articlePath || existing?.articlePath || "").trim();
+        // apiEndpoint and articlePath default to the existing values only while
+        // the base URL is unchanged; otherwise they would point at the old host.
+        const baseChanged = !existing || existing.baseUrl !== baseUrl;
+        let apiEndpoint = String(wiki.apiEndpoint || (!baseChanged ? existing?.apiEndpoint : "") || "").trim();
+        let articlePath = String(wiki.articlePath || (!baseChanged ? existing?.articlePath : "") || "").trim();
         if (!apiEndpoint || !articlePath) {
             const discovered = await discoverWikiEndpoints(baseUrl);
             if (!discovered) {
@@ -2003,12 +2023,16 @@ async function handleAdminModal(interaction) {
             if (missing.length > 0) return denyAction(interaction, missing);
         }
 
-        // restored if discord still rejects the profile update.
+        // restored if discord still rejects the profile update, but only for
+        // fields this request wrote that a newer save hasn't replaced.
         profileRollback = {
-            name: previousProfile.name,
-            bio: previousProfile.bio,
-            pfp: previousProfile.pfp,
-            banner: previousProfile.banner
+            previous: {
+                name: previousProfile.name,
+                bio: previousProfile.bio,
+                pfp: previousProfile.pfp,
+                banner: previousProfile.banner
+            },
+            applied: { ...patch }
         };
         saveOk = setServerOverrides(guildId, patch);
         changed.push("name", "bio");
@@ -2129,6 +2153,11 @@ async function handleAdminModal(interaction) {
         const session = Number(interaction.fields.getTextInputValue("sessionTtlMinutes"));
         if ([pending, maxFile, maxTotal, session].some(value => !Number.isFinite(value) || value <= 0)) {
             errorMessage = "All upload values must be positive numbers.";
+        } else if (pending * 60000 > MAX_TIMER_MS) {
+            // storePending schedules the expiry with setTimeout.
+            errorMessage = `The pending upload expiry must be at most ${Math.floor(MAX_TIMER_MS / 60000)} minutes.`;
+        } else if (maxFile * 1024 * 1024 > UPLOAD_LIMITS.maxBytes || maxTotal * 1024 * 1024 > UPLOAD_LIMITS.maxBytes) {
+            errorMessage = `The upload size limits must be at most ${UPLOAD_LIMITS.maxBytes / (1024 * 1024)} MB.`;
         } else if (maxFile > maxTotal) {
             errorMessage = "The max file size cannot be bigger than the max total size.";
         } else {
@@ -2148,7 +2177,7 @@ async function handleAdminModal(interaction) {
         const roleId = selectedRoles?.first?.()?.id || null;
         const selectedIds = [...(selectedChannels?.keys?.() || [])];
         const tracker = getTrackerConfig(guildId);
-        const knownDistribution = getTrackerDisplayDistribution(guildId);
+        const knownDistribution = getOwnedTrackerDistribution(guildId, getTrackerDisplayDistribution(guildId));
         // the universe field is a union capped at the text input length, so an
         // untouched field must never be applied back over per-channel entries.
         const rawUniverses = interaction.fields.getTextInputValue("universes").trim();
@@ -2198,7 +2227,7 @@ async function handleAdminModal(interaction) {
         const roleId = selectedRoles?.first?.()?.id || null;
         const selectedIds = [...(selectedChannels?.keys?.() || [])];
         const tracker = getTrackerConfig(guildId);
-        const knownDistribution = getTrackerDisplayDistribution(guildId);
+        const knownDistribution = getOwnedTrackerDistribution(guildId, getTrackerDisplayDistribution(guildId));
         // same rule as the visit modal: only an edited union is applied back.
         const rawUniverses = interaction.fields.getTextInputValue("universes").trim();
         const universesEdited = trackerUniversesEdited(rawUniverses, knownDistribution, "update");
@@ -2673,8 +2702,17 @@ async function handleAdminModal(interaction) {
         } catch (error) {
             console.warn("Failed to apply server profile:", error.message);
             if (type === "profile" && profileRollback && isPermissionError(error)) {
-                // discord refused the change: restore the previous values.
-                setServerOverrides(guildId, profileRollback);
+                // discord refused the change: restore the previous values, but
+                // never overwrite a newer profile save from another request.
+                const currentProfile = getServerProfile(guildId);
+                const restore = {};
+                for (const key of ["name", "bio", "pfp", "banner"]) {
+                    if (profileRollback.applied[key] === undefined) continue;
+                    if (String(currentProfile[key] || "") !== String(profileRollback.applied[key] || "")) continue;
+                    if (String(profileRollback.previous[key] || "") === String(currentProfile[key] || "")) continue;
+                    restore[key] = profileRollback.previous[key];
+                }
+                const rollbackOk = Object.keys(restore).length === 0 || setServerOverrides(guildId, restore);
 
                 const attempted = [];
                 if (changed.includes("name")) attempted.push("nickname");
@@ -2694,8 +2732,9 @@ async function handleAdminModal(interaction) {
                     missing.length > 0
                         ? `The bot is missing: ${missing.map(label => `**${label}**`).join(", ")}.`
                         : "No profile permission looks missing, so Discord may be rate-limiting this change. Try again later.",
+                    rollbackOk ? null : "The previous profile values could not be restored, so the saved profile may not match Discord.",
                     "Configure this action again."
-                ].join("\n"));
+                ].filter(Boolean).join("\n"));
             }
             note = `Saved, but Discord rejected the profile update: ${error.message}`;
         }
@@ -2777,10 +2816,14 @@ async function handleAdminInteraction(interaction) {
         if (!hasAdminAccess(interaction)) return true;
         // acknowledge this interaction before the remote calls.
         await interaction.deferUpdate().catch(() => { });
-        if (!resetServerOverrides(interaction.guildId)) {
+        const reset = resetServerOverrides(interaction.guildId);
+        if (!reset?.committed) {
             return interaction.followUp({ content: "Could not save your settings. Please try again later.", flags: MessageFlags.Ephemeral }).then(() => true).catch(() => true);
         }
         const notes = ["Reset to config.js defaults."];
+        if (!reset.durable) {
+            notes.push("⚠️ The reset was saved, but the archive cleanup or backup failed; an older backup may restore the previous settings.");
+        }
         const syncWarning = await syncGuildCommandsOrReport(interaction.guild);
         if (syncWarning) notes.push(syncWarning);
         try {
