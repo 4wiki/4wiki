@@ -25,7 +25,8 @@ async function renderSvgPreview(url) {
     if (!sharp) return null;
     const res = await fetch(url, {
         headers: { "User-Agent": getBotUserAgent() },
-        signal: AbortSignal.timeout(8000)
+        signal: AbortSignal.timeout(8000),
+        validateDestination: true
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const body = Buffer.from(await res.arrayBuffer());
@@ -54,7 +55,9 @@ const NO_MENTIONS = { parse: [], repliedUser: false };
 function buildFileContainer(url, mime, title, wikiConfig, guildId = null) {
     const container = newContainer(guildId);
 
-    const isPictureOrVideo = mime.startsWith("image/") || mime.startsWith("video/");
+    // a media gallery cannot render SVGs: link the original file instead.
+    const isSvg = /svg/i.test(String(mime)) || /\.svg($|\?)/i.test(String(url));
+    const isPictureOrVideo = (mime.startsWith("image/") || mime.startsWith("video/")) && !isSvg;
 
     if (isPictureOrVideo) {
         const mediaGallery = new MediaGalleryBuilder();

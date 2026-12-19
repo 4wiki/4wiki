@@ -132,6 +132,8 @@ const PLACEHOLDER_DISTRIBUTION = { channelId: ["universeId"] };
 // setTimeout can't handle delays above 2^31-1 ms.
 const MAX_TIMER_MS = 2 ** 31 - 1;
 const MAX_INTERVAL_MINUTES = Math.floor(MAX_TIMER_MS / 60000);
+// offsets beyond Date's range make toISOString() throw.
+const MAX_DATE_MS = 8.64e15;
 
 // discord caps a channel select at 25 values; every relay honours that cap.
 const MAX_CHANNEL_SELECT_VALUES = 25;
@@ -2235,8 +2237,8 @@ async function handleAdminModal(interaction) {
 
         if (parsed.error) {
             errorMessage = parsed.error;
-        } else if (!(pingAfterHours >= 0)) {
-            errorMessage = "Ping-after may not be negative.";
+        } else if (!(pingAfterHours >= 0) || pingAfterHours * 3600000 > MAX_DATE_MS) {
+            errorMessage = "Ping-after must be a non-negative number of hours that still fits a date.";
         } else {
             const currentRole = getServerConfig(guildId).trackerRoleId || null;
             if (roleId && roleId !== currentRole) {

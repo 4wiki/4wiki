@@ -15,7 +15,7 @@ function setDiscordBotName(name) {
 //   "Wiki bot for Discord (<bot name>); <repository URL>"
 // don't mimic a browser UA; keep contact details (repo URL) present.
 function getBotUserAgent() {
-    return `Wiki bot for Discord (${getBotName()}); https://github.com/conecorpwiki/wikiguy`;
+    return `Wiki bot for Discord (${getBotName()}); https://github.com/4wiki/4wiki`;
 }
 
 module.exports = { getBotName, setDiscordBotName, getBotUserAgent };

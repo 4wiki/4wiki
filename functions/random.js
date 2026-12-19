@@ -42,23 +42,37 @@ async function getRandomCategoryMember(categoryTitle, wikiConfig) {
     const name = String(categoryTitle || "").trim().replace(/_/g, " ").replace(/^Category:\s*/i, "");
     if (!name) return null;
 
-    const fetchMembers = async categoryName => {
+    // picks one eligible member with reservoir sampling while following every
+    // continuation page: the sample stays uniform without keeping the category.
+    const pickMember = async categoryName => {
         // underscores keep titles with spaces exact.
         const title = `Category:${categoryName}`.replace(/ /g, "_");
-        const params = new URLSearchParams({
-            action: "query",
-            format: "json",
-            list: "categorymembers",
-            cmtitle: title,
-            cmlimit: "500",
-            cmprop: "title|type"
-        });
-        const res = await fetch(`${wikiConfig.apiEndpoint}?${params.toString()}`, { headers: { "User-Agent": getBotUserAgent() } });
-        if (!res.ok) return null;
-        await assertJsonResponse(res);
-        return ((await res.json()).query?.categorymembers || [])
-            // a subcategory would just show another category page.
-            .filter(member => member.type !== "subcat" && !/^Category:/i.test(member.title));
+        let cmcontinue = null;
+        let chosen = null;
+        let seen = 0;
+        do {
+            const params = new URLSearchParams({
+                action: "query",
+                format: "json",
+                list: "categorymembers",
+                cmtitle: title,
+                cmlimit: "500",
+                cmprop: "title|type"
+            });
+            if (cmcontinue) params.set("cmcontinue", cmcontinue);
+            const res = await fetch(`${wikiConfig.apiEndpoint}?${params.toString()}`, { headers: { "User-Agent": getBotUserAgent() } });
+            if (!res.ok) return null;
+            await assertJsonResponse(res);
+            const json = await res.json();
+            for (const member of json.query?.categorymembers || []) {
+                // a subcategory would just show another category page.
+                if (member.type === "subcat" || /^Category:/i.test(member.title)) continue;
+                seen++;
+                if (Math.random() < 1 / seen) chosen = member.title;
+            }
+            cmcontinue = json.continue?.cmcontinue || null;
+        } while (cmcontinue);
+        return chosen;
     };
 
     try {
@@ -67,9 +81,7 @@ async function getRandomCategoryMember(categoryTitle, wikiConfig) {
         // there is no safe one to pick.
         if (!category) return null;
 
-        const members = await fetchMembers(category);
-        if (!members || members.length === 0) return null;
-        return members[Math.floor(Math.random() * members.length)].title;
+        return await pickMember(category);
     } catch (err) {
         console.warn("getRandomCategoryMember failed:", err.message);
         return null;
@@ -151,8 +163,9 @@ function sameCategoryTitle(a, b) {
     return a.slice(1) === b.slice(1) && a[0].toLowerCase() === b[0].toLowerCase();
 }
 
-// the category a typed name means: any capitalisation while the name is
-// unique, but only the exact spelling once categories differ by case.
+// the category a typed name means: an exact title first, then the permitted
+// first-letter case difference, then any unique case-insensitive match. an
+// ambiguous result is rejected instead of returning the first match.
 async function resolveCategoryName(name, wikiConfig) {
     const names = await getCategoryNames(wikiConfig);
     if (names === null) {
@@ -161,12 +174,17 @@ async function resolveCategoryName(name, wikiConfig) {
         return await findCanonicalCategory(name, wikiConfig) || name;
     }
 
-    const matches = names.filter(categoryName => categoryName.toLowerCase() === name.toLowerCase());
-    if (matches.length <= 1) return matches[0] || name;
+    if (names.includes(name)) return name;
 
-    // several categories share this name up to capitalisation: only the exact
-    // spelling may be picked.
-    return matches.find(categoryName => sameCategoryTitle(categoryName, name)) || null;
+    const sameTitle = names.filter(categoryName => sameCategoryTitle(categoryName, name));
+    if (sameTitle.length === 1) return sameTitle[0];
+    if (sameTitle.length > 1) return null;
+
+    const matches = names.filter(categoryName => categoryName.toLowerCase() === name.toLowerCase());
+    if (matches.length === 1) return matches[0];
+    // several categories share this name up to capitalisation: ambiguous.
+    if (matches.length > 1) return null;
+    return name;
 }
 
 module.exports = { getRandomPage, getRandomRootPage, getRandomCategoryMember };

@@ -19,9 +19,7 @@ const WIKIS = {
 };
 
 // map a channel or category id to a wiki.
-const WIKI_MAP = {
-    "ID": "wiki-key"
-};
+const WIKI_MAP = {};
 
 // enable or disable slash commands globally. disabled commands are not
 // registered with discord. servers can turn individual commands off/on with

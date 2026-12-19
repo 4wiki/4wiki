@@ -23,6 +23,7 @@ const { findOutfit, getOutfitChoices, buildOutfitResponse } = require("../functi
 const { parsePlaceId, fetchRobloxGame, buildGameMessage, fetchUniversePlaces, fetchPlaceIcon, buildPlaceDetailsMessage } = require("../functions/robloxGame.js");
 const { handleAdminInteraction, buildModal } = require("./adminPanel.js");
 const { handleUploadInteraction } = require("./uploadfile.js");
+const { getWikiChoicesFor } = require("./commands.js");
 const {
     getServerCommandEnabled,
     isSpeedrunGameEnabled,
@@ -238,28 +239,47 @@ async function fetchWikiChoices(wikiConfig, params, listKey, isFileSearch) {
 
 async function getCategoryChoices(wikiConfig, prefix) {
     try {
-        const params = new URLSearchParams({
-            action: 'query',
-            format: 'json',
-            formatversion: '2',
-            list: 'allcategories',
-            acprefix: String(prefix || '').trim(),
-            aclimit: '25',
-            acprop: 'size'
-        });
-        const res = await fetch(`${wikiConfig.apiEndpoint}?${params.toString()}`, {
-            headers: { "User-Agent": getBotUserAgent() },
-            signal: AbortSignal.timeout(3000)
-        });
-        if (!res.ok) return [];
-        const json = await res.json();
+        const request = async acprop => {
+            const params = new URLSearchParams({
+                action: 'query',
+                format: 'json',
+                formatversion: '2',
+                list: 'allcategories',
+                acprefix: String(prefix || '').trim(),
+                aclimit: '25',
+                acprop
+            });
+            const res = await fetch(`${wikiConfig.apiEndpoint}?${params.toString()}`, {
+                headers: { "User-Agent": getBotUserAgent() },
+                signal: AbortSignal.timeout(3000)
+            });
+            if (!res.ok) return null;
+            const json = await res.json();
+            if (json.error) return null;
+            return json.query?.allcategories || [];
+        };
+
+        // page/file counts distinguish a category with only subcategories from
+        // one with members. older wikis only know the aggregate size.
+        const categories = await request('size|pages|files') ?? await request('size') ?? [];
         // older wikis return the name as `*`, some as `category`, newer as `name`.
-        return (json.query?.allcategories || [])
+        return categories
             .map(category => ({
                 name: String(category.name ?? category.category ?? category["*"] ?? ""),
-                size: category.size
+                size: category.size,
+                pages: category.pages,
+                files: category.files
             }))
-            .filter(category => category.name && category.name.length <= 100 && (category.size === undefined || Number(category.size) > 0))
+            .filter(category => {
+                if (!category.name || category.name.length > 100) return false;
+                // when the API reports page/file counts, a category holding
+                // only subcategories has none of them and is skipped.
+                if (category.pages !== undefined || category.files !== undefined) {
+                    return (Number(category.pages) || 0) + (Number(category.files) || 0) > 0;
+                }
+                // fallback for wikis that only provide the aggregate size.
+                return category.size === undefined || Number(category.size) > 0;
+            })
             .map(category => ({ name: category.name, value: category.name }));
     } catch (err) {
         console.warn("Failed to fetch categories:", err.message);
@@ -410,7 +430,8 @@ async function resolvePageImage(imageUrl, imageSvgUrl) {
     try {
         const res = await fetch(imageSvgUrl, {
             headers: { "User-Agent": getBotUserAgent() },
-            signal: AbortSignal.timeout(8000)
+            signal: AbortSignal.timeout(8000),
+            validateDestination: true
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const body = Buffer.from(await res.arrayBuffer());
@@ -570,6 +591,21 @@ function buildPageButtons(pageRequests) {
 
 function isInteractionTarget(target) {
     return Boolean(target && (target.editReply || target.followUp));
+}
+
+// /game cards are owned by the user who ran the command. when that record is
+// gone (restart, pruning) nobody may operate the card: ask for a fresh /game.
+function checkCardOwner(interaction) {
+    const authorId = botToAuthorMap.get(interaction.message?.id);
+    if (!authorId) {
+        interaction.reply({ content: "I lost track of who ran this command. Run /game again.", flags: MessageFlags.Ephemeral }).catch(() => {});
+        return false;
+    }
+    if (interaction.user.id !== authorId) {
+        interaction.reply({ content: "You don't have permission to do this action", flags: MessageFlags.Ephemeral }).catch(() => {});
+        return false;
+    }
+    return true;
 }
 
 function scheduleNotFoundDeletion(response, target) {
@@ -915,6 +951,9 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
         }
 
         const requestedPageName = String(rawPageName).trim().toLowerCase();
+        // a random redirect previews its target's content, but the link should
+        // stay on the redirect page that was picked.
+        let linkTitleOverride = null;
         // match the prefix case-insensitively but keep the category's case.
         const randomInCategory = String(rawPageName).trim().match(/^special:randomincategory\/(.+)$/i);
         if (randomInCategory) {
@@ -930,6 +969,7 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
                 return await smartReply({ content: `Unable to find a random redirect on [${getWikiDisplayName(wikiConfig)}](<${wikiConfig.baseUrl}>).`, components: [], flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
             }
             rawPageName = redirectTitle;
+            linkTitleOverride = redirectTitle;
         } else if (requestedPageName === "special:random" || requestedPageName === "special:randomrootpage") {
             const randomTitle = requestedPageName === "special:randomrootpage"
                 ? await getRandomRootPage(wikiConfig)
@@ -980,7 +1020,7 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
                 content = linkIntroductionPageName(pageData.extract, pageData.canonical, wikiConfig);
                 imageUrl = pageData.imageUrl;
                 imageSvgUrl = pageData.imageSvgUrl;
-                displayTitle = canonical;
+                displayTitle = linkTitleOverride || canonical;
             }
         }
 
@@ -1057,10 +1097,7 @@ async function handleInteraction(interaction) {
         const selectedPlaceId = interaction.values[0];
         if (!/^\d+$/.test(universeId || '') || !/^\d+$/.test(placeId || '') || !/^\d+$/.test(selectedPlaceId || '')) return;
         // only the user who ran /game may change the card.
-        const authorId = botToAuthorMap.get(interaction.message?.id);
-        if (authorId && interaction.user.id !== authorId) {
-            return interaction.reply({ content: "You don't have permission to do this action", flags: MessageFlags.Ephemeral }).catch(() => {});
-        }
+        if (!checkCardOwner(interaction)) return;
         try {
             await interaction.deferUpdate();
             const [places, iconUrl] = await Promise.all([
@@ -1082,10 +1119,7 @@ async function handleInteraction(interaction) {
         const placeId = interaction.customId.split(':')[2];
         if (!/^\d+$/.test(placeId || '')) return;
         // only the user who ran /game may change the card.
-        const authorId = botToAuthorMap.get(interaction.message?.id);
-        if (authorId && interaction.user.id !== authorId) {
-            return interaction.reply({ content: "You don't have permission to do this action", flags: MessageFlags.Ephemeral }).catch(() => {});
-        }
+        if (!checkCardOwner(interaction)) return;
         try {
             await interaction.deferUpdate();
             const game = await fetchRobloxGame(placeId);
@@ -1112,8 +1146,13 @@ async function handleInteraction(interaction) {
         // every command with a wiki option autocompletes the enabled wiki names.
         if (focused.name === 'wiki') {
             const prefix = String(focused.value || '').toLowerCase();
-            const choices = getEnabledWikiKeys(interaction.guildId)
-                .map(key => ({ name: getServerWiki(interaction.guildId, key)?.name || key, value: key }))
+            // /contribs applies the same ContributionScores filter as its
+            // command registration; other commands see every enabled wiki.
+            const wikiChoices = interaction.commandName === 'contribs'
+                ? getWikiChoicesFor(interaction.guildId, 'contribs')
+                : getEnabledWikiKeys(interaction.guildId)
+                    .map(key => ({ name: getServerWiki(interaction.guildId, key)?.name || key, value: key }));
+            const choices = wikiChoices
                 .filter(choice => choice.name.toLowerCase().includes(prefix) || choice.value.includes(prefix))
                 .slice(0, 25);
             return interaction.respond(choices).catch(() => {});

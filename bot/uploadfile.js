@@ -38,6 +38,12 @@ const MODIFICATIONS_MODAL_PREFIX = "upload:modsmodal:";
 const RENAME_MODAL_PREFIX = "upload:renamemodal:";
 const CATEGORIES_MODAL_PREFIX = "upload:catmodal:";
 
+// discord caps the attachments of an interaction response. previews are only
+// for display, so they are shrunk or dropped rather than failing the whole
+// preview (and with it the approval button). the upload keeps the original.
+const PREVIEW_MAX_FILE_BYTES = 4 * 1024 * 1024;
+const PREVIEW_MAX_TOTAL_BYTES = 8 * 1024 * 1024;
+
 const WIKI_OPTION_DESCRIPTION = "Choose the wiki to upload the files to.";
 const LICENSE_DESCRIPTION = "By default, it will use the unknown license template.";
 const SUMMARY_DESCRIPTION = "Make it concise and brief. Line breaks supported. Do not add nonsensical information or spam.";
@@ -69,9 +75,12 @@ const MODIFICATION_VALUES = new Set(MODIFICATIONS.map(o => o.value));
 
 const pendingUploads = new Map();
 const sessionCache = new Map();
+// request id -> the public loading message (or the promise for it).
 const loadingMessages = new Map();
+// request id -> expiry timer for an upload form that was never submitted.
+const formTimers = new Map();
 const titleBlacklistCache = new Map();
-// loading message id -> { userId, filename } so concurrent /upload runs don't
+// request id -> { userId, filename } so concurrent /upload runs don't
 // overwrite each other's requested filename.
 const uploadFilenames = new Map();
 
@@ -196,19 +205,24 @@ async function handleUploadCommand(interaction) {
         }
     }
 
-    const loadingMessage = await sendLoadingMessage(interaction, providedFilename);
-    if (loadingMessage && providedFilename) {
+    // generate the request id locally and open the modal first: awaiting the
+    // public message would risk Discord's 3-second acknowledgment deadline.
+    const requestId = crypto.randomUUID();
+    const loadingEntry = sendLoadingMessage(interaction, providedFilename);
+    loadingMessages.set(requestId, loadingEntry);
+    if (providedFilename) {
         if (uploadFilenames.size > 100) {
             uploadFilenames.delete(uploadFilenames.keys().next().value);
         }
-        uploadFilenames.set(loadingMessage.id, { userId: interaction.user.id, filename: providedFilename });
+        uploadFilenames.set(requestId, { userId: interaction.user.id, filename: providedFilename });
     }
+    startFormExpiry(requestId);
 
     try {
-        await interaction.showModal(buildUploadModal(loadingMessage?.id, interaction.guildId));
+        await interaction.showModal(buildUploadModal(requestId, interaction.guildId));
     } catch (err) {
         console.error("Failed to open /upload modal:", err);
-        if (loadingMessage) await loadingMessage.delete().catch(() => {});
+        clearFormRequest(requestId);
         const payload = {
             content: "Could not open the upload form. Please try again.",
             flags: MessageFlags.Ephemeral
@@ -222,22 +236,53 @@ async function handleUploadCommand(interaction) {
 }
 
 /**
- * sends the public "is uploading a file" message and remembers it by id so the
- * upload preview can edit it once the upload finishes.
+ * sends the public "is uploading a file" message. the caller associates it with
+ * the form request id so the upload preview can edit it once the upload finishes.
  */
 async function sendLoadingMessage(interaction, filename = null) {
     const files = filename ? [{ filename }] : [];
     try {
-        const message = await interaction.channel?.send({
+        return await interaction.channel?.send({
             content: formatUploadingContent(interaction.user.username, files),
             allowedMentions: { parse: [], repliedUser: false }
-        });
-        if (message) loadingMessages.set(message.id, message);
-        return message || null;
+        }) || null;
     } catch (err) {
         console.warn("Could not send the loading message:", err.message);
         return null;
     }
+}
+
+// an abandoned upload form must not leave its public message behind: the
+// request expires on its own until the modal is submitted, then the pending
+// upload takes over cleanup.
+function startFormExpiry(requestId) {
+    const timer = setTimeout(async () => {
+        formTimers.delete(requestId);
+        const entry = loadingMessages.get(requestId);
+        loadingMessages.delete(requestId);
+        uploadFilenames.delete(requestId);
+        const loadingMessage = await entry;
+        loadingMessage?.delete().catch(() => {});
+    }, getApprovalTtlMs());
+    timer.unref?.();
+    formTimers.set(requestId, timer);
+}
+
+function stopFormExpiry(requestId) {
+    const timer = formTimers.get(requestId);
+    if (timer) clearTimeout(timer);
+    formTimers.delete(requestId);
+}
+
+function clearFormRequest(requestId) {
+    stopFormExpiry(requestId);
+    const entry = loadingMessages.get(requestId);
+    loadingMessages.delete(requestId);
+    uploadFilenames.delete(requestId);
+    // don't hold up the error reply while the public message is removed.
+    Promise.resolve(entry)
+        .then(message => message?.delete())
+        .catch(() => {});
 }
 
 /**
@@ -248,7 +293,7 @@ function formatUploadingContent(username, files, verb = "is uploading a file") {
     return truncateText(`@${username} ${verb}${names ? ` ${names}` : "..."}`, 2000);
 }
 
-function buildUploadModal(loadingMessageId, guildId = null) {
+function buildUploadModal(requestId, guildId = null) {
     const enabledWikiKeys = getEnabledWikiKeys(guildId);
     const defaultWikiKey = getDefaultWikiKey(guildId);
     const catalogue = getServerWikis(guildId);
@@ -293,7 +338,7 @@ function buildUploadModal(loadingMessageId, guildId = null) {
         .setPlaceholder("What is this file?");
 
     return new ModalBuilder()
-        .setCustomId(`${UPLOAD_MODAL_PREFIX}${loadingMessageId || "0"}`)
+        .setCustomId(`${UPLOAD_MODAL_PREFIX}${requestId || "0"}`)
         .setTitle("Upload files")
         .addLabelComponents(
             new LabelBuilder()
@@ -331,9 +376,13 @@ async function handleUploadModal(interaction) {
 
     await interaction.deferReply({ flags: MessageFlags.Ephemeral }).catch(() => {});
 
-    const loadingMessageId = interaction.customId.slice(UPLOAD_MODAL_PREFIX.length);
-    const loadingMessage = loadingMessages.get(loadingMessageId) || null;
-    loadingMessages.delete(loadingMessageId);
+    // the form is submitted: the pending upload now owns the public message's
+    // cleanup, so stop the abandoned-form timer.
+    const requestId = interaction.customId.slice(UPLOAD_MODAL_PREFIX.length);
+    stopFormExpiry(requestId);
+    const loadingEntry = loadingMessages.get(requestId) || null;
+    loadingMessages.delete(requestId);
+    const loadingMessage = await loadingEntry;
 
     try {
         const wikiKey = interaction.fields.getStringSelectValues("upload:wiki")[0];
@@ -359,8 +408,8 @@ async function handleUploadModal(interaction) {
 
         const description = (interaction.fields.getTextInputValue("upload:description") || "").trim();
 
-        const filenameRecord = uploadFilenames.get(loadingMessageId);
-        uploadFilenames.delete(loadingMessageId);
+        const filenameRecord = uploadFilenames.get(requestId);
+        uploadFilenames.delete(requestId);
         const customFilename = filenameRecord && filenameRecord.userId === interaction.user.id
             ? filenameRecord.filename
             : null;
@@ -434,6 +483,7 @@ async function handleUploadModal(interaction) {
         storePending(pending);
 
         await interaction.editReply(await buildApprovalPayload(pending, extra, interaction.guildId));
+        capturePreview(pending);
     } catch (err) {
         console.error("Error preparing /upload:", err);
         const message = err instanceof UploadError
@@ -562,18 +612,23 @@ async function handleModificationsModal(interaction) {
             flags: MessageFlags.Ephemeral
         }).catch(() => {});
     }
+    if (rejectWhilePublishing(interaction, pending)) return;
 
     const values = interaction.fields.getStringSelectValues("upload:mods") || [];
-    pending.modifications = values.filter(value => MODIFICATION_VALUES.has(value));
 
+    pending.publishing = true;
     try {
+        pending.modifications = values.filter(value => MODIFICATION_VALUES.has(value));
         await interaction.update(await buildApprovalPayload(pending, { fileExists: pending.fileExists, existingFileInfo: pending.existingFileInfo }, interaction.guildId));
+        capturePreview(pending);
     } catch (err) {
         console.error("Failed to refresh upload preview after modifications:", err);
         await interaction.reply({
-            content: "Saved your image modifications, but could not refresh the preview. You can still approve the upload.",
+            content: "Saved your image modifications, but could not refresh the preview. Try again before approving.",
             flags: MessageFlags.Ephemeral
         }).catch(() => {});
+    } finally {
+        pending.publishing = false;
     }
 }
 
@@ -594,17 +649,21 @@ async function handleModsSelect(interaction) {
             flags: MessageFlags.Ephemeral
         }).catch(() => {});
     }
+    if (rejectWhilePublishing(interaction, pending)) return;
 
-    pending.modifications = (interaction.values || []).filter(value => MODIFICATION_VALUES.has(value));
-
+    pending.publishing = true;
     try {
+        pending.modifications = (interaction.values || []).filter(value => MODIFICATION_VALUES.has(value));
         await interaction.update(await buildApprovalPayload(
             pending,
             { fileExists: pending.fileExists, existingFileInfo: pending.existingFileInfo },
             interaction.guildId
         ));
+        capturePreview(pending);
     } catch (err) {
         console.error("Failed to refresh upload preview after modifications:", err);
+    } finally {
+        pending.publishing = false;
     }
 }
 
@@ -649,6 +708,7 @@ async function handleRenameModal(interaction) {
             flags: MessageFlags.Ephemeral
         }).catch(() => {});
     }
+    if (rejectWhilePublishing(interaction, pending)) return;
 
     const raw = interaction.fields.getTextInputValue("upload:rename") || "";
     const renamed = renameFiles(pending.files, raw);
@@ -660,16 +720,19 @@ async function handleRenameModal(interaction) {
         }).catch(() => {});
     }
 
-    pending.files = renamed;
-
-    await interaction.deferUpdate().catch(() => {});
-
+    pending.publishing = true;
     try {
+        pending.files = renamed;
+
+        await interaction.deferUpdate().catch(() => {});
         const extra = await refreshPendingFileState(pending);
         await interaction.editReply(await buildApprovalPayload(pending, extra, interaction.guildId));
+        capturePreview(pending);
     } catch (err) {
         console.error("Failed to refresh the preview after renaming:", err);
-        await interaction.editReply(buildNoticePayload("Renamed the files, but could not refresh the preview. You can still approve the upload.", interaction.guildId)).catch(() => {});
+        await interaction.editReply(buildNoticePayload("Renamed the files, but could not refresh the preview. The preview still shows the previous names; try the rename again.", interaction.guildId)).catch(() => {});
+    } finally {
+        pending.publishing = false;
     }
 }
 
@@ -731,18 +794,23 @@ async function handleCategoriesModal(interaction) {
             flags: MessageFlags.Ephemeral
         }).catch(() => {});
     }
+    if (rejectWhilePublishing(interaction, pending)) return;
 
     const raw = interaction.fields.getTextInputValue("upload:categories") || "";
-    pending.categories = parseCategories(raw);
 
-    await interaction.deferUpdate().catch(() => {});
-
+    pending.publishing = true;
     try {
+        pending.categories = parseCategories(raw);
+
+        await interaction.deferUpdate().catch(() => {});
         const extra = await refreshPendingFileState(pending);
         await interaction.editReply(await buildApprovalPayload(pending, extra, interaction.guildId));
+        capturePreview(pending);
     } catch (err) {
         console.error("Failed to refresh the preview after changing categories:", err);
-        await interaction.editReply(buildNoticePayload("Saved the categories, but could not refresh the preview. You can still approve the upload.", interaction.guildId)).catch(() => {});
+        await interaction.editReply(buildNoticePayload("Saved the categories, but could not refresh the preview. The preview still shows the previous categories; try again.", interaction.guildId)).catch(() => {});
+    } finally {
+        pending.publishing = false;
     }
 }
 
@@ -849,7 +917,17 @@ async function handleUploadButton(interaction) {
             }).catch(() => {});
         }
 
-        if (pending.blacklistedFiles?.size > 0) {
+        if (pending.publishing) {
+            return interaction.reply({
+                content: "An edit is still being applied. Wait for the preview to refresh, then approve.",
+                flags: MessageFlags.Ephemeral
+            }).catch(() => {});
+        }
+
+        // approve exactly the draft the current preview showed.
+        const draft = pending.preview || pending;
+
+        if (draft.blacklistedFiles?.size > 0) {
             return interaction.reply({
                 content: "One or more file names are blocked by MediaWiki:Titleblacklist. Rename them first, then approve.",
                 flags: MessageFlags.Ephemeral
@@ -879,30 +957,40 @@ async function handleUploadButton(interaction) {
             }).catch(() => {});
         }
 
+        // the command toggle can be turned off while a preview is pending; the
+        // uploads feature alone must not let an old preview write to the wiki.
+        if (!getServerCommandEnabled(interaction.guildId, "upload")) {
+            return interaction.reply({
+                content: "The /upload command has been disabled in this server. Run /upload again once it is enabled.",
+                flags: MessageFlags.Ephemeral
+            }).catch(() => {});
+        }
+
         // freeze the approved configuration for the upload worker.
-        pending.approvedWikis = Object.fromEntries(
+        const approved = { ...pending, ...draft };
+        approved.approvedWikis = Object.fromEntries(
             pending.targetWikiKeys
                 .map(key => [key, catalogue[key]])
                 .filter(([, wiki]) => wiki)
         );
-        pending.processing = true;
+        approved.processing = true;
         clearPending(pendingId);
 
         await interaction.deferUpdate().catch(() => {});
         await interaction.editReply(buildNoticePayload(
-            `Uploading ${pending.files.length} file${pending.files.length === 1 ? "" : "s"} to ${pending.targetWikiKeys.length} wiki${pending.targetWikiKeys.length === 1 ? "" : "s"}...`,
+            `Uploading ${approved.files.length} file${approved.files.length === 1 ? "" : "s"} to ${pending.targetWikiKeys.length} wiki${pending.targetWikiKeys.length === 1 ? "" : "s"}...`,
             interaction.guildId
         )).catch(() => {});
 
         // show progress on the public message too (also picks up renames).
         await pending.loadingMessage?.edit({
-            content: formatUploadingContent(pending.username, pending.files),
+            content: formatUploadingContent(approved.username, approved.files),
             allowedMentions: { parse: [], repliedUser: false }
         }).catch(() => {});
 
         try {
-            const results = await processAndUpload(pending);
-            await sendUploadResults(interaction, pending, results);
+            const results = await processAndUpload(approved);
+            await sendUploadResults(interaction, approved, results);
         } catch (err) {
             console.error("Unexpected error while uploading:", err);
             await pending.loadingMessage?.edit({
@@ -977,7 +1065,7 @@ async function buildApprovalPayload(pending, extra = {}, guildId = null) {
     ];
 
     if (fileExists) {
-        lines.push("-# ⚠️ A file with this name already exists on this wiki. Its description will be overridden and its categories kept.");
+        lines.push("-# ⚠️ A file with this name already exists on this wiki. Its description will stay unchanged and its categories are kept.");
     }
 
     const isBlocked = Boolean(pending.blacklistedFiles?.size);
@@ -1079,6 +1167,7 @@ async function buildPreviewAttachments(pending) {
     const files = [];
     const urlByFileIndex = new Map();
     if (!sharp) return { files, urlByFileIndex };
+    let totalBytes = 0;
 
     for (let index = 0; index < pending.files.length; index++) {
         const file = pending.files[index];
@@ -1105,6 +1194,20 @@ async function buildPreviewAttachments(pending) {
                 extension = ".webp";
             }
 
+            // shrink an oversized preview before giving up on it.
+            if (buffer.length > PREVIEW_MAX_FILE_BYTES) {
+                try {
+                    buffer = await sharp(buffer)
+                        .resize({ width: 800, height: 800, fit: "inside", withoutEnlargement: true })
+                        .toBuffer();
+                } catch {}
+            }
+            if (buffer.length > PREVIEW_MAX_FILE_BYTES || totalBytes + buffer.length > PREVIEW_MAX_TOTAL_BYTES) {
+                console.warn(`Skipping the preview attachment for ${file.filename}: it is too large.`);
+                continue;
+            }
+            totalBytes += buffer.length;
+
             const name = `preview-${Date.now()}-${files.length + 1}${extension}`;
             files.push({ attachment: buffer, name });
             urlByFileIndex.set(index, `attachment://${name}`);
@@ -1113,6 +1216,33 @@ async function buildPreviewAttachments(pending) {
         }
     }
     return { files, urlByFileIndex };
+}
+
+// the draft that was actually shown in the current preview. edits keep
+// changing `pending`, but approval must only use this snapshot so new file
+// names can never be combined with stale derived wikitext.
+function capturePreview(pending) {
+    pending.preview = {
+        files: pending.files.map(file => ({ ...file })),
+        modifications: [...(pending.modifications || [])],
+        categories: [...(pending.categories || [])],
+        description: pending.description,
+        license: pending.license,
+        wikitext: pending.wikitext,
+        wikitextByWiki: structuredClone(pending.wikitextByWiki || {}),
+        existingFileInfo: structuredClone(pending.existingFileInfo || {}),
+        fileExists: pending.fileExists,
+        blacklistedFiles: new Set(pending.blacklistedFiles || [])
+    };
+}
+
+function rejectWhilePublishing(interaction, pending) {
+    if (!pending.publishing) return false;
+    interaction.reply({
+        content: "An edit is still being applied. Wait for the preview to refresh, then try again.",
+        flags: MessageFlags.Ephemeral
+    }).catch(() => {});
+    return true;
 }
 
 // wikitext
@@ -1172,7 +1302,13 @@ async function downloadUrl(rawUrl, customFilename) {
     }
 
     const res = await fetch(url.toString(), {
-        headers: { "User-Agent": getBotUserAgent() }
+        headers: { "User-Agent": getBotUserAgent() },
+        // diagnostics name the action, not the (possibly private) URL.
+        logLabel: "image download",
+        redactUrl: true,
+        validateDestination: true
+    }).catch(() => {
+        throw new UploadError("Could not download that URL.");
     });
 
     if (!res.ok) {
@@ -1193,7 +1329,6 @@ async function downloadUrl(rawUrl, customFilename) {
         filename: sanitizeFilename(effectiveFilename, mime),
         mime,
         buffer,
-        sourceUrl: url.toString(),
         url: url.toString()
     };
 }
@@ -1308,79 +1443,38 @@ function isGifFile(file) {
 }
 
 function isSvgMarkup(value) {
-    return /<svg[\s>]/i.test(String(value || "").slice(0, 500));
+    const text = String(value || "");
+    if (/<svg[\s>]/i.test(text.slice(0, 500))) return true;
+    // an xml declaration or leading comment can push the root past 500 chars.
+    return /^\s*(?:<\?xml|<!--)/i.test(text) && isValidSvgMarkup(text);
 }
 
 /**
- * formats SVG markup with indentation. the URL field is single-line, so the
- * markup arrives on one line and is expanded here before it's uploaded.
+ * whether the submitted markup's XML root is an SVG. an XML declaration,
+ * doctype, comments and processing instructions may precede the root.
  */
-function formatSvg(markup) {
-    const input = String(markup || "").replace(/\r\n?/g, "\n").trim();
-    if (!input) return "";
-
-    // split into tags and text, respecting quoted attribute values.
-    const tokens = [];
-    let text = "";
-    let i = 0;
-    while (i < input.length) {
-        const lt = input.indexOf("<", i);
-        if (lt === -1) {
-            text += input.slice(i);
-            break;
-        }
-        if (lt > i) text += input.slice(i, lt);
-
-        let j = lt + 1;
-        let quote = null;
-        while (j < input.length) {
-            const char = input[j];
-            if (quote) {
-                if (char === quote) quote = null;
-            } else if (char === '"' || char === "'") {
-                quote = char;
-            } else if (char === ">") {
-                break;
-            }
-            j++;
-        }
-        if (j >= input.length) {
-            text += input.slice(lt);
-            break;
-        }
-
-        if (text.trim()) tokens.push(text.trim());
-        text = "";
-        tokens.push(input.slice(lt, j + 1));
-        i = j + 1;
-    }
-    if (text.trim()) tokens.push(text.trim());
-
-    const lines = [];
-    let depth = 0;
-    for (const token of tokens) {
-        if (/^<\//.test(token)) {
-            depth = Math.max(0, depth - 1);
-            lines.push("    ".repeat(depth) + token);
-        } else if (/^<[!?]/.test(token) || /\/>$/.test(token)) {
-            lines.push("    ".repeat(depth) + token);
-        } else if (/^</.test(token)) {
-            lines.push("    ".repeat(depth) + token);
-            depth++;
-        } else {
-            lines.push("    ".repeat(depth) + token);
-        }
-    }
-
-    return lines.join("\n") + "\n";
+function isValidSvgMarkup(markup) {
+    let rest = String(markup || "").replace(/^\uFEFF/, "").trim();
+    if (!rest) return false;
+    let previous;
+    do {
+        previous = rest;
+        rest = rest
+            .replace(/^<\?[\s\S]*?\?>/, "")
+            .replace(/^<!--[\s\S]*?-->/, "")
+            .replace(/^<!DOCTYPE[^>]*>/i, "")
+            .trim();
+    } while (rest !== previous);
+    return /^<svg(?:\s|>|\/)/i.test(rest);
 }
 
 /**
- * turns pasted SVG markup from the URL field into an uploadable SVG file.
+ * turns pasted SVG markup from the URL field into an uploadable SVG file. the
+ * source is validated but uploaded exactly as submitted (no reformatting).
  */
 function createSvgFileFromMarkup(markup, customFilename) {
-    const formatted = formatSvg(markup);
-    if (!/^\s*<svg[\s>]/i.test(formatted)) {
+    const source = String(markup ?? "");
+    if (!isValidSvgMarkup(source)) {
         throw new UploadError("That does not look like a valid SVG.");
     }
 
@@ -1388,7 +1482,7 @@ function createSvgFileFromMarkup(markup, customFilename) {
     return {
         filename: sanitizeFilename(`${base}.svg`, "image/svg+xml"),
         mime: "image/svg+xml",
-        buffer: Buffer.from(formatted, "utf8"),
+        buffer: Buffer.from(source, "utf8"),
         source: "svg"
     };
 }
@@ -1656,7 +1750,12 @@ async function performUpload(session, wikiConfig, wikiKey, file, pending) {
     form.append("format", "json");
     form.append("filename", file.filename);
     form.append("comment", pending.editComment);
-    form.append("text", pending.wikitextByWiki?.[wikiKey] || pending.wikitext);
+    // `text` only creates a new file page; on a reupload the existing
+    // description stays, so don't send it and don't imply it was updated.
+    const isExistingPage = pending.existingFileInfo?.[wikiKey]?.[file.filename] !== undefined;
+    if (!isExistingPage) {
+        form.append("text", pending.wikitextByWiki?.[wikiKey] || pending.wikitext);
+    }
     form.append("token", session.csrfToken);
     form.append("ignorewarnings", "1");
     form.append("watchlist", "nochange");
@@ -1769,6 +1868,17 @@ async function applyModifications(file, modifications) {
     return { ...file, buffer: working };
 }
 
+// the title MediaWiki will store: underscores are spaces, whitespace
+// collapses, and only the first letter is case-insensitive.
+function canonicalFileTitle(filename) {
+    const name = String(filename || "")
+        .replace(/^file:/i, "")
+        .replace(/_/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+    return `File:${name.charAt(0).toUpperCase()}${name.slice(1)}`;
+}
+
 function dedupeFilenames(files) {
     const used = new Set();
     return files.map(file => {
@@ -1776,11 +1886,12 @@ function dedupeFilenames(files) {
         const base = extension ? file.filename.slice(0, -extension.length) : file.filename;
         let candidate = file.filename;
         let counter = 2;
-        while (used.has(candidate.toLowerCase())) {
+        // compare canonical titles, so "Map one.png" and "Map_one.png" collide.
+        while (used.has(canonicalFileTitle(candidate))) {
             candidate = `${base} (${counter})${extension}`;
             counter++;
         }
-        used.add(candidate.toLowerCase());
+        used.add(canonicalFileTitle(candidate));
         return { ...file, filename: candidate };
     });
 }
@@ -1973,7 +2084,9 @@ function canManagePending(interaction, pending) {
 // helpers
 
 function getApprovalTtlMs() {
-    return getUploadConfig().pendingTtlMs ?? 15 * 60 * 1000;
+    const value = Number(getUploadConfig().pendingTtlMs);
+    // setTimeout can't handle more than 2^31-1 ms; old saved values are clamped.
+    return Number.isFinite(value) && value > 0 ? Math.min(value, 2 ** 31 - 1) : 15 * 60 * 1000;
 }
 
 function getMaxFileBytes() {

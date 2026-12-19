@@ -10,7 +10,7 @@ const {
     TextDisplayBuilder
 } = require("discord.js");
 const { COMMANDS, UPLOAD } = require("../config.js");
-const { getServerFeature, getTrackerRoleId, getEventTrackerConfig, getEventTrackerDistributions, getTrackerConfig, getTrackerDistributions, getConfiguredGuildIds, getTrackerRoutes } = require("./serverConfig.js");
+const { getServerFeature, getTrackerRoleId, getEventTrackerConfig, getEventTrackerDistributions, getTrackerConfig, getTrackerDistributions, getConfiguredGuildIds, getTrackerRoutes, getEventTrackerRoutes } = require("./serverConfig.js");
 const { resolveStateFile } = require("./monitorState.js");
 const { newContainer } = require("./container.js");
 const { formatInlineCode } = require("./utils.js");
@@ -27,13 +27,44 @@ const thumbnailUrlCache = new Map();
 const imageBufferCache = new Map();
 let cycleInProgress = false;
 
-function loadState() {
-    if (!fs.existsSync(statePath)) {
-        fs.mkdirSync(path.dirname(statePath), { recursive: true });
-        fs.writeFileSync(statePath, "{}\n");
+function recoverUnreadableState(reason) {
+    const corruptPath = `${statePath}.corrupt-${Date.now()}`;
+    try {
+        // keep the unreadable file for diagnosis instead of overwriting it.
+        fs.renameSync(statePath, corruptPath);
+        console.error(`Event tracker: state file is unreadable (${reason}); kept it at ${corruptPath} and started fresh.`);
+        state = {};
+        return true;
+    } catch (error) {
+        console.error(`Event tracker: state file is unreadable (${reason}) and could not be preserved (${error.message}); disabling the tracker.`);
+        return false;
     }
+}
 
-    state = JSON.parse(fs.readFileSync(statePath, "utf8"));
+function loadState() {
+    try {
+        if (!fs.existsSync(statePath)) {
+            fs.mkdirSync(path.dirname(statePath), { recursive: true });
+            fs.writeFileSync(statePath, "{}\n");
+            state = {};
+            return true;
+        }
+
+        let parsed;
+        try {
+            parsed = JSON.parse(fs.readFileSync(statePath, "utf8"));
+        } catch (error) {
+            return recoverUnreadableState(error.message);
+        }
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+            return recoverUnreadableState("the root is not a JSON object");
+        }
+        state = parsed;
+        return true;
+    } catch (error) {
+        console.error("Event tracker: could not read its state file; disabling the tracker:", error.message);
+        return false;
+    }
 }
 
 function saveState() {
@@ -147,8 +178,9 @@ function getGames() {
 
 function getRoleId(guildId) {
     const candidates = [
-        guildId ? getTrackerRoleId(guildId) : null,
+        // the event-specific role wins, matching the /panel priority.
         guildId ? getEventTrackerConfig(guildId).roleId : null,
+        guildId ? getTrackerRoleId(guildId) : null,
         getEventTrackerConfig().roleId,
         getTrackerConfig()?.roleId
     ];
@@ -207,6 +239,128 @@ function getEndsAfter() {
 
 function isConfigured() {
     return getGames().length > 0;
+}
+
+// a route saved in another server can't steer this channel's feed.
+function ownsRoute(channelId, channel, label) {
+    // event routes are checked first, then the shared tracker routes.
+    const owner = getEventTrackerRoutes().get(channelId)?.ownerGuildId
+        || getTrackerRoutes().get(channelId)?.ownerGuildId
+        || null;
+    if (owner && owner !== String(channel.guildId)) {
+        if (!warnedChannels.has(`owner:${channelId}`)) {
+            warnedChannels.add(`owner:${channelId}`);
+            console.warn(`${label}: route for channel ${channelId} belongs to another server; skipping it.`);
+        }
+        return false;
+    }
+    return true;
+}
+
+// per-destination delivery queue, kept separately from record.events (the
+// snapshot used for diffs) and record.discordEvents (the calendar mapping).
+function getPendingAnnouncements(record) {
+    if (!record.pendingAnnouncements || typeof record.pendingAnnouncements !== "object" || Array.isArray(record.pendingAnnouncements)) {
+        record.pendingAnnouncements = {};
+    }
+    return record.pendingAnnouncements;
+}
+
+function announcementEntry(event, status, mediaId, canPing, universeId) {
+    const { startUtc, endUtc } = getEventTime(event);
+    return {
+        eventId: String(event.id),
+        status,
+        mediaId: mediaId || null,
+        canPing: Boolean(canPing),
+        universeId: String(universeId),
+        event: {
+            title: event.title || event.displayTitle || "",
+            subtitle: event.subtitle || event.displaySubtitle || "",
+            description: event.description || event.displayDescription || "",
+            startUtc: startUtc || null,
+            endUtc: endUtc || null,
+            category: getEventCategory(event)
+        }
+    };
+}
+
+function eventFromAnnouncement(entry) {
+    return {
+        id: entry.eventId,
+        title: entry.event.title,
+        subtitle: entry.event.subtitle,
+        description: entry.event.description,
+        eventTime: { startUtc: entry.event.startUtc, endUtc: entry.event.endUtc },
+        eventCategories: [{ category: entry.event.category, rank: 0 }]
+    };
+}
+
+function queueAnnouncement(record, destinationId, entry) {
+    const pending = getPendingAnnouncements(record);
+    const list = Array.isArray(pending[destinationId]) ? pending[destinationId] : [];
+    if (!list.some(item => item.eventId === entry.eventId && item.status === entry.status)) {
+        list.push(entry);
+    }
+    pending[destinationId] = list;
+}
+
+async function sendPendingAnnouncement(destination, entry) {
+    let image = entry.mediaId ? await getEventImage(entry.mediaId) : null;
+    // many events have no custom thumbnail: fall back to the game icon.
+    if (!image?.buffer) {
+        const icon = await getUniverseIconImage(entry.universeId);
+        if (icon?.buffer) image = icon;
+    }
+    const files = image?.buffer
+        ? [new AttachmentBuilder(image.buffer, { name: image.name })]
+        : [];
+    const thumbnailUrl = image?.buffer
+        ? `attachment://${image.name}`
+        : image?.url || null;
+    const destinationRoleId = entry.canPing ? getRoleId(destination.guildId) : null;
+
+    await destination.send({
+        components: buildEventComponents(eventFromAnnouncement(entry), entry.status, thumbnailUrl, destinationRoleId, destination.guildId),
+        files,
+        flags: MessageFlags.IsComponentsV2,
+        allowedMentions: destinationRoleId
+            ? { parse: [], roles: [destinationRoleId] }
+            : { parse: [] }
+    });
+}
+
+// retries each destination's queue on every poll, even when the event snapshot
+// did not change. an entry is dropped only after its send succeeds.
+async function deliverPendingAnnouncements(record, destinations) {
+    const pending = getPendingAnnouncements(record);
+    const byId = new Map(destinations.map(destination => [destination.id, destination]));
+    for (const [destinationId, list] of Object.entries(pending)) {
+        if (!Array.isArray(list) || list.length === 0) {
+            delete pending[destinationId];
+            continue;
+        }
+        const destination = byId.get(destinationId);
+        // the route isn't part of this poll: retry when it comes back.
+        if (!destination) continue;
+        if (!getServerFeature(destination.guildId, 'eventTracker')) continue;
+
+        while (list.length > 0) {
+            try {
+                await sendPendingAnnouncement(destination, list[0]);
+                list.shift();
+                try {
+                    saveState();
+                } catch (error) {
+                    console.warn("Event tracker: delivered an announcement but could not save state:", error.message);
+                }
+            } catch (error) {
+                console.warn(`Event tracker: failed to post in ${destination.id}:`, error.message);
+                break; // keep it pending for a later poll
+            }
+        }
+        if (list.length === 0) delete pending[destinationId];
+    }
 }
 
 // the public v2 endpoint is cursor-paginated (`limit` + `cursor`) and returns
@@ -586,16 +740,18 @@ async function checkEventTracker(client, game, extraGames = []) {
             }
         }
 
-        if (channel) {
-            // a route saved in another server can't steer this channel's feed.
-            const route = getTrackerRoutes().get(channelId);
-            if (route?.ownerGuildId && route.ownerGuildId !== String(channel.guildId)) {
-                if (!warnedChannels.has(`owner:${channelId}`)) {
-                    warnedChannels.add(`owner:${channelId}`);
-                    console.warn(`Event tracker: route for channel ${channelId} belongs to another server; skipping it.`);
-                }
-                return;
-            }
+        // a route saved in another server can't steer this channel's feed, but
+        // it must not stop calendar reconciliation or other destinations.
+        if (channel && !ownsRoute(channelId, channel, "Event tracker")) channel = null;
+
+        // a guild's calendar may only mirror universes it has a route for;
+        // operator routes (no owner) are available to every guild.
+        const routeOwners = new Set();
+        for (const routeGame of [game, ...extraGames]) {
+            const owner = getEventTrackerRoutes().get(routeGame.channelId)?.ownerGuildId
+                || getTrackerRoutes().get(routeGame.channelId)?.ownerGuildId
+                || null;
+            if (owner) routeOwners.add(String(owner));
         }
 
         // mirror scheduled events in every server where they're enabled, not
@@ -605,6 +761,9 @@ async function checkEventTracker(client, game, extraGames = []) {
             const guilds = await getGuildsCached(client);
             for (const guild of guilds) {
                 if (getTrackerConfig()?.guildId && String(guild.id) !== String(getTrackerConfig().guildId)) continue;
+                // only a guild that owns a source route (or uses operator routes)
+                // may have its calendar populated from this universe.
+                if (routeOwners.size > 0 && !routeOwners.has(String(guild.id))) continue;
                 if (!getServerFeature(guild.id, 'discordEvents') && getEventTrackerConfig(guild.id).createDiscordEvents !== true) continue;
                 if (await canManageServerEvents(guild)) {
                     enabledGuilds.push(guild);
@@ -670,9 +829,6 @@ async function checkEventTracker(client, game, extraGames = []) {
         for (const guild of enabledGuilds) {
             await reconcileDiscordEvents(guild, events, getGuildEventMap(record, guild.id));
         }
-        // persist before sending: if a send fails, the next poll must not ping
-        // the role a second time for the same event or duplicate its calendar entry.
-        saveState();
 
         // announce to every destination channel, not just the first one.
         const destinations = channel ? [channel] : [];
@@ -689,36 +845,28 @@ async function checkEventTracker(client, game, extraGames = []) {
                     }
                 }
             }
+            // every destination is checked against its own guild's ownership.
+            if (extraChannel && !ownsRoute(extra.channelId, extraChannel, "Event tracker")) extraChannel = null;
             if (extraChannel) destinations.push(extraChannel);
         }
 
-        for (const { event, status, mediaId } of announcements) {
-            let image = mediaId ? await getEventImage(mediaId) : null;
-            // many events have no custom thumbnail: fall back to the game icon.
-            if (!image?.buffer) {
-                const icon = await getUniverseIconImage(universeId);
-                if (icon?.buffer) image = icon;
-            }
-            const files = image?.buffer
-                ? [new AttachmentBuilder(image.buffer, { name: image.name })]
-                : [];
-            const thumbnailUrl = image?.buffer
-                ? `attachment://${image.name}`
-                : image?.url || null;
-
-            for (const destination of destinations) {
-                if (!getServerFeature(destination.guildId, 'eventTracker')) continue;
-                const destinationRoleId = ping ? getRoleId(destination.guildId) : null;
-                await destination.send({
-                    components: buildEventComponents(event, status, thumbnailUrl, destinationRoleId, destination.guildId),
-                    files,
-                    flags: MessageFlags.IsComponentsV2,
-                    allowedMentions: destinationRoleId
-                        ? { parse: [], roles: [destinationRoleId] }
-                        : { parse: [] }
-                }).catch(error => console.warn(`Event tracker: failed to post in ${destination.id}:`, error.message));
+        // queue each announcement per destination, then persist the queue
+        // before sending so a failed send is retried on a later poll.
+        for (const destination of destinations) {
+            if (!getServerFeature(destination.guildId, 'eventTracker')) continue;
+            for (const { event, status, mediaId } of announcements) {
+                queueAnnouncement(record, destination.id, announcementEntry(event, status, mediaId, ping, universeId));
             }
         }
+        try {
+            saveState();
+        } catch (error) {
+            // keep the queue in memory and still try to deliver; the next poll
+            // saves again.
+            console.warn("Event tracker: could not save state before sending:", error.message);
+        }
+
+        await deliverPendingAnnouncements(record, destinations);
 
         console.log(`Events for ${universeId}: ${events.length} checked, ${announcements.length} announced`);
     } catch (error) {
@@ -735,7 +883,9 @@ function startEventTracker(client) {
     }
 
     client.once("ready", () => {
-        loadState();
+        // a broken snapshot must not prevent the poll loop from starting, but
+        // it is preserved (or the tracker is disabled) rather than overwritten.
+        if (!loadState()) return;
 
         // stagger universes instead of firing them all at the same instant,
         // and never start a new cycle while retries from the last one are pending.
@@ -751,7 +901,10 @@ function startEventTracker(client) {
                     ...getConfiguredGuildIds()
                 ].filter(Boolean);
                 const anyEnabled = trackerGuilds.some(id =>
-                    getServerFeature(id, "eventTracker") || getServerFeature(id, "discordEvents")
+                    getServerFeature(id, "eventTracker") ||
+                    getServerFeature(id, "discordEvents") ||
+                    // same predicate as the calendar reconciliation below.
+                    getEventTrackerConfig(id).createDiscordEvents === true
                 );
                 if (!anyEnabled) return;
 

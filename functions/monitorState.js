@@ -25,8 +25,11 @@ function resolveStateFile(name, legacyNames = []) {
                 }
             } catch (error) {
                 console.warn(`Could not move ${legacy} to monitor/${name}:`, error.message);
-                // keep using the readable legacy file instead of starting fresh.
-                return oldPath;
+                // another process may have completed the move meanwhile: prefer
+                // the migrated file, and only fall back to a legacy file that
+                // still exists.
+                if (fs.existsSync(target)) return target;
+                if (fs.existsSync(oldPath)) return oldPath;
             }
             break;
         }

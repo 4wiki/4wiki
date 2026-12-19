@@ -95,20 +95,20 @@ client.once("ready", async () => {
     startTwitterWatch(client);
     startConfigBackups();
 
+    console.log("Registering slash commands...");
+    // the global copy is for dms/private channels only. every server gets its
+    // own registration, so a failure here must not skip those.
     try {
-        console.log("Registering slash commands...");
-        // the global copy is for dms/private channels only. every server gets
-        // its own registration, so disabled commands simply don't exist there.
         await client.application.commands.set(buildDmCommands());
-        for (const guild of client.guilds.cache.values()) {
-            await syncGuildCommands(guild).catch(err =>
-                console.error(`Failed to register commands in ${guild.name}:`, err)
-            );
-        }
-        console.log("✅ Registered slash commands.");
     } catch (err) {
-        console.error("Failed to register commands:", err);
+        console.error("Failed to register the global (DM) commands:", err);
     }
+    for (const guild of client.guilds.cache.values()) {
+        await syncGuildCommands(guild).catch(err =>
+            console.error(`Failed to register commands in ${guild.name}:`, err)
+        );
+    }
+    console.log("✅ Registered slash commands.");
 });
 
 client.on("guildCreate", async guild => {
@@ -170,18 +170,22 @@ function getWikiAndPageFromMatch(match, channel) {
     // no WIKI_MAP export yet. the default wiki still handles the message.
     const wikiMap = getServerWikiMap(channel?.guildId);
     const { wikis: serverWikis, prefixMap } = getServerWikisAndPrefixes(channel?.guildId);
-    const configuredId = channelAndCategoryIds.find(id => wikiMap[id]);
+    // the first mapping whose wiki is enabled wins, channel before category.
+    const configuredId = channelAndCategoryIds.find(id => wikiMap[id] && isWikiEnabled(channel?.guildId, wikiMap[id]));
     const mappedWikiKey = configuredId ? wikiMap[configuredId] : null;
-    // a channel mapping only counts when its wiki is enabled in this server.
-    const defaultWikiKey = (mappedWikiKey && isWikiEnabled(channel?.guildId, mappedWikiKey) ? mappedWikiKey : null)
+    const defaultWikiKey = mappedWikiKey
         || getDefaultWikiKey(channel?.guildId)
         || Object.keys(serverWikis)[0];
     const defaultWikiConfig = serverWikis[defaultWikiKey];
 
     let wikiConfig = null;
     if (prefix) {
-        // explicit prefixes override the wiki configured for this channel.
-        wikiConfig = serverWikis[prefixMap[prefix.toLowerCase()]];
+        // explicit prefixes override the wiki configured for this channel, but
+        // only when that preset is enabled in this server.
+        const prefixedKey = prefixMap[prefix.toLowerCase()];
+        if (prefixedKey && isWikiEnabled(channel?.guildId, prefixedKey)) {
+            wikiConfig = serverWikis[prefixedKey];
+        }
         // unknown prefixes may be mediawiki interwiki prefixes. keep the
         // original prefix in the page name until handleUserRequest confirms
         // it through the source wiki's interwiki map. this also preserves

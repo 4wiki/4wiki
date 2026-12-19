@@ -9,6 +9,18 @@ const CODE_PREFIX = "WGC1";
 const CODE_VERSION = 2;
 const MAX_CODE_LENGTH = 20000;
 
+// shared by the /panel editor and the import sanitizer so both enforce the
+// same saved-value bounds.
+const UPLOAD_LIMITS = {
+    minTtlMs: 1000,
+    maxTtlMs: 7 * 24 * 60 * 60 * 1000,
+    minBytes: 1024,
+    maxBytes: 2 * 1024 * 1024 * 1024
+};
+
+// Date's range; offsets beyond it make toISOString() throw.
+const MAX_DATE_MS = 8.64e15;
+
 // short keys keep the payload small; the code is compressed afterwards anyway.
 const SHORT_KEYS = {
     name: "n",
@@ -53,6 +65,8 @@ function checksum(body) {
 const MEANINGFUL_EMPTY_ARRAYS = new Set([
     "speedrunGames", "speedrunPresets", "hiddenGroups", "interwikiRoles", "interwikiUsers", "talkWikis", "removedWikis"
 ]);
+// an empty profile field is a real choice too: it clears the value on Discord.
+const MEANINGFUL_EMPTY_STRINGS = new Set(["name", "bio", "pfp", "banner"]);
 
 function compactConfig(config) {
     const out = {};
@@ -60,7 +74,8 @@ function compactConfig(config) {
         // older saves stored null for "everyone"; export it as an explicit list.
         let value = config?.[key];
         if (value === null && ["interwikiRoles", "interwikiUsers"].includes(key)) value = [];
-        if (value === undefined || value === null || value === "") continue;
+        if (value === undefined || value === null) continue;
+        if (value === "" && !MEANINGFUL_EMPTY_STRINGS.has(key)) continue;
         if (Array.isArray(value) && value.length === 0 && !MEANINGFUL_EMPTY_ARRAYS.has(key)) continue;
         if (typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0) continue;
         out[short] = value;
@@ -170,7 +185,9 @@ function sanitizeConfig(raw) {
     if (typeof raw.name === "string") out.name = raw.name.slice(0, 100);
     if (typeof raw.bio === "string") out.bio = raw.bio.slice(0, 400);
     for (const key of ["pfp", "banner"]) {
-        if (isUrl(raw[key])) out[key] = raw[key].trim();
+        // "" clears the image and is a saved value; URLs replace it.
+        if (raw[key] === "") out[key] = "";
+        else if (isUrl(raw[key])) out[key] = raw[key].trim();
     }
     if (typeof raw.defaultWiki === "string" && KEY_PATTERN.test(raw.defaultWiki)) {
         out.defaultWiki = raw.defaultWiki;
@@ -286,6 +303,9 @@ function sanitizeConfig(raw) {
                             ...(entry.updatePing === true ? { updatePing: true } : {}),
                             ...(entry.visitPing === false ? { visitPing: false } : {}),
                             ...(entry.visitPing === true ? { visitPing: true } : {}),
+                            // legacy ping:true meant both pings; the split visit flag
+                            // is authoritative when it was saved.
+                            ...(entry.visitPing === undefined && entry.ping === true ? { visitPing: true } : {}),
                             ...(Number(entry.frequency) > 0 ? { frequency: Number(entry.frequency) } : {})
                         };
                     }
@@ -299,8 +319,13 @@ function sanitizeConfig(raw) {
 
     if (raw.upload && typeof raw.upload === "object" && !Array.isArray(raw.upload)) {
         const upload = {};
-        for (const key of ["pendingTtlMs", "maxFileBytes", "maxTotalBytes", "sessionTtlMs"]) {
-            const value = toNumber(raw.upload[key], 1000, 7 * 24 * 60 * 60 * 1000);
+        for (const key of ["pendingTtlMs", "sessionTtlMs"]) {
+            const value = toNumber(raw.upload[key], UPLOAD_LIMITS.minTtlMs, UPLOAD_LIMITS.maxTtlMs);
+            if (value !== null) upload[key] = value;
+        }
+        // byte values are not milliseconds: they have their own bounds.
+        for (const key of ["maxFileBytes", "maxTotalBytes"]) {
+            const value = toNumber(raw.upload[key], UPLOAD_LIMITS.minBytes, UPLOAD_LIMITS.maxBytes);
             if (value !== null) upload[key] = value;
         }
         if (Object.keys(upload).length > 0) out.upload = upload;
@@ -309,7 +334,8 @@ function sanitizeConfig(raw) {
     if (raw.tracker && typeof raw.tracker === "object" && !Array.isArray(raw.tracker)) {
         const tracker = {};
         for (const key of ["frequency", "updateBatchWindowMs", "updateMaxBatchAgeMs", "updatePingAfterMs", "intervalMs"]) {
-            const value = toNumber(raw.tracker[key], key === "updatePingAfterMs" ? 0 : 60000, 30 * 24 * 60 * 60 * 1000);
+            const max = key === "updatePingAfterMs" ? MAX_DATE_MS : 30 * 24 * 60 * 60 * 1000;
+            const value = toNumber(raw.tracker[key], key === "updatePingAfterMs" ? 0 : 60000, max);
             if (value !== null) tracker[key] = value;
         }
         const distribution = sanitizeDistribution(raw.tracker.distribution);
@@ -345,7 +371,8 @@ function sanitizeConfig(raw) {
             const value = toNumber(raw.eventTracker[key], 0, 3650);
             if (value !== null) event[key] = value;
         }
-        const interval = toNumber(raw.eventTracker.intervalMs, 60000, 24 * 60 * 60 * 1000);
+        // the editor accepts up to the setTimeout ceiling; keep round trips intact.
+        const interval = toNumber(raw.eventTracker.intervalMs, 60000, 2 ** 31 - 1);
         if (interval !== null) event.intervalMs = interval;
         if (typeof raw.eventTracker.createDiscordEvents === "boolean") {
             event.createDiscordEvents = raw.eventTracker.createDiscordEvents;
@@ -367,4 +394,4 @@ function importConfig(code) {
     return config;
 }
 
-module.exports = { exportConfig, importConfig, parseCode, sanitizeConfig };
+module.exports = { exportConfig, importConfig, parseCode, sanitizeConfig, UPLOAD_LIMITS };

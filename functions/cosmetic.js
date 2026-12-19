@@ -1,11 +1,11 @@
 const { BOT_NAME } = require("../config.js");
 const { fetch } = require("./utils.js");
-const { getPageData, linkIntroductionPageName, getFullSizeImageUrl } = require("./page.js");
+const { getPageData, linkIntroductionPageName } = require("./page.js");
 const { newContainer } = require("./container.js");
 
 const OUTFIT_BUCKET = "outfit";
 const UTG_COINS_EMOJI = "1539619263609053244";
-const OUTFIT_NAMES_CACHE = { fetchedAt: 0, rows: null };
+const OUTFIT_NAMES_CACHE = { fetchedAt: 0, rows: null, endpoint: null };
 const RARITY_ACCENT_COLORS = {
     Common: 0xD7EEFA,
     Uncommon: 0x73FF88,
@@ -85,9 +85,14 @@ async function findOutfit(name, game, wikiConfig) {
 }
 
 async function getOutfitChoices(prefix, wikiConfig) {
-    if (!OUTFIT_NAMES_CACHE.rows || Date.now() - OUTFIT_NAMES_CACHE.fetchedAt > 5 * 60 * 1000) {
+    const endpoint = wikiConfig?.apiEndpoint || "";
+    // a cached name list is only valid for the wiki it was fetched from.
+    if (!OUTFIT_NAMES_CACHE.rows ||
+        OUTFIT_NAMES_CACHE.endpoint !== endpoint ||
+        Date.now() - OUTFIT_NAMES_CACHE.fetchedAt > 5 * 60 * 1000) {
         OUTFIT_NAMES_CACHE.rows = await bucketQuery(`mw.ext.bucket(${luaString(OUTFIT_BUCKET)}).select("name").limit(500).run()`, wikiConfig);
         OUTFIT_NAMES_CACHE.fetchedAt = Date.now();
+        OUTFIT_NAMES_CACHE.endpoint = endpoint;
     }
     const rows = OUTFIT_NAMES_CACHE.rows;
     const search = decodeHtmlEntities(prefix || "").trim().toLowerCase();
@@ -168,7 +173,11 @@ async function buildOutfitResponse(outfit, wikiConfig, guildId = null) {
     const lead = pageData?.extract ? linkIntroductionPageName(pageData.extract, canonical, wikiConfig) : "No content available.";
     let imageUrl = null;
     if (icon) {
-        imageUrl = /^https?:\/\//i.test(String(icon)) ? String(icon) : getFullSizeImageUrl((await getPageData(String(icon).startsWith("File:") ? String(icon) : `File:${icon}`, wikiConfig))?.imageUrl || null);
+        // generated previews (e.g. the PNG of an SVG File page) are already the
+        // right format for the thumbnail; don't rewrite them to the original.
+        imageUrl = /^https?:\/\//i.test(String(icon))
+            ? String(icon)
+            : (await getPageData(String(icon).startsWith("File:") ? String(icon) : `File:${icon}`, wikiConfig))?.imageUrl || null;
     }
     imageUrl ||= pageData?.imageUrl || null;
 

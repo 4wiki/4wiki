@@ -40,7 +40,9 @@ function findSyntaxMatch(content) {
 // (discord's autocomplete eats the colons). rebuild the colons when the emoji
 // replaced them, and keep the emoji name either way.
 function stripEmojiMarkup(content) {
-    return String(content).replace(/<a?:?([A-Za-z0-9_~]+):\d+>/g, (match, name, offset, whole) => {
+    // the animated marker only exists as the pair `a:`; a bare leading `a`
+    // belongs to the emoji name (e.g. <apple:123>).
+    return String(content).replace(/<(?:a:)?:?([A-Za-z0-9_~]+):\d+>/g, (match, name, offset, whole) => {
         const before = whole[offset - 1];
         const after = whole[offset + match.length];
         if (before === ":" && after === ":") return name;
