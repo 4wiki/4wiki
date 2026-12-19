@@ -407,7 +407,9 @@ async function checkTracker(client, game) {
             if (reached > previous && reached >= first) {
                 const count = Math.floor((reached - first) / frequency) + 1;
                 let announced = true;
-                if (canVisitHere && announceVisits) {
+                // root-place-only entries mute visit milestones too; the
+                // milestone is still advanced below so it can't flood later.
+                if (canVisitHere && announceVisits && !rootPlaceOnly) {
                     // no role configured means no pings at all.
                     const roleId = visitPing && visitPingRoleId ? visitPingRoleId : null;
                     const milestones = count === 1
