@@ -5,7 +5,8 @@ const {
     getServerCommandEnabled,
     isSpeedrunGameEnabled,
     getServerFeature,
-    isServerConfigured
+    isServerConfigured,
+    getDefaultWikiKey
 } = require("../functions/serverConfig.js");
 const { uploadCommand } = require("./uploadfile.js");
 const { hasContributionScores } = require("../functions/contribs.js");
@@ -450,7 +451,14 @@ function buildGuildCommands(guildId) {
         // /contribs only exists while contribution scores are enabled.
         if (base.name === 'contribs' && !getServerFeature(guildId, 'contributionScores')) continue;
         const command = structuredClone(base);
-        command.options = applyWikiChoices(command.options, getWikiChoicesFor(guildId, base.name), command.name !== 'random');
+        const wikiChoices = getWikiChoicesFor(guildId, base.name);
+        // /contribs can have a single supported wiki that differs from the
+        // server default: keep its picker so the default (unsupported) wiki
+        // isn't used implicitly. everything else keeps the single-wiki shortcut.
+        const keepWhenSingle = base.name === 'contribs' &&
+            wikiChoices.length === 1 &&
+            wikiChoices[0].value !== getDefaultWikiKey(guildId);
+        command.options = applyWikiChoices(command.options, wikiChoices, command.name !== 'random', keepWhenSingle);
         if (command.name === 'speedrun') {
             command.options = command.options.filter(option => isSpeedrunSubcommandEnabled(guildId, option.name));
             // discord rejects a command with no options left.
@@ -496,7 +504,7 @@ function buildDmCommands() {
     const list = [];
 
     for (const base of commands) {
-        if (base.name === 'panel' || base.name === 'setup') continue;
+        if (base.name === 'panel' || base.name === 'setup' || base.name === 'config') continue;
         if (base.name === 'game' && !getServerFeature(null, 'robloxGame')) continue;
         if (base.name === 'contribs' && !getServerFeature(null, 'contributionScores')) continue;
         const command = structuredClone(base);
@@ -528,6 +536,7 @@ module.exports = {
     buildGuildCommands,
     buildDmCommands,
     syncGuildCommands,
+    getWikiChoicesFor,
     SB64_CATEGORY_IDS,
     SB64_LEVEL_IDS,
     SB64_VARIABLES,

@@ -55,6 +55,9 @@ const STATE_FILE = resolveStateFile("talk-watch-state.json", ["talk-watch-state.
 const MAX_MESSAGE_LENGTH = 2000;
 const MAX_PROCESSED_IDS = 500;
 const MAX_ATTACHMENTS = 10;
+// the ten-file cap is not a byte budget: bound each download and the whole post.
+const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024;
+const MAX_ATTACHMENTS_TOTAL_BYTES = 20 * 1024 * 1024;
 const OVERLAP_MS = 60 * 1000;
 const FRESH_DEPLOYMENT_WINDOW_MS = 15 * 60 * 1000;
 const WEBHOOK_NAME = "Talk Page Watcher (Fih bot)";
@@ -67,6 +70,10 @@ const MONTHS = [
 ];
 
 const getBotUserAgent = () => `${getBotName()} Discord bot`;
+
+// the first scan's lower bound is kept across failed retries: recomputing it
+// from Date.now() would slide the window forward and drop topics.
+let freshScanStartMs = null;
 
 function getTalkChannelId() {
     return getWatcherChannel(UPLOAD?.guildId, "talk");
@@ -88,6 +95,10 @@ function loadState() {
             processedIds: Array.isArray(parsed?.processedIds)
                 ? parsed.processedIds.map(String).slice(-MAX_PROCESSED_IDS)
                 : [],
+            // wikiKey -> api endpoint its processed ids were recorded for.
+            endpoints: parsed?.endpoints && typeof parsed.endpoints === "object" && !Array.isArray(parsed.endpoints)
+                ? Object.fromEntries(Object.entries(parsed.endpoints).map(([key, value]) => [String(key), String(value)]))
+                : {},
             lastCheck: typeof parsed?.lastCheck === "string" ? parsed.lastCheck : null,
             fresh,
         };
@@ -95,7 +106,7 @@ function loadState() {
         if (err.code !== "ENOENT") {
             console.warn("talkWatch: failed to read state file, starting fresh:", err.message);
         }
-        return { webhookId: null, forumThreadId: null, processedIds: [], lastCheck: null, fresh: true };
+        return { webhookId: null, forumThreadId: null, processedIds: [], endpoints: {}, lastCheck: null, fresh: true };
     }
 }
 
@@ -105,6 +116,7 @@ function saveState(state) {
             webhookId: state.webhookId || null,
             forumThreadId: state.forumThreadId || null,
             processedIds: (state.processedIds || []).slice(-MAX_PROCESSED_IDS),
+            endpoints: state.endpoints || {},
             lastCheck: state.lastCheck || null,
         };
         const tempPath = `${STATE_FILE}.tmp`;
@@ -155,7 +167,11 @@ async function getTalkNamespaces(wikiConfig) {
             return ids;
         }
     } catch (err) {
-        console.warn("talkWatch: failed to discover talk namespaces, using defaults:", err.message);
+        // A fallback scan would look complete while missing custom namespaces,
+        // letting the checkpoint skip their changes. Fail the scan instead; the
+        // next retry discovers them again.
+        console.warn("talkWatch: failed to discover talk namespaces:", err.message);
+        throw err;
     }
     return FALLBACK_TALK_NAMESPACES;
 }
@@ -227,9 +243,15 @@ async function getNewTopicChanges(wikiConfig, wikiKey, state, sinceMs = null) {
     return changes
         .filter(isNewTopic)
         .filter(change => {
-            if (processed.has(`${wikiKey}:${change.rcid}`)) return false;
-            // state saved before multi-wiki support has plain ids (old default wiki).
-            return !(wikiKey === TALK_WIKI && processed.has(String(change.rcid)));
+            const endpoint = String(wikiConfig.apiEndpoint || "");
+            // new ids carry their source endpoint.
+            if (processed.has(`${endpoint}|${change.rcid}`)) return false;
+            // legacy ids are reused only when the endpoint they were recorded
+            // for is still the one being queried.
+            if (state.endpoints?.[wikiKey] === endpoint && processed.has(`${wikiKey}:${change.rcid}`)) return false;
+            // plain ids predate multi-wiki support and belonged to the default wiki.
+            if (state.endpoints?.[TALK_WIKI] === endpoint && processed.has(String(change.rcid))) return false;
+            return true;
         })
         .sort((a, b) => String(a.timestamp).localeCompare(String(b.timestamp)));
 }
@@ -299,8 +321,10 @@ function extractSectionWikitext(wikitext, sectionName) {
     });
     if (!headings.length) return null;
 
-    const section = (wanted && headings.find(h => normalizeHeading(h.name) === wanted))
-        || headings.find(h => cleanInline(h.name).toLowerCase() === rawWanted)
+    // exact cleaned heading first, then the lossy normalized form (which maps
+    // "A-B" and "AB" together), then a substring match.
+    const section = headings.find(h => cleanInline(h.name).toLowerCase() === rawWanted)
+        || (wanted && headings.find(h => normalizeHeading(h.name) === wanted))
         || (wanted && headings.find(h => {
             const name = normalizeHeading(h.name);
             return name.includes(wanted) || wanted.includes(name);
@@ -377,7 +401,8 @@ function parseSignatureTimestamp(raw, fallback) {
         text = text.slice(0, parenthesized.index).trim();
     } else {
         const trailing = text.match(/\s+([A-Z]{2,6}|(?:UTC|GMT)[+-]\d{1,2}(?::?\d{2})?)$/i);
-        if (trailing) {
+        // AM/PM is the time's meridiem, not a timezone.
+        if (trailing && !/^(?:AM|PM)$/i.test(trailing[1])) {
             offset = timezoneOffsetMinutes(trailing[1]);
             text = text.slice(0, trailing.index).trim();
         }
@@ -553,6 +578,7 @@ function wikitextToDiscord(wikitext, wikiConfig) {
 
 async function buildAttachments(wikiConfig, images) {
     const files = [];
+    let totalBytes = 0;
     for (const image of images.slice(0, MAX_ATTACHMENTS)) {
         const fileName = String(image.fileName).split(/[\\/]/).pop().trim();
         if (!fileName) continue;
@@ -573,8 +599,37 @@ async function buildAttachments(wikiConfig, images) {
             const url = info?.thumburl || info?.url;
             if (!url) continue;
 
-            const imageResponse = await fetch(url, { headers: { "User-Agent": getBotUserAgent() } });
-            const buffer = Buffer.from(await imageResponse.arrayBuffer());
+            const imageResponse = await fetch(url, { headers: { "User-Agent": getBotUserAgent() }, validateDestination: true });
+            if (!imageResponse.ok) {
+                console.warn(`talkWatch: could not attach "${fileName}": HTTP ${imageResponse.status}`);
+                continue;
+            }
+            const declared = Number(imageResponse.headers.get("content-length"));
+            if (Number.isFinite(declared) && (declared > MAX_ATTACHMENT_BYTES || totalBytes + declared > MAX_ATTACHMENTS_TOTAL_BYTES)) {
+                console.warn(`talkWatch: skipping "${fileName}": ${declared} bytes is over the attachment limit.`);
+                continue;
+            }
+
+            // read incrementally and stop as soon as either limit is crossed,
+            // instead of buffering an unbounded body first.
+            const chunks = [];
+            let size = 0;
+            let tooLarge = false;
+            for await (const chunk of imageResponse.body) {
+                size += chunk.length;
+                if (size > MAX_ATTACHMENT_BYTES || totalBytes + size > MAX_ATTACHMENTS_TOTAL_BYTES) {
+                    tooLarge = true;
+                    break;
+                }
+                chunks.push(Buffer.from(chunk));
+            }
+            if (tooLarge) {
+                console.warn(`talkWatch: skipping "${fileName}": over the attachment limit.`);
+                continue;
+            }
+            totalBytes += size;
+
+            const buffer = Buffer.concat(chunks);
             const alt = String(image.alt || "").trim() || fileName;
             files.push(
                 new AttachmentBuilder(buffer)
@@ -726,17 +781,32 @@ async function resolveWebhook(client, channel, state) {
 // --- message building ---
 
 function buildMessage({ sectionName, body, unix, sectionUrl, pageLabel, talkPageUrl }) {
-    const header = `## ${sectionName}\n`;
-    const parts = [`[Reply here](<${sectionUrl}>)`];
-    if (pageLabel && talkPageUrl) parts.push(`[${pageLabel}](<${talkPageUrl}>)`);
-    if (unix) parts.push(`<t:${unix}:F>`);
-    const footer = `\n-# ${parts.join(" · ")}`;
-    const maxBody = Math.max(0, MAX_MESSAGE_LENGTH - header.length - footer.length - 3);
-    let content = body;
-    if (content.length > maxBody) {
-        content = content.slice(0, maxBody).replace(/\s+\S*$/, "") + "...";
-    }
-    return `${header}${content}${footer}`.trim();
+    const build = ({ heading = sectionName, includePageLink = true } = {}) => {
+        const header = `## ${heading}\n`;
+        const parts = [`[Reply here](<${sectionUrl}>)`];
+        if (includePageLink && pageLabel && talkPageUrl) parts.push(`[${pageLabel}](<${talkPageUrl}>)`);
+        if (unix) parts.push(`<t:${unix}:F>`);
+        const footer = `\n-# ${parts.join(" · ")}`;
+        const maxBody = Math.max(0, MAX_MESSAGE_LENGTH - header.length - footer.length - 3);
+        let content = String(body || "");
+        if (content.length > maxBody) {
+            content = content.slice(0, maxBody).replace(/\s+\S*$/, "") + "...";
+        }
+        return `${header}${content}${footer}`.trim();
+    };
+
+    const message = build();
+    if (message.length <= MAX_MESSAGE_LENGTH) return message;
+
+    // the heading or footer alone can exceed the limit: retry compactly,
+    // without the optional page link and with a bounded heading.
+    const compact = build({ heading: String(sectionName).slice(0, 80), includePageLink: false });
+    if (compact.length <= MAX_MESSAGE_LENGTH) return compact;
+
+    // final guard: never hand Discord a payload over the limit.
+    return compact.length > MAX_MESSAGE_LENGTH
+        ? `${compact.slice(0, MAX_MESSAGE_LENGTH - 3)}...`
+        : compact;
 }
 
 function discordUsername(name) {
@@ -773,7 +843,13 @@ async function checkForNewTopics(client) {
     const scanStartedAt = new Date().toISOString();
     // one shared time window for every watched wiki.
     const lastCheckMs = Date.parse(state.lastCheck);
-    const sinceMs = !state.fresh && Number.isFinite(lastCheckMs) ? lastCheckMs - OVERLAP_MS : null;
+    const hasCheckpoint = !state.fresh && Number.isFinite(lastCheckMs);
+    // Retain the first scan's lower bound across failed retries until a
+    // complete query succeeds; Date.now() would otherwise slide the window.
+    if (!hasCheckpoint && freshScanStartMs === null) {
+        freshScanStartMs = Date.now() - FRESH_DEPLOYMENT_WINDOW_MS;
+    }
+    const sinceMs = hasCheckpoint ? lastCheckMs - OVERLAP_MS : freshScanStartMs;
 
     const pending = [];
     let hadFailure = false;
@@ -782,75 +858,84 @@ async function checkForNewTopics(client) {
         if (!wikiConfig) continue;
         try {
             const changes = await getNewTopicChanges(wikiConfig, wikiKey, state, sinceMs);
+            // remember the endpoint a wiki's legacy ids belong to. once
+            // recorded it is not overwritten: after a move to another endpoint
+            // those ids must stay attributed to the old one.
+            state.endpoints = state.endpoints || {};
+            if (!state.endpoints[wikiKey]) state.endpoints[wikiKey] = wikiConfig.apiEndpoint;
             if (changes.length) pending.push({ wikiKey, wikiConfig, changes });
         } catch (err) {
             hadFailure = true;
             console.error(`talkWatch: failed to fetch recent changes for ${wikiKey}:`, err.message);
         }
     }
-    // on failure keep the old checkpoint so the failed interval is queried again;
-    // processed ids stop successful wikis from being announced twice.
-    if (!hadFailure) state.lastCheck = scanStartedAt;
 
-    if (!pending.length) {
-        saveState(state);
-        return;
-    }
-
-    const resolved = await resolveTarget(client, state);
-    if (!resolved) {
-        saveState(state); // keep webhook/forum ids, but allow a retry next check
-        return;
-    }
-    const webhook = await resolveWebhook(client, resolved.channel, state);
-    if (!webhook) {
-        saveState(state);
-        return;
-    }
-
-    for (const { wikiKey, wikiConfig, changes } of pending) {
-    for (const change of changes) {
-        const sectionName = sectionNameFromSummary(change);
-        if (!sectionName) continue;
-
-        try {
-            const revision = await getRevision(wikiConfig, change.revid);
-            if (!revision) continue;
-            const sectionWikitext = extractSectionWikitext(revision.wikitext, sectionName);
-            if (sectionWikitext === null) continue;
-
-            const { body: rawBody, unix } = extractSignatureAndBody(sectionWikitext, revision.timestamp);
-            const { text, images } = wikitextToDiscord(rawBody, wikiConfig);
-            const author = revision.user || change.user || "Anonymous";
-            const profile = await getUserProfile(author, wikiConfig);
-            const files = await buildAttachments(wikiConfig, images);
-
-            await webhook.send({
-                content: buildMessage({
-                    sectionName,
-                    body: text,
-                    unix,
-                    sectionUrl: sectionUrl(change.title, sectionName, wikiConfig),
-                    pageLabel: displayPageName(change.title),
-                    talkPageUrl: talkPageUrl(change.title, wikiConfig),
-                }),
-                username: discordUsername(author),
-                ...(profile?.avatarUrl ? { avatarURL: profile.avatarUrl } : {}),
-                ...(files.length ? { files } : {}),
-                ...(resolved.threadId ? { threadId: resolved.threadId } : {}),
-                allowedMentions: { parse: [] },
-            });
-
-            state.processedIds.push(`${wikiKey}:${change.rcid}`);
-            state.processedIds = state.processedIds.slice(-MAX_PROCESSED_IDS);
+    let deliveryFailed = false;
+    if (pending.length > 0) {
+        const resolved = await resolveTarget(client, state);
+        if (!resolved) {
+            saveState(state); // keep webhook/forum ids, but allow a retry next check
+            return;
+        }
+        const webhook = await resolveWebhook(client, resolved.channel, state);
+        if (!webhook) {
             saveState(state);
-        } catch (err) {
-            // leave the change unprocessed so the next check can retry it.
-            console.error(`talkWatch: failed to post topic "${sectionName}" on ${change.title}:`, err.message);
+            return;
+        }
+
+        for (const { wikiKey, wikiConfig, changes } of pending) {
+            for (const change of changes) {
+                const sectionName = sectionNameFromSummary(change);
+                if (!sectionName) continue;
+
+                try {
+                    const revision = await getRevision(wikiConfig, change.revid);
+                    if (!revision) continue;
+                    const sectionWikitext = extractSectionWikitext(revision.wikitext, sectionName);
+                    if (sectionWikitext === null) continue;
+
+                    const { body: rawBody, unix } = extractSignatureAndBody(sectionWikitext, revision.timestamp);
+                    const { text, images } = wikitextToDiscord(rawBody, wikiConfig);
+                    const author = revision.user || change.user || "Anonymous";
+                    const profile = await getUserProfile(author, wikiConfig);
+                    const files = await buildAttachments(wikiConfig, images);
+
+                    await webhook.send({
+                        content: buildMessage({
+                            sectionName,
+                            body: text,
+                            unix,
+                            sectionUrl: sectionUrl(change.title, sectionName, wikiConfig),
+                            pageLabel: displayPageName(change.title),
+                            talkPageUrl: talkPageUrl(change.title, wikiConfig),
+                        }),
+                        username: discordUsername(author),
+                        ...(profile?.avatarUrl ? { avatarURL: profile.avatarUrl } : {}),
+                        ...(files.length ? { files } : {}),
+                        ...(resolved.threadId ? { threadId: resolved.threadId } : {}),
+                        allowedMentions: { parse: [] },
+                    });
+
+                    // the source endpoint is part of the id: the same rcid on
+                    // another wiki is a different change.
+                    state.processedIds.push(`${wikiConfig.apiEndpoint}|${change.rcid}`);
+                    state.processedIds = state.processedIds.slice(-MAX_PROCESSED_IDS);
+                    saveState(state);
+                } catch (err) {
+                    // leave the change unprocessed so the next check can retry it.
+                    deliveryFailed = true;
+                    console.error(`talkWatch: failed to post topic "${sectionName}" on ${change.title}:`, err.message);
+                }
+            }
         }
     }
-    }
 
+    // advance the replay boundary only when the whole window was read and
+    // delivered; undelivered topics stay inside it for the next retry.
+    if (!hadFailure && !deliveryFailed) {
+        state.lastCheck = scanStartedAt;
+        freshScanStartMs = null;
+    }
     saveState(state);
 }
 

@@ -24,6 +24,7 @@ const {
 
 const DATA_DIR = path.join(__dirname, "..", "data");
 const STATE_PATH = path.join(DATA_DIR, "server-config.json");
+const LOCK_PATH = path.join(DATA_DIR, "server-config.lock");
 const BACKUP_DIR = path.join(__dirname, "..", "backups");
 const BACKUP_PATTERN = /^server-config-.*\.json$/;
 
@@ -61,7 +62,13 @@ function reloadIfChanged() {
         const mtime = fs.statSync(STATE_PATH).mtimeMs;
         if (mtime === lastMtime) return;
         const parsed = readJson(STATE_PATH);
-        saved = parsed && typeof parsed === "object" ? parsed : {};
+        if (!isPlainObject(parsed)) {
+            // keep the last valid snapshot; an array/scalar/null root is a read failure.
+            console.warn("Ignoring data/server-config.json: its root is not a JSON object.");
+            lastMtime = mtime;
+            return;
+        }
+        saved = parsed;
         lastMtime = mtime;
     } catch (error) {
         if (error.code !== "ENOENT") {
@@ -83,7 +90,12 @@ function readSavedFromDisk() {
             return Object.keys(saved).length > 0 ? structuredClone(saved) : {};
         }
         const parsed = readJson(STATE_PATH);
-        return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+        if (!isPlainObject(parsed)) {
+            // never let an invalid root turn a write into an empty configuration.
+            console.warn("data/server-config.json has an invalid root; using the in-memory snapshot.");
+            return structuredClone(saved);
+        }
+        return parsed;
     } catch (error) {
         console.warn("Could not read data/server-config.json, using memory:", error.message);
         // deep clone so a failed mutation can't alter the saved snapshot.
@@ -109,6 +121,63 @@ function persist(data) {
 
 function ensureBackupDir() {
     fs.mkdirSync(BACKUP_DIR, { recursive: true });
+}
+
+// --- interprocess write lock ---
+// several bot instances can share one data folder. every read-modify-write of
+// the configuration file runs under this lock so two writers can't merge from
+// the same snapshot and lose one of the changes.
+const LOCK_STALE_MS = 30 * 1000;
+const LOCK_WAIT_MS = 5000;
+
+function sleepSync(ms) {
+    try {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+    } catch {
+        const end = Date.now() + ms;
+        while (Date.now() < end) { /* last resort */ }
+    }
+}
+
+function withStateLock(task) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const startedAt = Date.now();
+    let fd = null;
+    while (fd === null) {
+        try {
+            fd = fs.openSync(LOCK_PATH, "wx");
+            fs.writeSync(fd, JSON.stringify({ pid: process.pid, at: Date.now() }));
+        } catch (error) {
+            if (fd !== null) {
+                try { fs.closeSync(fd); } catch {}
+                try { fs.rmSync(LOCK_PATH, { force: true }); } catch {}
+                fd = null;
+            }
+            if (error.code !== "EEXIST") throw error;
+            // a crashed writer must not block every later save forever.
+            let stale = false;
+            try {
+                const info = JSON.parse(fs.readFileSync(LOCK_PATH, "utf8"));
+                stale = !Number.isFinite(info.at) || Date.now() - info.at > LOCK_STALE_MS;
+            } catch {
+                stale = true;
+            }
+            if (stale) {
+                try { fs.rmSync(LOCK_PATH, { force: true }); } catch {}
+                continue;
+            }
+            if (Date.now() - startedAt > LOCK_WAIT_MS) {
+                throw new Error("timed out waiting for the server config lock");
+            }
+            sleepSync(25);
+        }
+    }
+    try {
+        return task();
+    } finally {
+        try { fs.closeSync(fd); } catch {}
+        try { fs.rmSync(LOCK_PATH, { force: true }); } catch {}
+    }
 }
 
 function listBackups() {
@@ -149,7 +218,8 @@ function createBackup(reason = "scheduled") {
 }
 
 function startConfigBackups(intervalMs) {
-    ensureBackupDir();
+    // createBackup makes the directory inside its own error handler, so a
+    // failed mkdir can't interrupt startup before commands are registered.
     createBackup("startup");
     const configured = Number(CONFIG_BACKUP?.intervalMs);
     const ms = Number(intervalMs) > 0
@@ -182,7 +252,8 @@ function load() {
     if (fs.existsSync(STATE_PATH)) {
         try {
             const parsed = readJson(STATE_PATH);
-            saved = parsed && typeof parsed === "object" ? parsed : {};
+            if (!isPlainObject(parsed)) throw new Error("the root is not a JSON object");
+            saved = parsed;
             return;
         } catch (error) {
             console.warn("Could not read data/server-config.json:", error.message);
@@ -194,7 +265,8 @@ function load() {
         const name = backups.pop();
         try {
             const parsed = readJson(path.join(BACKUP_DIR, name));
-            saved = parsed && typeof parsed === "object" ? parsed : {};
+            if (!isPlainObject(parsed)) throw new Error("the root is not a JSON object");
+            saved = parsed;
             try {
                 persist(saved);
             } catch (error) {
@@ -268,50 +340,57 @@ function setServerOverrides(guildId, patch) {
     if (!guildId) return false;
     const id = String(guildId);
     try {
-        const current = readSavedFromDisk();
-        current[id] = deepMerge(current[id] || {}, patch);
-        persist(current);
-        saved = current;
-        scheduleConfigBackup();
-        return true;
+        return withStateLock(() => {
+            const current = readSavedFromDisk();
+            current[id] = deepMerge(current[id] || {}, patch);
+            persist(current);
+            saved = current;
+            scheduleConfigBackup();
+            return true;
+        });
     } catch (error) {
         console.error("Could not save server config:", error.message);
         return false;
     }
 }
 
+// returns { committed, durable }: the reset may be written while its archive
+// cleanup or immediate backup failed. callers must reconcile the committed
+// state and only report the durability warning separately.
 function resetServerOverrides(guildId) {
-    if (!guildId) return false;
+    if (!guildId) return { committed: false, durable: false };
     const id = String(guildId);
     try {
-        const current = readSavedFromDisk();
-        delete current[id];
-        persist(current);
-        saved = current;
-        // a stale archive would revive the settings on the next restart.
-        let durable = true;
-        try {
-            const archiveDir = path.join(DATA_DIR, "archive");
-            if (fs.existsSync(archiveDir)) {
-                for (const name of fs.readdirSync(archiveDir)) {
-                    if (name.startsWith(`${id}-`) && name.endsWith(".json")) {
-                        fs.rmSync(path.join(archiveDir, name), { force: true });
+        return withStateLock(() => {
+            const current = readSavedFromDisk();
+            delete current[id];
+            persist(current);
+            saved = current;
+            // a stale archive would revive the settings on the next restart.
+            let durable = true;
+            try {
+                const archiveDir = path.join(DATA_DIR, "archive");
+                if (fs.existsSync(archiveDir)) {
+                    for (const name of fs.readdirSync(archiveDir)) {
+                        if (name.startsWith(`${id}-`) && name.endsWith(".json")) {
+                            fs.rmSync(path.join(archiveDir, name), { force: true });
+                        }
                     }
                 }
+            } catch (error) {
+                console.warn("Could not remove archived settings:", error.message);
+                durable = false;
             }
-        } catch (error) {
-            console.warn("Could not remove archived settings:", error.message);
-            durable = false;
-        }
-        // back up immediately so a pre-reset backup is never the newest one.
-        if (!createBackup("after reset")) durable = false;
-        if (!durable) {
-            console.error("Reset was saved but is not durable: archive cleanup or backup failed.");
-        }
-        return durable;
+            // back up immediately so a pre-reset backup is never the newest one.
+            if (!createBackup("after reset")) durable = false;
+            if (!durable) {
+                console.error("Reset was saved but is not durable: archive cleanup or backup failed.");
+            }
+            return { committed: true, durable };
+        });
     } catch (error) {
         console.error("Could not save server config:", error.message);
-        return false;
+        return { committed: false, durable: false };
     }
 }
 
@@ -319,17 +398,19 @@ function resetServerOverrides(guildId) {
 // data/archive/ instead of just being lost, and restored if it's added back.
 function archiveServerConfig(guildId) {
     const id = String(guildId);
-    const current = readSavedFromDisk();
-    if (!current[id]) return false;
-    const archiveDir = path.join(DATA_DIR, "archive");
-    const archivePath = path.join(archiveDir, `${id}-${Date.now()}.json`);
     try {
-        fs.mkdirSync(archiveDir, { recursive: true });
-        fs.writeFileSync(archivePath, `${JSON.stringify(current[id], null, 2)}\n`);
-        delete current[id];
-        persist(current);
-        saved = current;
-        return true;
+        return withStateLock(() => {
+            const current = readSavedFromDisk();
+            if (!current[id]) return false;
+            const archiveDir = path.join(DATA_DIR, "archive");
+            const archivePath = path.join(archiveDir, `${id}-${Date.now()}.json`);
+            fs.mkdirSync(archiveDir, { recursive: true });
+            fs.writeFileSync(archivePath, `${JSON.stringify(current[id], null, 2)}\n`);
+            delete current[id];
+            persist(current);
+            saved = current;
+            return true;
+        });
     } catch (error) {
         console.error("Could not archive server config:", error.message);
         return false;
@@ -338,28 +419,30 @@ function archiveServerConfig(guildId) {
 
 function restoreServerConfig(guildId) {
     const id = String(guildId);
-    const current = readSavedFromDisk();
-    if (current[id]) return false;
-    const archiveDir = path.join(DATA_DIR, "archive");
     try {
-        if (!fs.existsSync(archiveDir)) return false;
-        const files = fs.readdirSync(archiveDir)
-            .filter(name => name.startsWith(`${id}-`) && name.endsWith(".json"))
-            .sort();
-        if (files.length === 0) return false;
-        const latest = files[files.length - 1];
-        const parsed = JSON.parse(fs.readFileSync(path.join(archiveDir, latest), "utf8"));
-        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
-        current[id] = parsed;
-        persist(current);
-        saved = current;
-        // the settings are active now; a failed cleanup must not report failure.
-        try {
-            fs.rmSync(path.join(archiveDir, latest), { force: true });
-        } catch (error) {
-            console.warn(`Restored settings but could not remove archive ${latest}:`, error.message);
-        }
-        return true;
+        return withStateLock(() => {
+            const current = readSavedFromDisk();
+            if (current[id]) return false;
+            const archiveDir = path.join(DATA_DIR, "archive");
+            if (!fs.existsSync(archiveDir)) return false;
+            const files = fs.readdirSync(archiveDir)
+                .filter(name => name.startsWith(`${id}-`) && name.endsWith(".json"))
+                .sort();
+            if (files.length === 0) return false;
+            const latest = files[files.length - 1];
+            const parsed = JSON.parse(fs.readFileSync(path.join(archiveDir, latest), "utf8"));
+            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+            current[id] = parsed;
+            persist(current);
+            saved = current;
+            // the settings are active now; a failed cleanup must not report failure.
+            try {
+                fs.rmSync(path.join(archiveDir, latest), { force: true });
+            } catch (error) {
+                console.warn(`Restored settings but could not remove archive ${latest}:`, error.message);
+            }
+            return true;
+        });
     } catch (error) {
         console.warn("Could not restore server config:", error.message);
         return false;
@@ -454,22 +537,25 @@ function getRemovedWikiKeys(guildId) {
 
 function setRemovedWikiKeys(guildId, keys) {
     const id = String(guildId);
-    const next = readSavedFromDisk();
-    next[id] = next[id] || {};
-    if (keys.length > 0) next[id].removedWikis = keys;
-    else delete next[id].removedWikis;
     try {
-        persist(next);
-        saved = next;
-        scheduleConfigBackup();
-        return true;
+        return withStateLock(() => {
+            const next = readSavedFromDisk();
+            next[id] = next[id] || {};
+            if (keys.length > 0) next[id].removedWikis = keys;
+            else delete next[id].removedWikis;
+            persist(next);
+            saved = next;
+            scheduleConfigBackup();
+            return true;
+        });
     } catch (error) {
         console.error("Could not save server config:", error.message);
         return false;
     }
 }
 
-// removes a custom wiki, or marks a built-in preset as removed for this server.
+// removes a custom wiki, or marks a preset as removed for this server (that
+// includes custom wikis inherited from editMe, which can't be deleted).
 // accepts the internal key or the wiki prefix.
 function removeWiki(guildId, key) {
     if (!guildId || !key) return false;
@@ -478,7 +564,7 @@ function removeWiki(guildId, key) {
     if (saved[id]?.customWikis?.[resolved]) {
         return removeCustomWiki(id, resolved);
     }
-    if (WIKIS[resolved]) {
+    if (WIKIS[resolved] || getCustomWikis(id)[resolved]) {
         const removed = getRemovedWikiKeys(id);
         if (removed.includes(resolved)) return false;
         return setRemovedWikiKeys(id, [...removed, resolved]);
@@ -543,15 +629,17 @@ function setCustomWiki(guildId, key, wiki) {
 function setWikiMap(guildId, map) {
     if (!guildId) return false;
     const id = String(guildId);
-    const next = readSavedFromDisk();
-    next[id] = next[id] || {};
-    if (Object.keys(map).length > 0) next[id].wikiMap = map;
-    else delete next[id].wikiMap;
     try {
-        persist(next);
-        saved = next;
-        scheduleConfigBackup();
-        return true;
+        return withStateLock(() => {
+            const next = readSavedFromDisk();
+            next[id] = next[id] || {};
+            if (Object.keys(map).length > 0) next[id].wikiMap = map;
+            else delete next[id].wikiMap;
+            persist(next);
+            saved = next;
+            scheduleConfigBackup();
+            return true;
+        });
     } catch (error) {
         console.error("Could not save server config:", error.message);
         return false;
@@ -561,16 +649,18 @@ function setWikiMap(guildId, map) {
 function removeCustomWiki(guildId, key) {
     if (!guildId) return false;
     const id = String(guildId);
-    const next = readSavedFromDisk();
-    if (!next[id]?.customWikis?.[key]) return false;
-    delete next[id].customWikis[key];
-    if (Array.isArray(next[id].wikis)) next[id].wikis = next[id].wikis.filter(item => item !== key);
-    if (next[id].defaultWiki === key) delete next[id].defaultWiki;
     try {
-        persist(next);
-        saved = next;
-        scheduleConfigBackup();
-        return true;
+        return withStateLock(() => {
+            const next = readSavedFromDisk();
+            if (!next[id]?.customWikis?.[key]) return false;
+            delete next[id].customWikis[key];
+            if (Array.isArray(next[id].wikis)) next[id].wikis = next[id].wikis.filter(item => item !== key);
+            if (next[id].defaultWiki === key) delete next[id].defaultWiki;
+            persist(next);
+            saved = next;
+            scheduleConfigBackup();
+            return true;
+        });
     } catch (error) {
         console.error("Could not save server config:", error.message);
         return false;
@@ -680,6 +770,30 @@ function getEventTrackerDistributions() {
         }
     }
     return merged;
+}
+
+// like getTrackerRoutes, but for event distribution routes: the server that
+// supplied each channel mapping (null = operator default).
+function getEventTrackerRoutes() {
+    const routes = new Map();
+    for (const [channelId, universes] of Object.entries(EVENT_TRACKER?.distribution || {})) {
+        routes.set(channelId, { universes, ownerGuildId: null });
+    }
+    for (const [channelId, universes] of Object.entries(editMe?.default?.eventTracker?.distribution || {})) {
+        routes.set(channelId, { universes, ownerGuildId: null });
+    }
+    const ids = new Set([
+        ...Object.keys(saved),
+        ...Object.keys(editMe || {}).filter(id => id !== "default")
+    ]);
+    for (const id of ids) {
+        const distribution = saved[id]?.eventTracker?.distribution ?? editMe?.[id]?.eventTracker?.distribution;
+        if (!distribution || typeof distribution !== "object" || Array.isArray(distribution)) continue;
+        for (const [channelId, universes] of Object.entries(distribution)) {
+            routes.set(channelId, { universes, ownerGuildId: String(id) });
+        }
+    }
+    return routes;
 }
 
 function getEventTrackerConfig(guildId) {
@@ -985,7 +1099,14 @@ load();
 // migrate old key-based references once, then keep the cleaned file.
 if (migrateSavedConfig(saved)) {
     try {
-        persist(saved);
+        withStateLock(() => {
+            // migrate the latest on-disk snapshot so a stale memory copy can't
+            // overwrite another instance's settings.
+            const current = readSavedFromDisk();
+            migrateSavedConfig(current);
+            persist(current);
+            saved = current;
+        });
         console.log("serverConfig: migrated old saved settings.");
     } catch (error) {
         console.warn("Could not write the migrated server config:", error.message);
@@ -1049,6 +1170,7 @@ module.exports = {
     getTrackerConfig,
     getTrackerDistributions,
     getTrackerRoutes,
+    getEventTrackerRoutes,
     getVisitPingRoleId,
     getEventTrackerConfig,
     getEventTrackerDistributions,

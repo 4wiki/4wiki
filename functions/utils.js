@@ -1,9 +1,103 @@
 let fetchInstance;
+const dns = require("dns");
+const net = require("net");
+
+// address ranges a wiki/media URL must never reach on the bot's network.
+function isPrivateAddress(address) {
+    const ip = String(address || "").replace(/^\[|\]$/g, "").toLowerCase();
+    const family = net.isIP(ip);
+
+    if (family === 4) {
+        const [a, b] = ip.split(".").map(Number);
+        if (a === 0 || a === 10 || a === 127) return true;
+        if (a === 169 && b === 254) return true; // link-local + metadata
+        if (a === 172 && b >= 16 && b <= 31) return true;
+        if (a === 192 && b === 168) return true;
+        if (a === 100 && b >= 64 && b <= 127) return true;
+        if (a === 192 && b === 0) return true;
+        if (a === 198 && (b === 18 || b === 19)) return true;
+        if (a >= 224) return true; // multicast/reserved
+        return false;
+    }
+
+    if (family === 6) {
+        if (ip === "::" || ip === "::1") return true;
+        if (ip.startsWith("fc") || ip.startsWith("fd")) return true; // unique local
+        if (ip.startsWith("fe80")) return true; // link-local
+        if (ip.startsWith("ff")) return true; // multicast
+        const mapped = ip.match(/::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+        if (mapped) return isPrivateAddress(mapped[1]);
+        return false;
+    }
+
+    return false;
+}
+
+// resolves the destination before requesting it. (DNS can still change
+// between this check and the connection; this stops the ordinary cases.)
+async function assertPublicDestination(rawUrl) {
+    let url;
+    try {
+        url = new URL(String(rawUrl));
+    } catch {
+        throw new Error("Invalid destination URL.");
+    }
+    if (url.protocol !== "http:" && url.protocol !== "https:") {
+        throw new Error("Only http(s) destinations are allowed.");
+    }
+
+    const host = url.hostname.replace(/^\[|\]$/g, "");
+    if (net.isIP(host)) {
+        if (isPrivateAddress(host)) throw new Error("Refusing to fetch a private network address.");
+        return;
+    }
+    const lower = host.toLowerCase();
+    if (!lower || lower === "localhost" || lower.endsWith(".localhost") || lower.endsWith(".local") || lower.endsWith(".internal")) {
+        throw new Error("Refusing to fetch a private network address.");
+    }
+
+    const addresses = await dns.promises.lookup(host, { all: true });
+    if (addresses.length === 0 || addresses.some(entry => isPrivateAddress(entry.address))) {
+        throw new Error(`Refusing to fetch ${host}: it resolves to a private address.`);
+    }
+}
+
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+// follows redirects manually so every hop is checked, not just the first URL.
+async function fetchChecked(fetchImpl, rawUrl, options, maxRedirects = 5) {
+    let currentUrl = String(rawUrl);
+    let currentOptions = { ...options };
+
+    for (let redirects = 0; ; redirects++) {
+        await assertPublicDestination(currentUrl);
+        const response = await fetchImpl(currentUrl, { ...currentOptions, redirect: "manual" });
+        if (!REDIRECT_STATUSES.has(response.status)) return response;
+
+        const location = response.headers.get("location");
+        if (!location) return response;
+        // don't leave the redirect body's connection open.
+        try {
+            response.body?.destroy?.();
+        } catch {}
+        if (redirects >= maxRedirects) throw new Error("Too many redirects.");
+
+        currentUrl = new URL(location, currentUrl).toString();
+        // a redirected POST becomes a body-less GET.
+        if (response.status === 303 ||
+            ((response.status === 301 || response.status === 302) &&
+                currentOptions.method && currentOptions.method !== "GET" && currentOptions.method !== "HEAD")) {
+            currentOptions = { ...currentOptions, method: "GET" };
+            delete currentOptions.body;
+        }
+    }
+}
+
 /**
  * lazy-loading node-fetch wrapper.
  * requires Node.js >= 17.3.0 for AbortSignal.timeout support in callers.
  */
-async function retry(operation, label, attempts = 3) {
+async function retry(operation, label, attempts = 3, formatError = error => error?.message || error) {
     let lastError;
 
     for (let attempt = 1; attempt <= attempts; attempt++) {
@@ -14,11 +108,11 @@ async function retry(operation, label, attempts = 3) {
             lastError = err;
             if (attempt === attempts) break;
 
-            console.warn(`${label} failed on attempt ${attempt}/${attempts}: ${err.message}`);
+            console.warn(`${label} failed on attempt ${attempt}/${attempts}: ${formatError(err)}`);
         }
     }
 
-    console.error(`${label} failed after ${attempts} attempts:`, lastError?.message || lastError);
+    console.error(`${label} failed after ${attempts} attempts:`, formatError(lastError));
     throw lastError;
 }
 
@@ -29,24 +123,33 @@ const fetch = async (...args) => {
     }
 
     let [urlOrRequest, options = {}] = args;
-    const hasExplicitSignal = Boolean(options.signal);
+    // logLabel/redactUrl/validateDestination only affect diagnostics and
+    // destination checks, never the request payload itself.
+    const { logLabel, redactUrl, validateDestination, ...requestOptionsBase } = options;
+    const hasExplicitSignal = Boolean(requestOptionsBase.signal);
+    const label = logLabel || (typeof urlOrRequest === "string" ? urlOrRequest : "request");
+    const formatError = redactUrl && typeof urlOrRequest === "string"
+        ? error => String(error?.message || error).split(urlOrRequest).join("<redacted>")
+        : error => error?.message || error;
 
     return retry(async () => {
-        const requestOptions = { ...options };
+        const requestOptions = { ...requestOptionsBase };
 
         // add a fresh timeout for each attempt so one timeout doesn't cancel all retries.
         if (AbortSignal.timeout && !hasExplicitSignal) {
             requestOptions.signal = AbortSignal.timeout(10000);
         }
 
-        const response = await fetchInstance(urlOrRequest, requestOptions);
+        const response = validateDestination && typeof urlOrRequest === "string"
+            ? await fetchChecked(fetchInstance, urlOrRequest, requestOptions)
+            : await fetchInstance(urlOrRequest, requestOptions);
 
         if (response.status >= 500 || response.status === 429) {
             throw new Error(`HTTP ${response.status}`);
         }
 
         return response;
-    }, `fetch ${typeof urlOrRequest === "string" ? urlOrRequest : "request"}`);
+    }, `fetch ${label}`, 3, formatError);
 };
 
 /**

@@ -8,17 +8,39 @@ const { formatMarkdownLink } = require("./utils.js");
 
 const statePath = resolveStateFile("visitchecker.json", [path.join("tracker", "visitchecker.json")]);
 let lastAnnouncedVisits = {};
+// state keys with unsaved changes: a failed save is retried on later polls.
+const dirtyStateKeys = new Set();
 const activeChecks = new Set();
 const channelCache = new Map();
 const warnedChannels = new Set();
 
-function loadState() {
-    if (!fs.existsSync(statePath)) {
-        fs.mkdirSync(path.dirname(statePath), { recursive: true });
-        fs.writeFileSync(statePath, "{}\n");
-    }
+// Date's range; larger offsets make toISOString() throw.
+const MAX_DATE_MS = 8.64e15;
 
-    lastAnnouncedVisits = JSON.parse(fs.readFileSync(statePath, "utf8"));
+function loadState() {
+    try {
+        if (!fs.existsSync(statePath)) {
+            fs.mkdirSync(path.dirname(statePath), { recursive: true });
+            fs.writeFileSync(statePath, "{}\n");
+        }
+
+        const parsed = JSON.parse(fs.readFileSync(statePath, "utf8"));
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+            throw new Error("the root is not a JSON object");
+        }
+        lastAnnouncedVisits = parsed;
+    } catch (error) {
+        // keep the unreadable snapshot for diagnosis instead of overwriting it
+        // on the next save, and keep running without checkpoints.
+        const corruptPath = `${statePath}.corrupt-${Date.now()}`;
+        try {
+            if (fs.existsSync(statePath)) fs.renameSync(statePath, corruptPath);
+            console.error(`Tracker: could not read ${statePath}; kept it at ${corruptPath} and starting without checkpoints:`, error.message);
+        } catch (renameError) {
+            console.error(`Tracker: could not read ${statePath} (${error.message}) and could not preserve it (${renameError.message}); starting without checkpoints.`);
+        }
+        lastAnnouncedVisits = {};
+    }
 }
 
 function saveState() {
@@ -45,13 +67,8 @@ function isLegacyRecord(record) {
 }
 
 function isConfigured() {
-    const games = getGames();
-    // a ping role is optional: without one the tracker posts without pings.
-    return games.length > 0 &&
-        games.every(game =>
-            game.channelId && !game.channelId.startsWith("DISCORD_") &&
-            game.universeId && !game.universeId.startsWith("ROBLOX_")
-        );
+    // getGames() already drops placeholder routes; pause only when none remain.
+    return getGames().length > 0;
 }
 
 // distribution entries are a universe id string or an object:
@@ -77,12 +94,19 @@ function normalizeGame(channelId, entry) {
 }
 
 function getGames() {
+    // placeholder ids mean "not configured yet": drop those routes instead of
+    // rejecting the whole list, so valid routes keep working.
+    const isRealRoute = game =>
+        game.universeId && game.channelId &&
+        !game.channelId.startsWith("DISCORD_") &&
+        !game.universeId.startsWith("ROBLOX_");
+
     const distribution = getTrackerDistributions();
     if (distribution && typeof distribution === "object" && Object.keys(distribution).length > 0) {
         return Object.entries(distribution).flatMap(([channelId, universes]) => {
             const entries = Array.isArray(universes) ? universes : [universes];
             return entries.map(entry => normalizeGame(channelId, entry));
-        }).filter(game => game.universeId && game.channelId);
+        }).filter(isRealRoute);
     }
 
     // backward-compatible support for the original channelId/universeId format.
@@ -96,7 +120,7 @@ function getGames() {
             channelIds[index] || (channelIds.length === 1 ? channelIds[0] : "") || "",
             universeId
         ))
-        .filter(game => game.universeId && game.channelId);
+        .filter(isRealRoute);
 }
 
 async function fetchJson(url, options = {}) {
@@ -150,7 +174,8 @@ function getUpdateMaxBatchAgeMs(settings = getTrackerConfig()) {
 
 function getUpdatePingAfterMs(settings = getTrackerConfig()) {
     const value = Number(settings.updatePingAfterMs);
-    return Number.isFinite(value) && value >= 0 ? value : 2 * 60 * 60 * 1000;
+    // clamp to Date's range: baseline seeding subtracts this from Date.now().
+    return Number.isFinite(value) && value >= 0 ? Math.min(value, MAX_DATE_MS) : 2 * 60 * 60 * 1000;
 }
 
 async function flushUpdateBatch(channel, record, now, canPing = true, settings = getTrackerConfig(channel.guildId)) {
@@ -230,6 +255,11 @@ async function checkTracker(client, game) {
         // not consume another channel's announcement.
         const stateKey = `${channelId}:${universeId}`;
         let record = lastAnnouncedVisits[stateKey] || {};
+        // snapshot the saved values before mutating the record in place.
+        const savedPlaceIds = JSON.stringify(Array.isArray(record.placeIds) ? record.placeIds : null);
+        const savedPlaceUpdates = JSON.stringify(
+            record.placeUpdates && typeof record.placeUpdates === "object" ? record.placeUpdates : null
+        );
         let hasChanges = false;
         const seedBaseline = isLegacyRecord(record);
         if (seedBaseline && typeof record.lastUpdatedTimestamp !== "undefined") {
@@ -314,7 +344,7 @@ async function checkTracker(client, game) {
             // nothing stays muted afterwards.
             const seedFrequency = Number(gameFrequency || settings.frequency || 10000);
             const seedVisits = Number(gameData.visits);
-            if (Number.isFinite(seedFrequency) && seedFrequency > 0 && Number.isFinite(seedVisits)) {
+            if (Number.isSafeInteger(seedFrequency) && seedFrequency > 0 && Number.isFinite(seedVisits) && seedVisits >= 0) {
                 record.lastVisit = Math.floor(seedVisits / seedFrequency) * seedFrequency;
                 hasChanges = true;
             }
@@ -396,12 +426,24 @@ async function checkTracker(client, game) {
             else delete record.placeUpdates[placeId];
         }
         if (seedPlaceUpdates) hasChanges = true;
+        // the final baselines (after restoring failed sends) are what gets
+        // saved, so they decide whether the record is dirty.
+        if (JSON.stringify(record.placeIds ?? null) !== savedPlaceIds) hasChanges = true;
+        if (JSON.stringify(record.placeUpdates ?? null) !== savedPlaceUpdates) hasChanges = true;
 
         const frequency = Number(gameFrequency || settings.frequency);
         const visits = Number(gameData.visits);
-        if (Number.isFinite(frequency) && frequency > 0 && Number.isFinite(visits)) {
+        if (Number.isSafeInteger(frequency) && frequency > 0 && Number.isSafeInteger(visits) && visits >= 0) {
             const reached = Math.floor(visits / frequency) * frequency;
-            const previous = Number(record.lastVisit) || 0;
+            const storedPrevious = Number(record.lastVisit);
+            const previousValid = Number.isSafeInteger(storedPrevious) && storedPrevious >= 0;
+            if (!previousValid) {
+                // an invalid stored checkpoint would poison every comparison:
+                // adopt the current milestone as the baseline.
+                record.lastVisit = reached;
+                hasChanges = true;
+            }
+            const previous = previousValid ? storedPrevious : reached;
             const first = Math.floor(previous / frequency) * frequency + frequency;
             // list every multiple crossed since the last announced one, so a
             // frequency change or a long gap never skips milestones.
@@ -429,9 +471,17 @@ async function checkTracker(client, game) {
             }
         }
 
-        if (hasChanges) {
+        if (hasChanges || dirtyStateKeys.has(stateKey)) {
             lastAnnouncedVisits[stateKey] = record;
-            saveState();
+            dirtyStateKeys.add(stateKey);
+            try {
+                saveState();
+                // the whole snapshot was written, so every key is clean again.
+                dirtyStateKeys.clear();
+            } catch (error) {
+                // keep the acknowledged sends in memory and retry next poll.
+                console.error("Tracker: could not save state; will retry on the next poll:", error.message);
+            }
         }
 
         console.log(`${record.name}: ${gameData.visits} visits, Places: ${currentPlaceIds.length}, Root Updated: ${latestRootUpdate || "n/a"}`);

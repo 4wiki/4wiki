@@ -13,6 +13,9 @@ async function hasContributionScores(wikiConfig) {
     if (cached && Date.now() < cached.expiresAt) return cached.supported;
 
     let supported = false;
+    // only a successful, valid extension list may be cached: timeouts, HTTP
+    // errors and API errors stay retryable.
+    let cacheable = false;
     try {
         const params = new URLSearchParams({
             action: "query",
@@ -26,16 +29,22 @@ async function hasContributionScores(wikiConfig) {
             signal: AbortSignal.timeout(5000)
         });
         if (res.ok) {
-            const extensions = (await res.json()).query?.extensions || [];
-            supported = extensions.some(extension =>
-                String(extension.name || "").toLowerCase() === "contributionscores"
-            );
+            const data = await res.json();
+            const extensions = data.query?.extensions;
+            if (Array.isArray(extensions)) {
+                supported = extensions.some(extension =>
+                    String(extension.name || "").toLowerCase() === "contributionscores"
+                );
+                cacheable = true;
+            }
         }
     } catch (error) {
         console.warn("Failed to check the ContributionScores extension:", error.message);
     }
 
-    extensionCache.set(wikiConfig.apiEndpoint, { supported, expiresAt: Date.now() + EXTENSION_CACHE_MS });
+    if (cacheable) {
+        extensionCache.set(wikiConfig.apiEndpoint, { supported, expiresAt: Date.now() + EXTENSION_CACHE_MS });
+    }
     return supported;
 }
 

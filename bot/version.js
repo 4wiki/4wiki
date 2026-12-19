@@ -1,6 +1,6 @@
 const { execSync } = require("child_process");
 
-const REPOSITORY_URL = "https://github.com/conecorpwiki/wikiguy";
+const REPOSITORY_URL = "https://github.com/4wiki/4wiki";
 
 let cached = null;
 

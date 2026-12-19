@@ -28,13 +28,20 @@ function loadState() {
 }
 
 function saveState(record) {
+    const tempPath = `${STATE_PATH}.tmp`;
     try {
         fs.mkdirSync(path.dirname(STATE_PATH), { recursive: true });
         // merge into the latest file so a concurrent welcome send isn't lost.
         const current = loadState();
         Object.assign(current, record);
-        fs.writeFileSync(STATE_PATH, `${JSON.stringify(current, null, 2)}\n`);
+        // write the merged snapshot aside first: a failed write leaves the
+        // live file (and its message ids) readable after a restart.
+        fs.writeFileSync(tempPath, `${JSON.stringify(current, null, 2)}\n`);
+        fs.renameSync(tempPath, STATE_PATH);
     } catch (error) {
+        try {
+            fs.rmSync(tempPath, { force: true });
+        } catch {}
         console.warn("introMessage: could not save state:", error.message);
     }
 }

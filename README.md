@@ -20,7 +20,7 @@
 1. Clone the repository and enter its directory:
 
    ```bash
-   git clone https://github.com/conecorpwiki/wikiguy.git
+   git clone https://github.com/4wiki/4wiki.git
    cd wikiguy
    ```
 
@@ -84,7 +84,7 @@ When adding a wiki, add its configuration to `WIKIS` and update `WIKI_MAP` or th
 
 ## Per-server configuration (`/panel`)
 
-`/panel` opens an ephemeral Components V2 panel for the server (the same panel is also available as `/setup`). It can be used by the user IDs listed in `ADMIN_USER_IDS`.
+`/panel` opens an ephemeral Components V2 panel for the server (the same panel is also available as `/setup`). It can be used by members with the **Manage Server** permission and by the user IDs listed in `ADMIN_USER_IDS`.
 
 The panel shows the server’s current nickname, bio, profile picture, banner, enabled wikis, default wiki, command toggles, feature toggles and speedrun presets, with dedicated buttons to edit each one:
 
@@ -96,7 +96,7 @@ The panel shows the server’s current nickname, bio, profile picture, banner, e
 - **Upload** — upload limits and expiry (`UPLOAD` equivalent), shown in the upload server.
 - **Tracker** — Roblox visit/update tracker: multi-channel and ping-role selects, milestone interval, ping-after and batch window.
 - **Event tracker** — visibility radio group, grace period, ping role, a multi-channel select and an advanced layout for interval, look-ahead, distribution, Discord events, retry attempts, stagger and max pages.
-- **Wiki configuration** — one modal combining: the default wiki select, the multiline wiki map (`ID: wiki-key,` per line, quotes/commas optional), adding one or more wikis as JSON (indented fragments and unquoted keys accepted; `prefix`/`emoji` optional), a checkbox to make the first added wiki the default, and a comma-separated list of wiki keys to remove. Invalid syntax or unknown wiki keys are rejected with an ephemeral error.
+- **Wiki configuration** — one modal combining: the default wiki select, the multiline wiki map (`ID: wiki-key,` per line, quotes/commas optional), adding one or more wikis as JSON (indented fragments and unquoted keys accepted; `prefix`/`emoji` optional), and a comma-separated list of wiki keys to remove. Invalid syntax or unknown wiki keys are rejected with an ephemeral error. To make a newly added wiki the default, save it first, reopen the editor, then select it as the default wiki.
 
 Server-locked features only show their buttons and checkbox options in the server where they can run: upload and the watchers in `UPLOAD.guildId`, the trackers and Discord events in `TRACKER.guildId`, and `/cosmetic` plus the untitled tag game preset in `COSMETIC.guildId`.
 

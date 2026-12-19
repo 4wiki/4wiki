@@ -59,13 +59,13 @@ const HEADER = "## New pages for deletion";
 // single post with this title. the starter message is only sent when creating it.
 const FORUM_POST_TITLE = "New pages for deletion";
 const FORUM_STARTER_MESSAGE = "This post will notify future files that are candidates for deletion.";
-// the category the watcher tracks; used in the overwrite summary below.
-const CATEGORY_URL = "https://doorsgame.wiki/wiki/Category:Candidates_for_deletion";
 // plain message sent when the category becomes empty again.
 const ALL_DELETED_MESSAGE = "all files have been deleted. congrats!";
 
-function buildRemainingSummary(count) {
-    return `${count} files are remaining [candidates for deletion](<${CATEGORY_URL}>)`;
+function buildRemainingSummary(count, wikiConfig) {
+    const categoryUrl = wikiConfig ? pageUrl(CATEGORY_TITLE, "", wikiConfig) : null;
+    const label = "candidates for deletion";
+    return `${count} files are remaining ${categoryUrl ? `[${label}](<${categoryUrl}>)` : label}`;
 }
 
 const getBotUserAgent = () => `${getBotName()} Discord bot`;
@@ -438,7 +438,7 @@ function chunkItems(header, items) {
 // wraps the lines/links of candidates that disappeared from the category in
 // ||~~...~~|| by editing the previously sent messages. returns the messages
 // that still have unstruck units (fully struck ones are dropped from tracking).
-async function strikeDeletedCandidates(target, messages, currentMemberSet, client) {
+async function strikeDeletedCandidates(target, messages, currentMemberSet, client, wikiConfig) {
     const updated = [];
 
     for (const message of messages) {
@@ -480,7 +480,7 @@ async function strikeDeletedCandidates(target, messages, currentMemberSet, clien
             // when striking would push the message over the limit, overwrite
             // the whole message with a summary of the category instead.
             if (content.length > MAX_MESSAGE_LENGTH) {
-                content = buildRemainingSummary(currentMemberSet.size);
+                content = buildRemainingSummary(currentMemberSet.size, wikiConfig);
                 units.forEach(unit => { unit.struck = true; });
             }
 
@@ -585,7 +585,7 @@ async function checkForNewCandidates(client) {
             return;
         }
         if (resolved.target?.isTextBased?.()) {
-            trackedMessages = await strikeDeletedCandidates(resolved.target, trackedMessages, currentMemberSet, client);
+            trackedMessages = await strikeDeletedCandidates(resolved.target, trackedMessages, currentMemberSet, client, wikiConfig);
             if (wantsAllDeleted) {
                 try {
                     await resolved.target.send({
@@ -625,15 +625,20 @@ async function checkForNewCandidates(client) {
     // strike through deleted candidates in the previously sent messages first,
     // so edits land before the new announcement.
     if (hasPendingStrike) {
-        trackedMessages = await strikeDeletedCandidates(target, trackedMessages, currentMemberSet, client);
+        trackedMessages = await strikeDeletedCandidates(target, trackedMessages, currentMemberSet, client, wikiConfig);
     }
 
+    // candidates whose announcement Discord did not accept stay "new" for
+    // the next check instead of being silently marked as observed.
+    const undelivered = new Set();
     for (const chunk of chunkItems(buildHeader(rolePing), items)) {
         try {
             const message = await target.send({ content: chunk.content, allowedMentions, ...sendOptions });
             if (message?.id) trackedMessages.push({ id: message.id, channelId: message.channelId, units: chunk.units });
+            else chunk.units.forEach(unit => undelivered.add(unit.title));
         } catch (err) {
             console.error("deletionWatch: failed to send message:", err.message);
+            chunk.units.forEach(unit => undelivered.add(unit.title));
         }
     }
 
@@ -650,7 +655,12 @@ async function checkForNewCandidates(client) {
     }
 
     // save state only after the announcement was attempted so a failure retries next check.
-    saveState(titles, forumThreadId, trackedMessages);
+    // a candidate Discord rejected is left out of the baseline, so it is new again.
+    saveState(
+        undelivered.size > 0 ? titles.filter(title => !undelivered.has(title)) : titles,
+        forumThreadId,
+        trackedMessages
+    );
 }
 
 function startDeletionWatch(client) {    // reschedules itself so /admin changes (channel, interval, enabled) apply
