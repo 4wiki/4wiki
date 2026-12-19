@@ -161,10 +161,10 @@ test("the universe union keeps one entry per universe", () => {
     assert.equal(union[1].ping, false);
 });
 
-test("the update aspect shows rootPlaceOnly and the visit aspect leaves it alone", () => {
+test("rootPlaceOnly is shown in both aspects", () => {
     const distribution = { a: [{ id: "10", rootPlaceOnly: true, visitPing: true }] };
     assert.deepEqual(JSON.parse(formatTrackerAspect(distribution, "update")), [{ id: "10", rootPlaceOnly: true }]);
-    assert.deepEqual(JSON.parse(formatTrackerAspect(distribution, "visit")), [{ id: "10", visitPing: true }]);
+    assert.deepEqual(JSON.parse(formatTrackerAspect(distribution, "visit")), [{ id: "10", visitPing: true, rootPlaceOnly: true }]);
 });
 
 test("rootPlaceOnly is read from the entry and legacy ids still resolve", () => {

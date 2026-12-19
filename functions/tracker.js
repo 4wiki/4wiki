@@ -65,7 +65,8 @@ function normalizeGame(channelId, entry) {
     return {
         channelId: String(channelId),
         universeId: String(universeId || ""),
-        // only root place updates are announced for this entry.
+        // root place only: no subplace announcements, but visit milestones
+        // (a root place stat) and root place updates still post.
         rootPlaceOnly: isObject ? entry.rootPlaceOnly === true : false,
         updatePing: isObject ? (entry.updatePing ?? entry.ping) !== false : true,
         visitPing: isObject ? (entry.visitPing ?? entry.ping) === true : false,
@@ -407,9 +408,7 @@ async function checkTracker(client, game) {
             if (reached > previous && reached >= first) {
                 const count = Math.floor((reached - first) / frequency) + 1;
                 let announced = true;
-                // root-place-only entries mute visit milestones too; the
-                // milestone is still advanced below so it can't flood later.
-                if (canVisitHere && announceVisits && !rootPlaceOnly) {
+                if (canVisitHere && announceVisits) {
                     // no role configured means no pings at all.
                     const roleId = visitPing && visitPingRoleId ? visitPingRoleId : null;
                     const milestones = count === 1
