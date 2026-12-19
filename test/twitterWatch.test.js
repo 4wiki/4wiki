@@ -1,0 +1,234 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const test = require("node:test");
+
+const {
+    resolveWatchConfig,
+    runTwitterWatchRound,
+    startTwitterWatch
+} = require("../bot/twitterWatch.js");
+const { getTwitterWatchConfig, resolveTwitterChannelIds } = require("../functions/serverConfig.js");
+
+test("startTwitterWatch returns null when TWITTER_WATCH is disabled by default", () => {
+    const timer = startTwitterWatch({});
+    assert.equal(timer, null);
+});
+
+test("Wikiguy imports eyestalk without starting Eyestalk's bot or creating data/", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "wikiguy-eyestalk-"));
+    const prevCwd = process.cwd();
+    try {
+        process.chdir(tmpDir);
+        const eyestalk = await import("eyestalk");
+        assert.equal(typeof eyestalk.FetcherChain, "function");
+        assert.equal(typeof eyestalk.StateStore, "function");
+        assert.equal(typeof eyestalk.buildTweetMessage, "function");
+        assert.equal(fs.existsSync(path.join(tmpDir, "data")), false);
+    } finally {
+        process.chdir(prevCwd);
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+});
+
+test("runTwitterWatchRound uses Eyestalk primitives and posts via Wikiguy channel", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "wikiguy-tw-round-"));
+    try {
+        const dbPath = path.join(tmpDir, "state.db");
+        const sentMessages = [];
+        const mockChannel = {
+            async send(payload) {
+                sentMessages.push(payload);
+            }
+        };
+
+        let timelineCalls = 0;
+        const mockChain = {
+            async start() {},
+            async close() {},
+            async fetchTweet() {
+                return null;
+            },
+            async fetchUserTimeline() {
+                timelineCalls += 1;
+                if (timelineCalls === 1) {
+                    return [
+                        {
+                            tweet_id: "100",
+                            author_handle: "doorswiki",
+                            text: "Initial baseline tweet",
+                            url: "https://x.com/doorswiki/status/100",
+                            is_retweet: false,
+                            is_reply: false,
+                            is_quote: false,
+                            media: []
+                        }
+                    ];
+                }
+                return [
+                    {
+                        tweet_id: "101",
+                        author_handle: "doorswiki",
+                        text: "Filtered spam tweet",
+                        url: "https://x.com/doorswiki/status/101",
+                        is_retweet: false,
+                        is_reply: false,
+                        is_quote: false,
+                        media: []
+                    },
+                    {
+                        tweet_id: "102",
+                        author_handle: "doorswiki",
+                        text: "Real update!",
+                        url: "https://x.com/doorswiki/status/102",
+                        is_retweet: false,
+                        is_reply: false,
+                        is_quote: false,
+                        media: []
+                    }
+                ];
+            }
+        };
+
+        const watchConfig = {
+            enabled: true,
+            channelId: "123456789",
+            handles: ["doorswiki"],
+            keywordBlacklist: ["spam"],
+            publishGapSeconds: 0
+        };
+
+        const round1 = await runTwitterWatchRound(null, {
+            watchConfig,
+            channel: mockChannel,
+            chain: mockChain,
+            dbPath,
+            tmpDir: path.join(tmpDir, "tmp"),
+            skipPublishDelay: true
+        });
+        assert.equal(round1.fetched, 1);
+        assert.equal(round1.published, 0);
+        assert.equal(sentMessages.length, 0);
+
+        const round2 = await runTwitterWatchRound(null, {
+            watchConfig,
+            channel: mockChannel,
+            chain: mockChain,
+            dbPath,
+            tmpDir: path.join(tmpDir, "tmp"),
+            skipPublishDelay: true
+        });
+        assert.equal(round2.fetched, 2);
+        assert.equal(round2.filtered, 1);
+        assert.equal(round2.published, 1);
+        assert.equal(sentMessages.length, 1);
+        assert.match(sentMessages[0].content, /https:\/\/fixupx\.com\/doorswiki\/status\/102/);
+        assert.match(sentMessages[0].content, /@doorswiki/);
+    } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+});
+
+test("runTwitterWatchRound relays each post to every configured channel", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "wikiguy-tw-multi-"));
+    try {
+        const dbPath = path.join(tmpDir, "state.db");
+        const sent = { a: [], b: [] };
+        const channels = [
+            { async send(payload) { sent.a.push(payload); } },
+            { async send(payload) { sent.b.push(payload); } }
+        ];
+
+        let timelineCalls = 0;
+        const mockChain = {
+            async start() {},
+            async close() {},
+            async fetchTweet() {
+                return null;
+            },
+            async fetchUserTimeline() {
+                timelineCalls += 1;
+                const tweet_id = timelineCalls === 1 ? "200" : "201";
+                return [{
+                    tweet_id,
+                    author_handle: "doorswiki",
+                    text: timelineCalls === 1 ? "Baseline tweet" : "Relayed update",
+                    url: `https://x.com/doorswiki/status/${tweet_id}`,
+                    is_retweet: false,
+                    is_reply: false,
+                    is_quote: false,
+                    media: []
+                }];
+            }
+        };
+
+        const watchConfig = {
+            enabled: true,
+            channelIds: ["111111111111111111", "222222222222222222"],
+            handles: ["doorswiki"],
+            publishGapSeconds: 0
+        };
+
+        const round1 = await runTwitterWatchRound(null, {
+            watchConfig,
+            channels,
+            chain: mockChain,
+            dbPath,
+            tmpDir: path.join(tmpDir, "tmp"),
+            skipPublishDelay: true
+        });
+        assert.equal(round1.published, 0);
+
+        const round2 = await runTwitterWatchRound(null, {
+            watchConfig,
+            channels,
+            chain: mockChain,
+            dbPath,
+            tmpDir: path.join(tmpDir, "tmp"),
+            skipPublishDelay: true
+        });
+        assert.equal(round2.published, 1);
+        assert.equal(sent.a.length, 1);
+        assert.equal(sent.b.length, 1);
+        assert.match(sent.a[0].content, /status\/201/);
+        assert.match(sent.b[0].content, /status\/201/);
+    } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+});
+
+test("resolveWatchConfig applies TWITTER_WATCH_* env overrides over config defaults", () => {
+    const base = {
+        enabled: false,
+        channelId: "",
+        handles: [],
+        nitterBaseUrl: "",
+        proxy: "",
+        keywordBlacklist: []
+    };
+    const resolved = resolveWatchConfig(base, {
+        TWITTER_WATCH_HANDLES: "@doorswiki, lsplash",
+        TWITTER_WATCH_NITTER_BASE_URL: "https://nitter.example",
+        TWITTER_WATCH_PROXY: "http://127.0.0.1:7890",
+        TWITTER_WATCH_KEYWORD_BLACKLIST: "spam, re:^test"
+    });
+    assert.deepEqual(resolved.handles, ["doorswiki", "lsplash"]);
+    assert.equal(resolved.nitterBaseUrl, "https://nitter.example");
+    assert.equal(resolved.proxy, "http://127.0.0.1:7890");
+    assert.deepEqual(resolved.keywordBlacklist, ["spam", "re:^test"]);
+});
+
+test("resolveTwitterChannelIds reads the channel list and falls back to the legacy id", () => {
+    assert.deepEqual(resolveTwitterChannelIds({ channelIds: ["1", "2", "2", " "] }), ["1", "2"]);
+    assert.deepEqual(resolveTwitterChannelIds({ channelId: "3" }), ["3"]);
+    assert.deepEqual(resolveTwitterChannelIds({ channelIds: [], channelId: "3" }), []);
+    assert.deepEqual(resolveTwitterChannelIds(null), []);
+});
+
+test("getTwitterWatchConfig returns defaults when guild has no overrides", () => {
+    const cfg = getTwitterWatchConfig("000000000000000000");
+    assert.equal(cfg.enabled, false);
+    assert.deepEqual(cfg.handles, []);
+    assert.deepEqual(cfg.channelIds, []);
+});

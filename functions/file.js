@@ -1,8 +1,8 @@
 const { fetch, assertJsonResponse } = require("./utils.js");
 const { getBotUserAgent } = require("../bot/name.js");
+const { newContainer } = require("./container.js");
 const {
     AttachmentBuilder,
-    ContainerBuilder,
     MediaGalleryBuilder,
     MediaGalleryItemBuilder,
     ActionRowBuilder,
@@ -48,10 +48,11 @@ const NO_MENTIONS = { parse: [], repliedUser: false };
  * @param {string} mime - the MIME type of the file.
  * @param {string} title - the mediawiki page title (e.g. "File:foo.png").
  * @param {object} wikiConfig - the wiki configuration.
+ * @param {string} [guildId] - server whose appearance color is used.
  * @returns {ContainerBuilder}
  */
-function buildFileContainer(url, mime, title, wikiConfig) {
-    const container = new ContainerBuilder();
+function buildFileContainer(url, mime, title, wikiConfig, guildId = null) {
+    const container = newContainer(guildId);
 
     const isPictureOrVideo = mime.startsWith("image/") || mime.startsWith("video/");
 
@@ -148,7 +149,7 @@ async function handleFileRequest(wikiConfig, fileName, interaction) {
         const mime = info.mime || "";
         const title = page.title;
 
-        const container = new ContainerBuilder();
+        const container = newContainer(interaction.guildId);
         const files = [];
 
         const isPictureOrVideo = mime.startsWith("image/") || mime.startsWith("video/");

@@ -145,7 +145,7 @@ async function handleContribScoresRequest(request, { toggleContribScore, WIKIS, 
             if (isInteraction) return await request.editReply({ content: result.error });
             return await request.reply({ content: result.error });
         } else {
-            const container = buildPageEmbed(result.title, result.result, null, wikiConfig);
+            const container = buildPageEmbed(result.title, result.result, null, wikiConfig, null, null, request.guildId);
             // a button-only embed returns just the action row.
             if (typeof container.addActionRowComponents === "function") {
                 container.addActionRowComponents(new ActionRowBuilder().addComponents(

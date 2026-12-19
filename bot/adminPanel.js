@@ -3,15 +3,17 @@ const {
     ButtonBuilder,
     ButtonStyle,
     ChannelSelectMenuBuilder,
+    ChannelType,
     CheckboxBuilder,
     CheckboxGroupBuilder,
     CheckboxGroupOptionBuilder,
-    ContainerBuilder,
     FileUploadBuilder,
     LabelBuilder,
     MessageFlags,
     ModalBuilder,
     PermissionFlagsBits,
+    RadioGroupBuilder,
+    RadioGroupOptionBuilder,
     RoleSelectMenuBuilder,
     SectionBuilder,
     StringSelectMenuBuilder,
@@ -40,6 +42,7 @@ const {
     getTrackerConfig,
     getEventTrackerConfig,
     getWatcherInterval,
+    getTwitterWatchConfig,
     getTalkWikis,
     getDeletionWiki,
     getInterwikiRoles,
@@ -56,8 +59,10 @@ const {
     isCommandAvailableInServer,
     isFeatureAvailableInServer,
     isAdminUser,
-    applyServerProfile
+    applyServerProfile,
+    getContainerColor
 } = require("../functions/serverConfig.js");
+const { newContainer } = require("../functions/container.js");
 const { exportConfig, importConfig } = require("../functions/configTransfer.js");
 const { syncGuildCommands, COMMAND_DESCRIPTIONS } = require("./commands.js");
 const { getVersion } = require("./version.js");
@@ -126,6 +131,9 @@ const PLACEHOLDER_DISTRIBUTION = { channelId: ["universeId"] };
 // setTimeout can't handle delays above 2^31-1 ms.
 const MAX_INTERVAL_MINUTES = Math.floor((2 ** 31 - 1) / 60000);
 
+// discord caps a channel select at 25 values; every relay honours that cap.
+const MAX_CHANNEL_SELECT_VALUES = 25;
+
 // sections offered by the export config modal.
 const EXPORT_SECTIONS = {
     wikis: { label: "Wikis", description: "Enabled wikis, default wiki and wiki map", keys: ["wikis", "defaultWiki", "wikiMap"] },
@@ -135,14 +143,16 @@ const EXPORT_SECTIONS = {
     speedrun: { label: "Speedrun", description: "Games and button emoji", keys: ["speedrunGames", "speedrunEmoji"] },
     profile: { label: "Profile & permissions", description: "Nickname, bio, images, user lookup and interwiki access", keys: ["name", "bio", "pfp", "banner", "excludeImplicitGroups", "hiddenGroups", "interwikiRoles", "interwikiUsers"] },
     upload: { label: "Upload", description: "Upload limits and expiry", keys: ["upload"] },
-    tracker: { label: "Tracker", description: "Tracker settings and event tracker", keys: ["tracker", "eventTracker", "trackerRoleId"] },
-    watchers: { label: "Watchers", description: "Deletion and talk page channels", keys: ["deletionChannelId", "talkChannelId", "deletionCheckIntervalMs", "talkCheckIntervalMs", "talkWikis", "deletionWiki"] },
-    cosmetic: { label: "Cosmetic & contribs", description: "Cosmetic wiki and contribs score emoji", keys: ["cosmeticWiki", "contribsEmoji"] }
+    tracker: { label: "Tracker", description: "Tracker settings and event tracker", keys: ["tracker", "eventTracker", "trackerRoleId", "visitPingRoleId"] },
+    watchers: { label: "Watchers", description: "Deletion, talk page, and Twitter channels", keys: ["deletionChannelId", "talkChannelId", "deletionCheckIntervalMs", "talkCheckIntervalMs", "talkWikis", "deletionWiki", "twitterWatch"] },
+    cosmetic: { label: "Cosmetic & contribs", description: "Cosmetic wiki and contribs score emoji", keys: ["cosmeticWiki", "contribsEmoji"] },
+    appearance: { label: "Appearance", description: "Accent color for the bot's cards", keys: ["containerColor"] }
 };
 
 // short explanations for the features checkbox group.
 const FEATURE_LABELS = {
     inlineText: "Inline text",
+    robloxGame: "Roblox games",
     visitTracker: "Visit tracker",
     updateTracker: "Update tracker",
     eventTracker: "Event tracker",
@@ -150,11 +160,13 @@ const FEATURE_LABELS = {
     contributionScores: "Contribution score leaderboard",
     deletionWatch: "Deletion watcher",
     talkWatch: "Talk page watcher",
+    twitterWatch: "Twitter watcher",
     uploads: "Uploads"
 };
 
 const FEATURE_DESCRIPTIONS = {
     inlineText: "Reply to [[Page]] and {{Template}} messages",
+    robloxGame: "Show Roblox game cards from /game and [[game:...]]",
     visitTracker: "Post Roblox visit milestones",
     updateTracker: "Post game update announcements",
     eventTracker: "Post Roblox experience events",
@@ -162,13 +174,14 @@ const FEATURE_DESCRIPTIONS = {
     contributionScores: "View wiki contribution scores. Requires ContributionScores extension.",
     deletionWatch: "Post new pages in the deletion category",
     talkWatch: "Mirror new talk page topics",
+    twitterWatch: "Forward Twitter/X posts to Discord channels",
     uploads: "Allow files to be uploaded with /upload"
 };
 
 // display order, with updateTracker right after visitTracker.
 const FEATURE_ORDER = [
-    "inlineText", "visitTracker", "updateTracker", "eventTracker",
-    "discordEvents", "contributionScores", "deletionWatch", "talkWatch", "uploads"
+    "inlineText", "robloxGame", "visitTracker", "updateTracker", "eventTracker",
+    "discordEvents", "contributionScores", "deletionWatch", "talkWatch", "twitterWatch", "uploads"
 ];
 
 // admin itself is always available, so it's not a toggle.
@@ -184,6 +197,8 @@ function getAvailableCommands(guildId) {
 // preset controls are hidden while it's off.
 function getModalCommands(guildId) {
     return getAvailableCommands(guildId)
+        // /game is configured by the robloxGame feature, not here.
+        .filter(name => name !== "game")
         .filter(name => name !== "upload" || getServerFeature(guildId, "uploads"))
         .filter(name => name !== "contribs" || getServerFeature(guildId, "contributionScores"));
 }
@@ -216,6 +231,7 @@ function buildPanel(guild, note = null) {
     const defaultWiki = getDefaultWikiKey(guild.id);
     const catalogue = getServerWikis(guild.id);
     const wikiMap = getServerWikiMap(guild.id);
+    const wikiMapCount = Object.keys(wikiMap).length;
 
     const commandLines = getAvailableCommands(guild.id)
         .filter(name => getServerCommandEnabled(guild.id, name))
@@ -226,7 +242,7 @@ function buildPanel(guild, note = null) {
         .map(name => `- ${name}`)
         .join("\n");
 
-    const container = new ContainerBuilder();
+    const container = newContainer(guild.id);
     container.addTextDisplayComponents(
         new TextDisplayBuilder().setContent(`## /panel · ${guild.name}`)
     );
@@ -269,21 +285,21 @@ function buildPanel(guild, note = null) {
         [
             `- **Default wiki:** ${defaultWiki ? catalogue[defaultWiki]?.name : "*channel mapping / global default*"}`,
             `- **Enabled wikis:** ${enabledWikis.map(key => catalogue[key]?.name).join(", ") || "*none*"}`,
-            `- **Wiki map:** ${Object.keys(wikiMap).length} channel(s)`
+            `- **Wiki map:** ${wikiMapCount} ${wikiMapCount === 1 ? "channel" : "channels"}`
         ].join("\n"),
         { id: "wikiconfig", label: "Wiki configuration", emoji: "🗺️", style: ButtonStyle.Secondary }
     ));
 
-    // 3. commands (+ commands)
-    container.addSectionComponents(section(
-        `**Commands:**\n${commandLines || "*none*"}`,
-        { id: "commands", label: "Commands", emoji: "⌨️", style: ButtonStyle.Secondary }
-    ));
-
-    // 4. features (+ customise features)
+    // 3. features (+ customise features)
     container.addSectionComponents(section(
         `**Features:**\n${featureLines || "*none*"}`,
         { id: "features", label: "Customise features", emoji: "🧩", style: ButtonStyle.Secondary }
+    ));
+
+    // 4. commands (+ commands)
+    container.addSectionComponents(section(
+        `**Commands:**\n${commandLines || "*none*"}`,
+        { id: "commands", label: "Commands", emoji: "⌨️", style: ButtonStyle.Secondary }
     ));
 
     // one select for every configurable feature; picking an option opens its
@@ -316,6 +332,9 @@ function buildPanel(guild, note = null) {
     if (getServerFeature(guild.id, "deletionWatch")) {
         configOptions.push({ label: "Deletion watcher", value: "deletionwatcher", description: "Configure candidates for deletion watcher for the DOORS Wiki", emoji: "🗑️" });
     }
+    if (getServerFeature(guild.id, "twitterWatch")) {
+        configOptions.push({ label: "Twitter watcher", value: "twitterwatcher", description: "Configure Twitter/X accounts, channels, and filters", emoji: "🐦" });
+    }
 
     if (configOptions.length > 0) {
         container.addActionRowComponents(
@@ -340,6 +359,7 @@ function buildPanel(guild, note = null) {
     const miscOptions = [];
 miscOptions.push({ label: "Permissions", value: "permissions", description: "Configure permissions for specific actions", emoji: "🔐" });
 miscOptions.push({ label: "User lookup", value: "userlookup", description: "Configure user profile settings", emoji: "🔎" });
+miscOptions.push({ label: "Appearance", value: "appearance", description: "Set the accent color of the bot's cards", emoji: "🎨" });
 
     if (miscOptions.length > 0) {
         container.addActionRowComponents(
@@ -394,7 +414,7 @@ function buildPanelComponents(guild, note = null) {
 
 // minimal view shown by export config: heading, the code, and a back button.
 function buildExportView(guild, code) {
-    const container = new ContainerBuilder();
+    const container = newContainer(guild.id);
     container.addTextDisplayComponents(
         new TextDisplayBuilder().setContent(`## /panel · ${guild.name}`)
     );
@@ -539,6 +559,21 @@ function parseKeyValueLayout(text) {
     return { values };
 }
 
+// channels the event tracker posts to: its own distribution when one is set,
+// otherwise the tracker routes it falls back to (same rule as getGames in
+// eventTracker.js).
+function getEventChannelDistribution(guildId) {
+    const eventDistribution = getEventTrackerConfig(guildId).distribution;
+    if (eventDistribution && typeof eventDistribution === "object" &&
+        !Array.isArray(eventDistribution) && Object.keys(eventDistribution).length > 0) {
+        return eventDistribution;
+    }
+    const trackerDistribution = getTrackerDisplayDistribution(guildId);
+    return trackerDistribution && typeof trackerDistribution === "object" && !Array.isArray(trackerDistribution)
+        ? trackerDistribution
+        : {};
+}
+
 // layout shown in the event tracker's advanced field: saved values first, then
 // the effective ones, so an empty or never-edited field is still prefilled.
 // unset values use the placeholder 000 and are ignored when submitted.
@@ -551,7 +586,12 @@ function formatEventAdvanced(guildId) {
         return placeholder;
     };
 
+    // no interval anywhere stays the 000 placeholder, so submitting the modal
+    // without touching Advanced never fails or resets it.
+    const intervalMs = Number(pick("intervalMs", 0)) || 0;
+
     return [
+        `intervalMinutes: ${intervalMs > 0 ? minutesValue(intervalMs) : "000"},`,
         `lookaheadDays: ${pick("lookaheadDays", "000")},`,
         `createDiscordEvents: ${pick("createDiscordEvents", false)},`,
         `fetchRetryAttempts: ${pick("fetchRetryAttempts", "000")},`,
@@ -870,11 +910,90 @@ function toEntryList(universes) {
 }
 
 function entryUniverseId(entry) {
-    return String(entry && typeof entry === "object" ? (entry.universeId || entry.id || "") : entry);
+    // universeId is the legacy field name; it is migrated to id.
+    return String(entry && typeof entry === "object" ? (entry.id || entry.universeId || "") : entry);
 }
 
 function entryObject(entry) {
-    return entry && typeof entry === "object" ? { ...entry } : { universeId: String(entry) };
+    if (!entry || typeof entry !== "object") return { id: String(entry) };
+    const object = { ...entry };
+    if (object.id === undefined && object.universeId !== undefined) object.id = object.universeId;
+    delete object.universeId;
+    return object;
+}
+
+// routes the tracker actually has for this server: the distribution, or the
+// original channelId/universeId arrays when none was saved yet. shared by the
+// visit/update modals so legacy routes stay visible and editable.
+function foldLegacyTrackerRoutes(tracker) {
+    const distribution = tracker?.distribution;
+    const isMap = distribution && typeof distribution === "object" && !Array.isArray(distribution);
+    if (isMap && Object.keys(distribution).length > 0) return distribution;
+
+    const universeIds = toEntryList(tracker?.universeId)
+        .filter(item => item !== undefined && item !== null && item !== "");
+    const channelIds = toEntryList(tracker?.channelId)
+        .filter(item => item !== undefined && item !== null && item !== "");
+    if (universeIds.length === 0 || channelIds.length === 0) return isMap ? distribution : {};
+
+    // same pairing as getGames in tracker.js: one channel may hold every
+    // universe, otherwise entries line up by index.
+    const folded = {};
+    universeIds.forEach((entry, index) => {
+        const channelId = String(channelIds[index] || (channelIds.length === 1 ? channelIds[0] : "") || "");
+        if (!channelId) return;
+        (folded[channelId] ||= []).push(entry);
+    });
+    return Object.keys(folded).length > 0 ? folded : (isMap ? distribution : {});
+}
+
+function getTrackerDisplayDistribution(guildId) {
+    return foldLegacyTrackerRoutes(getTrackerConfig(guildId));
+}
+
+// one entry per universe across every route, used to seed a channel that is
+// newly selected in a modal.
+function trackerUnionEntries(distribution) {
+    const union = new Map();
+    for (const universes of Object.values(distribution || {})) {
+        for (const entry of toEntryList(universes)) {
+            const universeId = entryUniverseId(entry);
+            if (universeId && !union.has(universeId)) union.set(universeId, entryObject(entry));
+        }
+    }
+    return [...union.values()];
+}
+
+// the channels a visit/update modal shows: the saved aspect list, or every
+// route when that aspect was never restricted.
+function getAspectChannels(tracker, distribution, aspect) {
+    const list = Array.isArray(tracker[aspect === "visit" ? "visitChannels" : "updateChannels"])
+        ? tracker[aspect === "visit" ? "visitChannels" : "updateChannels"]
+        : Object.keys(distribution);
+    return list.filter(id => distribution[id] !== undefined);
+}
+
+// a channel select shows at most MAX_CHANNEL_SELECT_VALUES channels. channels
+// past that cap stay on their aspect list, so a capped modal never silently
+// turns their announcements off.
+function mergeAspectChannels(selectedIds, previousList, distribution) {
+    const visible = Object.keys(distribution || {}).slice(0, MAX_CHANNEL_SELECT_VALUES);
+    const previous = Array.isArray(previousList) ? previousList : Object.keys(distribution || {});
+    const hidden = previous.filter(id => distribution?.[id] !== undefined && !visible.includes(id));
+    return [...new Set([...selectedIds, ...hidden])];
+}
+
+// the universe field is a union capped at the text input length, so an
+// untouched field must never be applied back over per-channel entries.
+function trackerUniversesEdited(raw, distribution, aspect) {
+    return String(raw || "").trim() !== formatTrackerAspect(distribution, aspect).slice(0, 4000);
+}
+
+// the event channel select shows at most MAX_CHANNEL_SELECT_VALUES channels:
+// matching those means nothing changed, even when more channels are saved.
+function eventChannelsUnchanged(selectedIds, distribution) {
+    const visible = Object.keys(distribution || {}).slice(0, MAX_CHANNEL_SELECT_VALUES);
+    return selectedIds.length === visible.length && selectedIds.every(id => visible.includes(id));
 }
 
 // prefill for one aspect of the tracker entries.
@@ -885,7 +1004,7 @@ function formatTrackerAspect(distribution, aspect) {
             const universeId = entryUniverseId(entry);
             if (!universeId || entries.has(universeId)) continue;
             const object = entryObject(entry);
-            const out = { universeId };
+            const out = { id: universeId };
             if (aspect === "visit") {
                 if ((object.visitSet ?? object.visit) === false) out.visitSet = false;
                 if ((object.visitPing ?? object.ping) === true) out.visitPing = true;
@@ -893,6 +1012,7 @@ function formatTrackerAspect(distribution, aspect) {
             } else {
                 if ((object.updateSet ?? object.update) === false) out.updateSet = false;
                 if ((object.updatePing ?? object.ping) === false) out.updatePing = false;
+                if (object.rootPlaceOnly === true) out.rootPlaceOnly = true;
             }
             entries.set(universeId, Object.keys(out).length === 1 ? universeId : out);
         }
@@ -920,7 +1040,7 @@ function parseTrackerEntries(raw) {
         if (!/^\d+$/.test(universeId)) {
             return { error: `Invalid universe \`${String(universeId).slice(0, 40)}\`.` };
         }
-        entries.push({ ...object, universeId });
+        entries.push({ ...object, id: universeId });
     }
     return { entries };
 }
@@ -928,10 +1048,9 @@ function parseTrackerEntries(raw) {
 // merges one aspect (visit/update) into each selected channel's entries. entries
 // left out of the submitted list are disabled for that aspect; the other
 // aspect is never touched.
-function applyTrackerAspect(guildId, selectedIds, entries, aspect) {
-    const knownDistribution = getTrackerConfig(guildId).distribution || {};
+function applyTrackerAspect(knownDistribution, selectedIds, entries, aspect) {
     const submitted = entries.length > 0
-        ? new Map(entries.map(entry => [entry.universeId, entry]))
+        ? new Map(entries.map(entry => [entryUniverseId(entry), entry]))
         : null;
     const distribution = structuredClone(knownDistribution);
 
@@ -943,8 +1062,8 @@ function applyTrackerAspect(guildId, selectedIds, entries, aspect) {
 
         if (submitted) {
             for (const [universeId, entry] of submitted) {
-                const current = byId.get(universeId) || { universeId };
-                const next = { ...current, universeId };
+                const current = byId.get(universeId) || { id: universeId };
+                const next = { ...current, id: universeId };
                 if (aspect === "visit") {
                     next.visitSet = entry.visitSet !== false;
                     next.visitPing = entry.visitPing === true;
@@ -1115,6 +1234,45 @@ function buildModal(type, guild, { origin = "component" } = {}) {
             );
         }
         modal.setTitle("Deletion watcher").addLabelComponents(deletionLabels);
+    } else if (type === "twitterwatcher") {
+        const tw = getTwitterWatchConfig(guild.id);
+        const channelIds = Array.isArray(tw.channelIds) ? tw.channelIds : [];
+        modal.setTitle("Twitter watcher").addLabelComponents(
+            new LabelBuilder().setLabel("Target Discord channels").setDescription("Where posts are relayed (up to 25)").setChannelSelectMenuComponent(
+                new ChannelSelectMenuBuilder()
+                    .setCustomId("twitterChannelIds")
+                    .setChannelTypes(
+                        ChannelType.GuildText,
+                        ChannelType.GuildAnnouncement,
+                        ChannelType.AnnouncementThread,
+                        ChannelType.PublicThread,
+                        ChannelType.PrivateThread
+                    )
+                    .setMinValues(0)
+                    .setMaxValues(MAX_CHANNEL_SELECT_VALUES)
+                    .setRequired(false)
+                    .setDefaultChannels(...channelIds.slice(0, MAX_CHANNEL_SELECT_VALUES))
+            ),
+            new LabelBuilder().setLabel("Twitter/X handles").setDescription("Comma-separated handles without @ (e.g. doorswiki, lsplash)").setTextInputComponent(
+                textInput({ id: "twitterHandles", value: Array.isArray(tw.handles) ? tw.handles.join(", ") : "" })
+            ),
+            new LabelBuilder().setLabel("Check interval (minutes)").setTextInputComponent(
+                textInput({ id: "twitterIntervalMinutes", value: minutesValue(tw.intervalMs || 600000) })
+            ),
+            new LabelBuilder().setLabel("Keyword blacklist").setDescription("Comma-separated words or re:patterns to skip (optional)").setTextInputComponent(
+                textInput({ id: "twitterKeywordBlacklist", value: Array.isArray(tw.keywordBlacklist) ? tw.keywordBlacklist.join(", ") : "" })
+            ),
+            new LabelBuilder().setLabel("Skip post types").setCheckboxGroupComponent(
+                checkboxGroup({
+                    id: "twitterSkipFlags",
+                    options: [
+                        { label: "Retweets", value: "retweets", description: "Posts that are retweets of another tweet", default: Boolean(tw.skipRetweets) },
+                        { label: "Replies", value: "replies", description: "Posts that reply to another tweet", default: Boolean(tw.skipReplies) },
+                        { label: "Quotes", value: "quotes", description: "Posts that quote another tweet", default: Boolean(tw.skipQuotes) }
+                    ]
+                })
+            )
+        );
     } else if (type === "upload") {
         const upload = getUploadConfig();
         modal.setTitle("Upload").addLabelComponents(
@@ -1133,16 +1291,17 @@ function buildModal(type, guild, { origin = "component" } = {}) {
         );
     } else if (type === "tracker") {
         const tracker = getTrackerConfig(guild.id);
-        const selectedChannels = Object.keys(tracker.distribution || {});
+        const distribution = getTrackerDisplayDistribution(guild.id);
+        const selectedChannels = getAspectChannels(tracker, distribution, "visit");
         const visitPingRoleId = getServerConfig(guild.id).visitPingRoleId || "";
         modal.setTitle("Visit tracker").addLabelComponents(
             new LabelBuilder().setLabel("Channels").setChannelSelectMenuComponent(
                 new ChannelSelectMenuBuilder()
                     .setCustomId("channels")
                     .setMinValues(0)
-                    .setMaxValues(5)
+                    .setMaxValues(MAX_CHANNEL_SELECT_VALUES)
                     .setRequired(false)
-                    .setDefaultChannels(...selectedChannels.slice(0, 5))
+                    .setDefaultChannels(...selectedChannels.slice(0, MAX_CHANNEL_SELECT_VALUES))
             ),
             new LabelBuilder().setLabel("Ping role").setDescription("For visit milestones (falls back to the update role)").setRoleSelectMenuComponent(
                 new RoleSelectMenuBuilder()
@@ -1155,22 +1314,23 @@ function buildModal(type, guild, { origin = "component" } = {}) {
             new LabelBuilder().setLabel("Visit milestone interval").setTextInputComponent(
                 textInput({ id: "frequency", value: String(tracker.frequency || "") })
             ),
-            new LabelBuilder().setLabel("Universes (JSON)").setDescription("\"id\" or {\"universeId\", visitSet, visitPing, frequency}").setTextInputComponent(
-                textInput({ id: "universes", value: formatTrackerAspect(tracker.distribution, "visit"), style: TextInputStyle.Paragraph })
+            new LabelBuilder().setLabel("Universes (JSON)").setDescription("\"id\" or {\"id\", visitSet, visitPing, frequency}").setTextInputComponent(
+                textInput({ id: "universes", value: formatTrackerAspect(distribution, "visit"), style: TextInputStyle.Paragraph })
             )
         );
     } else if (type === "updatetracker") {
         const tracker = getTrackerConfig(guild.id);
-        const selectedChannels = Object.keys(tracker.distribution || {});
+        const distribution = getTrackerDisplayDistribution(guild.id);
+        const selectedChannels = getAspectChannels(tracker, distribution, "update");
         const trackerRoleId = getServerConfig(guild.id).trackerRoleId || "";
         modal.setTitle("Update tracker").addLabelComponents(
             new LabelBuilder().setLabel("Channels").setChannelSelectMenuComponent(
                 new ChannelSelectMenuBuilder()
                     .setCustomId("channels")
                     .setMinValues(0)
-                    .setMaxValues(5)
+                    .setMaxValues(MAX_CHANNEL_SELECT_VALUES)
                     .setRequired(false)
-                    .setDefaultChannels(...selectedChannels.slice(0, 5))
+                    .setDefaultChannels(...selectedChannels.slice(0, MAX_CHANNEL_SELECT_VALUES))
             ),
             new LabelBuilder().setLabel("Ping role").setDescription("No role means no pings at all").setRoleSelectMenuComponent(
                 new RoleSelectMenuBuilder()
@@ -1183,8 +1343,8 @@ function buildModal(type, guild, { origin = "component" } = {}) {
             new LabelBuilder().setLabel("Ping again after (hours)").setDescription("Quiet period before a single update can ping again (0 = always)").setTextInputComponent(
                 textInput({ id: "pingAfterHours", value: String(Math.round((tracker.updatePingAfterMs || 0) / 3600000)) })
             ),
-            new LabelBuilder().setLabel("Universes (JSON)").setDescription("\"id\" or {\"universeId\", updateSet, updatePing}").setTextInputComponent(
-                textInput({ id: "universes", value: formatTrackerAspect(tracker.distribution, "update"), style: TextInputStyle.Paragraph })
+            new LabelBuilder().setLabel("Universes (JSON)").setDescription("\"id\" or {\"id\", updateSet, updatePing, rootPlaceOnly}").setTextInputComponent(
+                textInput({ id: "universes", value: formatTrackerAspect(distribution, "update"), style: TextInputStyle.Paragraph })
             )
         );
     } else if (type === "eventtracker") {
@@ -1192,15 +1352,26 @@ function buildModal(type, guild, { origin = "component" } = {}) {
         const roleId = getServerConfig(guild.id).eventTracker?.roleId
             || getServerConfig(guild.id).trackerRoleId
             || "";
+        const eventChannels = Object.keys(getEventChannelDistribution(guild.id));
+        const visibility = String(event.visibility || "public").toLowerCase() === "private" ? "private" : "public";
         modal.setTitle("Event tracker").addLabelComponents(
-            new LabelBuilder().setLabel("Visibility (public/private)").setTextInputComponent(
-                textInput({ id: "visibility", value: String(event.visibility || "public") })
+            new LabelBuilder().setLabel("Visibility").setRadioGroupComponent(
+                new RadioGroupBuilder()
+                    .setCustomId("visibility")
+                    .setRequired(true)
+                    .addOptions(
+                        new RadioGroupOptionBuilder()
+                            .setLabel("Public")
+                            .setValue("public")
+                            .setDefault(visibility === "public"),
+                        new RadioGroupOptionBuilder()
+                            .setLabel("Private")
+                            .setValue("private")
+                            .setDefault(visibility === "private")
+                    )
             ),
             new LabelBuilder().setLabel("Grace period after an event ends (days)").setTextInputComponent(
-                textInput({ id: "graceDays", value: String(event.pastEventGraceDays || "") })
-            ),
-            new LabelBuilder().setLabel("Check interval (minutes)").setTextInputComponent(
-                textInput({ id: "intervalMinutes", value: minutesValue(event.intervalMs || 0) })
+                textInput({ id: "graceDays", value: String(event.pastEventGraceDays ?? "") })
             ),
             new LabelBuilder().setLabel("Ping role").setRoleSelectMenuComponent(
                 new RoleSelectMenuBuilder()
@@ -1210,7 +1381,15 @@ function buildModal(type, guild, { origin = "component" } = {}) {
                     .setRequired(false)
                     .setDefaultRoles(...(roleId ? [roleId] : []))
             ),
-            new LabelBuilder().setLabel("Advanced").setDescription("lookaheadDays, distribution, createDiscordEvents, fetchRetryAttempts, requestStaggerMs, maxPages").setTextInputComponent(
+            new LabelBuilder().setLabel("Channels").setDescription("Where event announcements are posted (up to 25)").setChannelSelectMenuComponent(
+                new ChannelSelectMenuBuilder()
+                    .setCustomId("channels")
+                    .setMinValues(0)
+                    .setMaxValues(MAX_CHANNEL_SELECT_VALUES)
+                    .setRequired(false)
+                    .setDefaultChannels(...eventChannels.slice(0, MAX_CHANNEL_SELECT_VALUES))
+            ),
+            new LabelBuilder().setLabel("Advanced").setDescription("intervalMinutes, lookaheadDays, distribution, createDiscordEvents, retries, stagger, maxPages").setTextInputComponent(
                 textInput({ id: "advanced", value: formatEventAdvanced(guild.id), style: TextInputStyle.Paragraph })
             )
         );
@@ -1354,6 +1533,27 @@ function buildModal(type, guild, { origin = "component" } = {}) {
                 })
             )
         );
+    } else if (type === "appearance") {
+        // discord.js 14 has no color picker builder yet, so the modal is sent
+        // as raw api data (showModal accepts it). type 28 = color picker,
+        // type 18 = label; the picker is optional so it can be cleared.
+        const color = getContainerColor(guild.id);
+        const picker = {
+            type: 28,
+            custom_id: "containerColor",
+            required: false
+        };
+        if (color !== null) picker.default = color;
+        return {
+            custom_id: createModalId(type, guild.id, origin),
+            title: "Appearance",
+            components: [{
+                type: 18,
+                label: "Accent color for all container cards",
+                description: "Optional. Leave it empty for no color.",
+                component: picker
+            }]
+        };
     } else {
         return null;
     }
@@ -1732,14 +1932,14 @@ function applyRemovedWikis(guildId, rawValue) {
     };
 }
 
-function buildNoticePayload(text) {
-    const container = new ContainerBuilder();
+function buildNoticePayload(text, guildId = null) {
+    const container = newContainer(guildId);
     container.addTextDisplayComponents(new TextDisplayBuilder().setContent(text));
     return { components: [container], flags: MessageFlags.IsComponentsV2 };
 }
 
-function buildResetConfirm() {
-    const container = new ContainerBuilder();
+function buildResetConfirm(guildId = null) {
+    const container = newContainer(guildId);
     container.addTextDisplayComponents(new TextDisplayBuilder().setContent(
         "## Reset configuration\nThis deletes every saved setting for this server and goes back to `config.js` defaults."
     ));
@@ -1883,6 +2083,45 @@ async function handleAdminModal(interaction) {
                 deletionWiki: deletionWiki || null
             });
         }
+    } else if (type === "twitterwatcher") {
+        const selectedChannels = interaction.fields.getSelectedChannels("twitterChannelIds", false);
+        const channelIds = [...(selectedChannels?.keys?.() || [])].slice(0, MAX_CHANNEL_SELECT_VALUES);
+        const twitterHandlesRaw = interaction.fields.getTextInputValue("twitterHandles");
+        const twitterInterval = Number(interaction.fields.getTextInputValue("twitterIntervalMinutes"));
+        const blacklistRaw = interaction.fields.getTextInputValue("twitterKeywordBlacklist");
+        const skipFlags = interaction.fields.getCheckboxGroup("twitterSkipFlags") || [];
+        const handles = twitterHandlesRaw
+            .split(",")
+            .map(s => s.trim().replace(/^@+/, ""))
+            .filter(Boolean);
+        const keywordBlacklist = blacklistRaw
+            .split(",")
+            .map(s => s.trim())
+            .filter(Boolean);
+        const skipSet = new Set(
+            skipFlags
+                .map(s => String(s).trim().toLowerCase())
+                .filter(Boolean)
+        );
+        if (!(twitterInterval > 0)) {
+            errorMessage = "The check interval must be a positive number of minutes.";
+        } else if (twitterInterval > MAX_INTERVAL_MINUTES) {
+            errorMessage = `The check interval must be at most ${MAX_INTERVAL_MINUTES} minutes.`;
+        } else {
+            saveOk = setServerOverrides(guildId, {
+                twitterWatch: {
+                    channelIds,
+                    // the single-channel value is replaced by channelIds.
+                    channelId: null,
+                    handles,
+                    intervalMs: twitterInterval * 60000,
+                    keywordBlacklist,
+                    skipRetweets: skipSet.has("retweets"),
+                    skipReplies: skipSet.has("replies"),
+                    skipQuotes: skipSet.has("quotes")
+                }
+            });
+        }
     } else if (type === "upload") {
         const pending = Number(interaction.fields.getTextInputValue("pendingTtlMinutes"));
         const maxFile = Number(interaction.fields.getTextInputValue("maxFileMb"));
@@ -1908,7 +2147,13 @@ async function handleAdminModal(interaction) {
         const selectedRoles = interaction.fields.getSelectedRoles("role", false);
         const roleId = selectedRoles?.first?.()?.id || null;
         const selectedIds = [...(selectedChannels?.keys?.() || [])];
-        const parsed = parseTrackerEntries(interaction.fields.getTextInputValue("universes").trim());
+        const tracker = getTrackerConfig(guildId);
+        const knownDistribution = getTrackerDisplayDistribution(guildId);
+        // the universe field is a union capped at the text input length, so an
+        // untouched field must never be applied back over per-channel entries.
+        const rawUniverses = interaction.fields.getTextInputValue("universes").trim();
+        const universesEdited = trackerUniversesEdited(rawUniverses, knownDistribution, "visit");
+        const parsed = universesEdited ? parseTrackerEntries(rawUniverses) : { entries: [] };
 
         if (parsed.error) {
             errorMessage = parsed.error;
@@ -1925,13 +2170,26 @@ async function handleAdminModal(interaction) {
                 }
             }
 
-            const distribution = applyTrackerAspect(guildId, selectedIds, parsed.entries, "visit");
-            saveOk = setServerOverrides(guildId, {
-                visitPingRoleId: roleId,
+            const trackerPatch = {
+                frequency,
                 // channels not selected only stop visit posts, their update
                 // routes stay untouched.
-                tracker: { frequency, distribution, visitChannels: selectedIds }
-            });
+                visitChannels: mergeAspectChannels(selectedIds, tracker.visitChannels, knownDistribution)
+            };
+            if (universesEdited) {
+                trackerPatch.distribution = applyTrackerAspect(knownDistribution, selectedIds, parsed.entries, "visit");
+            } else {
+                // a newly selected channel gets the universal entries; every
+                // other channel keeps exactly what it had.
+                const added = selectedIds.filter(id => knownDistribution[id] === undefined);
+                if (added.length > 0) {
+                    const seeded = structuredClone(knownDistribution);
+                    const union = trackerUnionEntries(knownDistribution);
+                    for (const channelId of added) seeded[channelId] = union.map(entry => ({ ...entry }));
+                    trackerPatch.distribution = seeded;
+                }
+            }
+            saveOk = setServerOverrides(guildId, { visitPingRoleId: roleId, tracker: trackerPatch });
         }
     } else if (type === "updatetracker") {
         const pingAfterHours = Number(interaction.fields.getTextInputValue("pingAfterHours"));
@@ -1939,7 +2197,12 @@ async function handleAdminModal(interaction) {
         const selectedRoles = interaction.fields.getSelectedRoles("role", false);
         const roleId = selectedRoles?.first?.()?.id || null;
         const selectedIds = [...(selectedChannels?.keys?.() || [])];
-        const parsed = parseTrackerEntries(interaction.fields.getTextInputValue("universes").trim());
+        const tracker = getTrackerConfig(guildId);
+        const knownDistribution = getTrackerDisplayDistribution(guildId);
+        // same rule as the visit modal: only an edited union is applied back.
+        const rawUniverses = interaction.fields.getTextInputValue("universes").trim();
+        const universesEdited = trackerUniversesEdited(rawUniverses, knownDistribution, "update");
+        const parsed = universesEdited ? parseTrackerEntries(rawUniverses) : { entries: [] };
 
         if (parsed.error) {
             errorMessage = parsed.error;
@@ -1956,28 +2219,47 @@ async function handleAdminModal(interaction) {
                 }
             }
 
-            const distribution = applyTrackerAspect(guildId, selectedIds, parsed.entries, "update");
-            const patch = {
-                tracker: { updatePingAfterMs: pingAfterHours * 3600000, distribution, updateChannels: selectedIds }
+            const trackerPatch = {
+                updatePingAfterMs: pingAfterHours * 3600000,
+                updateChannels: mergeAspectChannels(selectedIds, tracker.updateChannels, knownDistribution)
             };
+            if (universesEdited) {
+                trackerPatch.distribution = applyTrackerAspect(knownDistribution, selectedIds, parsed.entries, "update");
+            } else {
+                const added = selectedIds.filter(id => knownDistribution[id] === undefined);
+                if (added.length > 0) {
+                    const seeded = structuredClone(knownDistribution);
+                    const union = trackerUnionEntries(knownDistribution);
+                    for (const channelId of added) seeded[channelId] = union.map(entry => ({ ...entry }));
+                    trackerPatch.distribution = seeded;
+                }
+            }
+            const patch = { tracker: trackerPatch };
             if (roleId !== currentRole) patch.trackerRoleId = roleId;
             saveOk = setServerOverrides(guildId, patch);
         }
     } else if (type === "eventtracker") {
-        const visibility = interaction.fields.getTextInputValue("visibility").trim().toLowerCase();
+        const visibility = (interaction.fields.getRadioGroup("visibility") || "").trim().toLowerCase();
         const graceDays = Number(interaction.fields.getTextInputValue("graceDays"));
-        const intervalMinutes = Number(interaction.fields.getTextInputValue("intervalMinutes"));
         const selectedRoles = interaction.fields.getSelectedRoles("role", false);
         const roleId = selectedRoles?.first?.()?.id || null;
+        const selectedChannels = interaction.fields.getSelectedChannels("channels", false);
+        const selectedIds = [...(selectedChannels?.keys?.() || [])].slice(0, MAX_CHANNEL_SELECT_VALUES);
         const advancedInput = interaction.fields.getTextInputValue("advanced");
         const advancedResult = parseKeyValueLayout(advancedInput);
         const advanced = advancedResult.values || {};
+        // the interval moved into Advanced; absent or placeholder keeps the
+        // saved value instead of resetting it.
+        const intervalProvided = advanced.intervalMinutes !== undefined && advanced.intervalMinutes !== "000";
+        const intervalMinutes = intervalProvided ? Number(advanced.intervalMinutes) : null;
 
         if (!["public", "private"].includes(visibility)) {
             errorMessage = "Visibility must be `public` or `private`.";
-        } else if (!(intervalMinutes > 0) || !(graceDays >= 0)) {
-            errorMessage = "Interval must be positive; grace may be 0.";
-        } else if (intervalMinutes > MAX_INTERVAL_MINUTES) {
+        } else if (!(graceDays >= 0)) {
+            errorMessage = "Grace may be 0 or more days.";
+        } else if (intervalProvided && !(intervalMinutes > 0)) {
+            errorMessage = "Interval must be positive.";
+        } else if (intervalProvided && intervalMinutes > MAX_INTERVAL_MINUTES) {
             errorMessage = `The check interval must be at most ${MAX_INTERVAL_MINUTES} minutes.`;
         } else if (advancedResult.error) {
             errorMessage = advancedResult.error;
@@ -1985,35 +2267,71 @@ async function handleAdminModal(interaction) {
             const patch = {
                 visibility,
                 pastEventGraceDays: graceDays,
-                intervalMs: intervalMinutes * 60000,
                 roleId
             };
+            if (intervalProvided) patch.intervalMs = intervalMinutes * 60000;
 
             if (advanced.lookaheadDays !== undefined && advanced.lookaheadDays !== 0 && advanced.lookaheadDays !== "000") {
                 const value = Number(advanced.lookaheadDays);
                 if (!(value > 0)) errorMessage = "lookaheadDays must be positive.";
                 else patch.lookaheadDays = value;
             }
-            if (!errorMessage && advanced.distribution !== undefined) {
-                const distribution = advanced.distribution;
+
+            const advancedDistribution = advanced.distribution;
+            const hasAdvancedDistribution = advancedDistribution !== undefined &&
+                JSON.stringify(advancedDistribution) !== JSON.stringify(PLACEHOLDER_DISTRIBUTION);
+
+            if (!errorMessage && hasAdvancedDistribution) {
+                // an explicit distribution in Advanced wins over the channel select.
+                const distribution = advancedDistribution;
                 const isEmpty = distribution && typeof distribution === "object" &&
                     !Array.isArray(distribution) && Object.keys(distribution).length === 0;
-                const isPlaceholder = JSON.stringify(distribution) === JSON.stringify(PLACEHOLDER_DISTRIBUTION);
 
-                if (!isEmpty && !isPlaceholder) {
-                    if (!distribution || typeof distribution !== "object" || Array.isArray(distribution)) {
-                        errorMessage = "distribution must be an object like { \"channelId\": [\"universeId\"] }.";
-                    } else {
-                        const invalid = Object.entries(distribution).find(([channelId, universes]) => {
-                            const list = Array.isArray(universes) ? universes : [universes];
-                            return !/^\d{17,20}$/.test(channelId) || list.length === 0 || list.some(entry => {
-                                const id = entry && typeof entry === "object" ? entry.universeId : entry;
-                                return !/^\d+$/.test(String(id));
-                            });
+                if (isEmpty) {
+                    patch.distribution = null;
+                } else if (!distribution || typeof distribution !== "object" || Array.isArray(distribution)) {
+                    errorMessage = "distribution must be an object like { \"channelId\": [\"universeId\"] }.";
+                } else {
+                    const invalid = Object.entries(distribution).find(([channelId, universes]) => {
+                        const list = Array.isArray(universes) ? universes : [universes];
+                        return !/^\d{17,20}$/.test(channelId) || list.length === 0 || list.some(entry => {
+                            const id = entry && typeof entry === "object" ? (entry.id || entry.universeId) : entry;
+                            return !/^\d+$/.test(String(id));
                         });
-                        if (invalid) errorMessage = `Invalid distribution entry \`${invalid[0]}\`.`;
-                        else patch.distribution = distribution;
+                    });
+                    if (invalid) errorMessage = `Invalid distribution entry \`${invalid[0]}\`.`;
+                    else patch.distribution = distribution;
+                }
+            } else if (!errorMessage) {
+                // the channel select re-routes the existing event distribution
+                // (or the tracker routes it inherits from) without losing the
+                // universes already mapped to each channel. an untouched
+                // selection saves nothing, so inherited routes stay inherited.
+                const base = getEventChannelDistribution(guildId);
+                const currentIds = Object.keys(base);
+                const unchanged = eventChannelsUnchanged(selectedIds, base);
+                if (!unchanged) {
+                    const pool = new Map();
+                    for (const universes of Object.values(base)) {
+                        for (const entry of (Array.isArray(universes) ? universes : [universes])) {
+                            const id = String(entry && typeof entry === "object" ? (entry.universeId || entry.id || "") : entry);
+                            if (id && !pool.has(id)) pool.set(id, entry);
+                        }
                     }
+                    const distribution = {};
+                    for (const channelId of selectedIds) {
+                        const current = base[channelId];
+                        const entries = current === undefined
+                            ? [...pool.values()]
+                            : (Array.isArray(current) ? current : [current]);
+                        if (entries.length > 0) distribution[channelId] = entries;
+                    }
+                    // channels the select can't show keep their routes.
+                    for (const channelId of currentIds.slice(MAX_CHANNEL_SELECT_VALUES)) {
+                        if (distribution[channelId] === undefined) distribution[channelId] = base[channelId];
+                    }
+                    // none selected clears the saved routes, so the tracker routes apply again.
+                    patch.distribution = Object.keys(distribution).length > 0 ? distribution : null;
                 }
             }
             if (!errorMessage && advanced.createDiscordEvents !== undefined) {
@@ -2315,6 +2633,22 @@ async function handleAdminModal(interaction) {
         } catch (error) {
             errorMessage = error.message;
         }
+    } else if (type === "appearance") {
+        let value = null;
+        try {
+            value = interaction.fields.getField("containerColor").value;
+        } catch {
+            // the picker was not part of this submission: treat it as cleared.
+        }
+        if (value === null || value === undefined) {
+            saveOk = setServerOverrides(guildId, { containerColor: null });
+            if (saveOk) successNote = "Container color cleared.";
+        } else if (!Number.isInteger(value) || value < 0 || value > 0xFFFFFF) {
+            errorMessage = "Pick a color between #000000 and #FFFFFF.";
+        } else {
+            saveOk = setServerOverrides(guildId, { containerColor: value });
+            if (saveOk) successNote = `Container color set to #${value.toString(16).padStart(6, "0").toUpperCase()}.`;
+        }
     } else {
         return;
     }
@@ -2429,14 +2763,14 @@ async function handleAdminInteraction(interaction) {
         // keep the panel, then ask for confirmation in an ephemeral follow-up.
         await interaction.deferUpdate().catch(() => { });
         return interaction.followUp({
-            components: [buildResetConfirm()],
+            components: [buildResetConfirm(interaction.guildId)],
             flags: MessageFlags.Ephemeral | MessageFlags.IsComponentsV2
         }).then(() => true).catch(() => true);
     }
 
     if (interaction.isButton?.() && interaction.customId === `${RESET_ID}:cancel`) {
         if (!hasAdminAccess(interaction)) return true;
-        return interaction.update(buildNoticePayload("Reset cancelled.")).then(() => true).catch(() => true);
+        return interaction.update(buildNoticePayload("Reset cancelled.", interaction.guildId)).then(() => true).catch(() => true);
     }
 
     if (interaction.isButton?.() && interaction.customId === `${RESET_ID}:confirm`) {
@@ -2490,4 +2824,14 @@ async function handleAdminInteraction(interaction) {
     return false;
 }
 
-module.exports = { handleAdminInteraction, buildPanel, buildModal };
+module.exports = {
+    handleAdminInteraction,
+    buildPanel,
+    buildModal,
+    foldLegacyTrackerRoutes,
+    formatTrackerAspect,
+    mergeAspectChannels,
+    trackerUnionEntries,
+    trackerUniversesEdited,
+    eventChannelsUnchanged
+};

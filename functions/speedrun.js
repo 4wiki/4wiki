@@ -1,5 +1,6 @@
 const { fetch, assertJsonResponse } = require("./utils.js");
-const { ContainerBuilder, SectionBuilder, TextDisplayBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags } = require("discord.js");
+const { SectionBuilder, TextDisplayBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags } = require("discord.js");
+const { newContainer } = require("./container.js");
 const { getServerWiki, getSpeedrunEmoji } = require("./serverConfig.js");const { getBotUserAgent } = require("../bot/name.js");
 const { getPageData } = require("./page.js");
 
@@ -348,7 +349,7 @@ async function handleSpeedrunRequest(interaction, gameKey, categoryId, levelId =
             description += `${place}. \`${time}\`   [**@${players}**](${run.weblink})\n`;
         });
 
-        const container = new ContainerBuilder();
+        const container = newContainer(interaction.guildId);
         const leaderboardSection = new SectionBuilder();
         leaderboardSection.addTextDisplayComponents([new TextDisplayBuilder().setContent(description)]);
 

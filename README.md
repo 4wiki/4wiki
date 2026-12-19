@@ -54,7 +54,7 @@
 | `WIKIS` | Defines the supported wikis. Each entry contains the wiki name, MediaWiki API endpoint, article URL, message prefix, optional emoji, and optionally `default: true`. |
 | `WIKI_MAP` | Optional map of Discord channel or category IDs to wiki keys. Without a channel/category match, the wiki marked `default: true` is used. If none is marked, the first wiki is used. A server can replace its map with the **Wiki configuration** editor in `/panel`. |
 | `COMMANDS` | Enables or disables slash commands globally. Set a command to `false` to prevent registration. Available commands are `speedrun`, `contribs`, `wiki`, `game`, `parse`, `user`, `random`, `cosmetic`, `admin`, and `upload`. `/upload` is registered only in `UPLOAD.guildId` and `/cosmetic` only in `COSMETIC.guildId`. |
-| `FEATURES` | Defaults for background features: `inlineText`, `visitTracker`, `eventTracker`, `discordEvents`, `deletionWatch`, `talkWatch`, and `uploads`. Servers override them with `editMe` or `/panel`. The Roblox trackers default to `false`. |
+| `FEATURES` | Defaults for background features: `inlineText`, `robloxGame`, `visitTracker`, `eventTracker`, `discordEvents`, `deletionWatch`, `talkWatch`, and `uploads`. Servers override them with `editMe` or `/panel`. The Roblox trackers default to `false`. |
 | `ADMIN_USER_IDS` | User IDs allowed to use `/panel` even without the **Manage Server** permission. |
 | `editMe` | Per-server configuration keyed by server ID (`default` applies everywhere): `name`, `pfp`, `bio`, `banner`, `defaultWiki`, `wikis`, `commands`, `features`, `speedrunGames`, `trackerRoleId`. Anything saved with `/panel` overrides it. |
 | `UPLOAD` | Configures `/upload` (`guildId`, approval expiry, per-file and total size limits, MediaWiki session reuse). |
@@ -78,6 +78,8 @@ Messages can also use interwiki links configured by the channel’s wiki, such a
 
 `{{Name}}` expands to the page `Template:Name`, like a template transclusion. `{{:Name}}` embeds the main-namespace page `Name`, and `{{:Help:Name}}` embeds `Help:Name`. `{{Help:Name}}` also embeds `Help:Name`. Likewise, `[[User:Name]]` shows the user’s profile, while `[[User:Name/subpage]]` embeds the user subpage.
 
+`[[game:263761432]]` or `[[game:https://www.roblox.com/games/263761432/Horrific-Housing]]` posts the same Roblox game card as `/game`. The `robloxGame` feature turns both the command and the inline syntax off.
+
 When adding a wiki, add its configuration to `WIKIS` and update `WIKI_MAP` or the relevant status messages as needed. Discord channel, category, and emoji IDs can be copied using Discord’s Developer Mode. Emoji values are optional; unset values are omitted from buttons and contribution score lists.
 
 ## Per-server configuration (`/panel`)
@@ -88,12 +90,12 @@ The panel shows the server’s current nickname, bio, profile picture, banner, e
 
 - **Profile** — one modal for nickname, bio, profile picture and banner (images use the File Upload component). The values are written to the bot’s per-server profile with `guild.members.editMe()`, so they only affect that server. Empty nickname/bio removes them; uploaded images replace the current ones.
 - **Commands** — checkbox group with one checkbox per command.
-- **Customise features** — checkbox group with one checkbox per background feature (`inlineText`, `visitTracker`, `eventTracker`, `discordEvents`, `deletionWatch`, `talkWatch`, `uploads`).
+- **Customise features** — checkbox group with one checkbox per background feature (`inlineText`, `robloxGame`, `visitTracker`, `eventTracker`, `discordEvents`, `deletionWatch`, `talkWatch`, `uploads`).
 - **Speedrun presets** — checkbox group for `CONECORP` and `untitled tag game`.
 - **Watcher** — the deletion-watcher and talk-watcher channel IDs (empty falls back to `config.js`).
 - **Upload** — upload limits and expiry (`UPLOAD` equivalent), shown in the upload server.
-- **Tracker** — Roblox visit tracker: channel and ping-role selects, milestone interval, ping-after and batch window.
-- **Event tracker** — visibility, grace period, check interval, ping role and an advanced layout for look-ahead, distribution, Discord events, retry attempts, stagger and max pages.
+- **Tracker** — Roblox visit/update tracker: multi-channel and ping-role selects, milestone interval, ping-after and batch window.
+- **Event tracker** — visibility radio group, grace period, ping role, a multi-channel select and an advanced layout for interval, look-ahead, distribution, Discord events, retry attempts, stagger and max pages.
 - **Wiki configuration** — one modal combining: the default wiki select, the multiline wiki map (`ID: wiki-key,` per line, quotes/commas optional), adding one or more wikis as JSON (indented fragments and unquoted keys accepted; `prefix`/`emoji` optional), a checkbox to make the first added wiki the default, and a comma-separated list of wiki keys to remove. Invalid syntax or unknown wiki keys are rejected with an ephemeral error.
 
 Server-locked features only show their buttons and checkbox options in the server where they can run: upload and the watchers in `UPLOAD.guildId`, the trackers and Discord events in `TRACKER.guildId`, and `/cosmetic` plus the untitled tag game preset in `COSMETIC.guildId`.

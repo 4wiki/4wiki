@@ -14,7 +14,6 @@ const {
     ButtonBuilder,
     ButtonStyle,
     CheckboxGroupBuilder,
-    ContainerBuilder,
     FileUploadBuilder,
     LabelBuilder,
     MediaGalleryBuilder,
@@ -28,6 +27,7 @@ const {
 } = require("discord.js");
 
 const { buildFileContainer } = require("../functions/file.js");
+const { newContainer } = require("../functions/container.js");
 
 let sharp = null;
 try { sharp = require("sharp"); } catch (err) { console.warn("uploadfile: sharp not installed."); }
@@ -433,7 +433,7 @@ async function handleUploadModal(interaction) {
         const extra = await refreshPendingFileState(pending);
         storePending(pending);
 
-        await interaction.editReply(await buildApprovalPayload(pending, extra));
+        await interaction.editReply(await buildApprovalPayload(pending, extra, interaction.guildId));
     } catch (err) {
         console.error("Error preparing /upload:", err);
         const message = err instanceof UploadError
@@ -567,7 +567,7 @@ async function handleModificationsModal(interaction) {
     pending.modifications = values.filter(value => MODIFICATION_VALUES.has(value));
 
     try {
-        await interaction.update(await buildApprovalPayload(pending, { fileExists: pending.fileExists, existingFileInfo: pending.existingFileInfo }));
+        await interaction.update(await buildApprovalPayload(pending, { fileExists: pending.fileExists, existingFileInfo: pending.existingFileInfo }, interaction.guildId));
     } catch (err) {
         console.error("Failed to refresh upload preview after modifications:", err);
         await interaction.reply({
@@ -600,7 +600,8 @@ async function handleModsSelect(interaction) {
     try {
         await interaction.update(await buildApprovalPayload(
             pending,
-            { fileExists: pending.fileExists, existingFileInfo: pending.existingFileInfo }
+            { fileExists: pending.fileExists, existingFileInfo: pending.existingFileInfo },
+            interaction.guildId
         ));
     } catch (err) {
         console.error("Failed to refresh upload preview after modifications:", err);
@@ -665,10 +666,10 @@ async function handleRenameModal(interaction) {
 
     try {
         const extra = await refreshPendingFileState(pending);
-        await interaction.editReply(await buildApprovalPayload(pending, extra));
+        await interaction.editReply(await buildApprovalPayload(pending, extra, interaction.guildId));
     } catch (err) {
         console.error("Failed to refresh the preview after renaming:", err);
-        await interaction.editReply(buildNoticePayload("Renamed the files, but could not refresh the preview. You can still approve the upload.")).catch(() => {});
+        await interaction.editReply(buildNoticePayload("Renamed the files, but could not refresh the preview. You can still approve the upload.", interaction.guildId)).catch(() => {});
     }
 }
 
@@ -738,10 +739,10 @@ async function handleCategoriesModal(interaction) {
 
     try {
         const extra = await refreshPendingFileState(pending);
-        await interaction.editReply(await buildApprovalPayload(pending, extra));
+        await interaction.editReply(await buildApprovalPayload(pending, extra, interaction.guildId));
     } catch (err) {
         console.error("Failed to refresh the preview after changing categories:", err);
-        await interaction.editReply(buildNoticePayload("Saved the categories, but could not refresh the preview. You can still approve the upload.")).catch(() => {});
+        await interaction.editReply(buildNoticePayload("Saved the categories, but could not refresh the preview. You can still approve the upload.", interaction.guildId)).catch(() => {});
     }
 }
 
@@ -837,7 +838,7 @@ async function handleUploadButton(interaction) {
     if (action === "deny") {
         pending.loadingMessage?.delete().catch(() => {});
         clearPending(pendingId);
-        return interaction.update(buildNoticePayload("Upload cancelled.")).catch(() => {});
+        return interaction.update(buildNoticePayload("Upload cancelled.", interaction.guildId)).catch(() => {});
     }
 
     if (action === "approve") {
@@ -889,7 +890,8 @@ async function handleUploadButton(interaction) {
 
         await interaction.deferUpdate().catch(() => {});
         await interaction.editReply(buildNoticePayload(
-            `Uploading ${pending.files.length} file${pending.files.length === 1 ? "" : "s"} to ${pending.targetWikiKeys.length} wiki${pending.targetWikiKeys.length === 1 ? "" : "s"}...`
+            `Uploading ${pending.files.length} file${pending.files.length === 1 ? "" : "s"} to ${pending.targetWikiKeys.length} wiki${pending.targetWikiKeys.length === 1 ? "" : "s"}...`,
+            interaction.guildId
         )).catch(() => {});
 
         // show progress on the public message too (also picks up renames).
@@ -907,7 +909,7 @@ async function handleUploadButton(interaction) {
                 content: "upload failed. check the bot logs.",
                 allowedMentions: { parse: [], repliedUser: false }
             }).catch(() => {});
-            await interaction.editReply(buildNoticePayload("An unexpected error occurred while uploading. Check the bot logs for details.")).catch(() => {});
+            await interaction.editReply(buildNoticePayload("An unexpected error occurred while uploading. Check the bot logs for details.", interaction.guildId)).catch(() => {});
         }
         return;
     }
@@ -942,7 +944,7 @@ function buildModificationsModal(pending) {
         );
 }
 
-async function buildApprovalPayload(pending, extra = {}) {
+async function buildApprovalPayload(pending, extra = {}, guildId = null) {
     const { fileExists = false, existingFileInfo = {} } = extra;
     const fileLines = pending.files.map((file, index) => {
         const kind = isImageFile(file) ? "" : " (non-image)";
@@ -994,7 +996,7 @@ async function buildApprovalPayload(pending, extra = {}) {
     }
 
     // build a components v2 container: text display, media gallery, and action row.
-    const container = new ContainerBuilder();
+    const container = newContainer(guildId);
 
     const textContent = truncateText(lines.join("\n"), 1900);
     const textDisplay = new TextDisplayBuilder().setContent(textContent);
@@ -1863,7 +1865,7 @@ async function sendUploadResults(interaction, pending, results) {
         if (uniqueOk.length > 1) {
             // group multiple successful uploads into one container: header +
             // link buttons only, no images.
-            const container = new ContainerBuilder();
+            const container = newContainer(interaction.guildId);
             container.addTextDisplayComponents(header);
 
             const failed = results.filter(result => !result.ok);
@@ -1893,7 +1895,7 @@ async function sendUploadResults(interaction, pending, results) {
                     const title = `File:${result.filename}`;
                     message = await pending.loadingMessage.edit({
                         content: "",
-                        components: [header, buildFileContainer(url, mime, title, wikiConfig)],
+                        components: [header, buildFileContainer(url, mime, title, wikiConfig, interaction.guildId)],
                         flags: MessageFlags.IsComponentsV2,
                         allowedMentions: { parse: [], repliedUser: false }
                     }).catch(() => null);
@@ -1925,7 +1927,7 @@ async function sendUploadResults(interaction, pending, results) {
                 }
             }
             const chunks = chunkLines(lines, 1900);
-            await interaction.editReply(buildNoticePayload(chunks[0])).catch(() => {});
+            await interaction.editReply(buildNoticePayload(chunks[0], interaction.guildId)).catch(() => {});
             for (const chunk of chunks.slice(1)) {
                 await interaction.followUp({
                     content: chunk,
@@ -1937,8 +1939,8 @@ async function sendUploadResults(interaction, pending, results) {
     }
 }
 
-function buildNoticePayload(text) {
-    const container = new ContainerBuilder()
+function buildNoticePayload(text, guildId = null) {
+    const container = newContainer(guildId)
         .addTextDisplayComponents(new TextDisplayBuilder().setContent(text));
     return {
         components: [container],

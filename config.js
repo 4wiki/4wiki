@@ -43,11 +43,13 @@ const COMMANDS = {
 // only inline text is on by default; everything else is enabled per server.
 const FEATURES = {
     inlineText: true,
+    robloxGame: true,
     visitTracker: false,
     eventTracker: false,
     discordEvents: false,
     deletionWatch: false,
     talkWatch: false,
+    twitterWatch: false,
     uploads: false,
     contributionScores: true
 };
@@ -90,6 +92,7 @@ const CONFIG_BACKUP = {
 //   hiddenGroups           - MediaWiki groups not shown in /user
 //   interwikiRoles         - role IDs allowed to use interwiki links
 //   interwikiUsers         - user IDs allowed to use interwiki links
+//   containerColor         - accent color for the bot's cards ("#rrggbb" or an RGB integer)
 const editMe = {
     default: {
         name: "",
@@ -104,7 +107,8 @@ const editMe = {
         speedrunEmoji: null,
         trackerRoleId: null,
         deletionChannelId: null,
-        talkChannelId: null
+        talkChannelId: null,
+        containerColor: null
     },
 
     // doors wiki server (/upload, deletion watcher, talk watcher)
@@ -144,7 +148,7 @@ const COSMETIC = {
 // --- roblox tracker (derik + fih) ---
 // the tracker shares the discord client. `distribution` maps a discord channel
 // to one or more roblox universe ids; an entry may be an object such as
-// { universeId: "123", ping: false, frequency: 1000000000 }. `guildId` limits
+// { id: "123", ping: false, frequency: 1000000000 }. `guildId` limits
 // tracker announcements and discord scheduled events to that server.
 const TRACKER = {
     guildId: "996487363624710356",
@@ -154,11 +158,11 @@ const TRACKER = {
             "4864117649", // utg recode
             "3202699936", // utg legacy
             "5581729181", // ufg
-            { universeId: "5752062456", ping: false }
+            { id: "5752062456", ping: false }
         ],
         // fih's game
         "1018420502286581812": [
-            { universeId: "2440500124", frequency: 1000000000 }
+            { id: "2440500124", frequency: 1000000000 }
         ]
     },
     frequency: 500000,
@@ -195,6 +199,26 @@ const TALK_CHANNEL_ID = "1018420502286581817";
 const TALK_CHECK_INTERVAL_MS = 5 * 60 * 1000;
 const TALK_WIKI = "doors-en";
 
+// optional Twitter/X watcher powered by the shared `eyestalk` library.
+// disabled by default so existing deployments are unaffected until configured.
+const TWITTER_WATCH = {
+    enabled: false,
+    channelId: "",
+    handles: [],
+    intervalMs: 10 * 60 * 1000,
+    backendOrder: ["x_ssr", "fxtwitter"],
+    nitterBaseUrl: "",
+    proxy: "",
+    skipRetweets: false,
+    skipReplies: false,
+    skipQuotes: false,
+    keywordBlacklist: [],
+    maxImages: 9,
+    maxVideoMb: 25,
+    maxPublishPerRound: 5,
+    publishGapSeconds: 2
+};
+
 const INLINE_TEXT = true;
 
 const EMOJIS = {
@@ -227,6 +251,7 @@ module.exports = {
     TALK_CHANNEL_ID,
     TALK_CHECK_INTERVAL_MS,
     TALK_WIKI,
+    TWITTER_WATCH,
     INLINE_TEXT,
     EMOJIS,
     WEB_SERVER,

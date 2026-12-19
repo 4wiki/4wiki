@@ -39,7 +39,9 @@ const SHORT_KEYS = {
     excludeImplicitGroups: "ei",
     hiddenGroups: "hg",
     interwikiRoles: "ir",
-    interwikiUsers: "iu"
+    interwikiUsers: "iu",
+    containerColor: "cc",
+    visitPingRoleId: "vp"
 };
 const LONG_KEYS = Object.fromEntries(Object.entries(SHORT_KEYS).map(([long, short]) => [short, long]));
 
@@ -205,7 +207,7 @@ function sanitizeConfig(raw) {
         out.speedrunGames = [...new Set(raw.speedrunGames.filter(name => typeof name === "string" && SETTING_PATTERN.test(name)))].slice(0, 20);
     }
 
-    for (const key of ["trackerRoleId", "deletionChannelId", "talkChannelId", "speedrunEmoji", "contribsEmoji"]) {
+    for (const key of ["trackerRoleId", "deletionChannelId", "talkChannelId", "speedrunEmoji", "contribsEmoji", "visitPingRoleId"]) {
         // require a string: json numbers lose precision before this point.
         if (typeof raw[key] === "string" && ID_PATTERN.test(raw[key])) out[key] = raw[key];
     }
@@ -225,6 +227,12 @@ function sanitizeConfig(raw) {
     for (const key of ["deletionCheckIntervalMs", "talkCheckIntervalMs"]) {
         const value = toNumber(raw[key], 60000, 2 ** 31 - 1);
         if (value !== null) out[key] = value;
+    }
+
+    // 0 is a valid color (black), so only null/undefined mean "no color".
+    if (raw.containerColor !== undefined && raw.containerColor !== null) {
+        const value = toNumber(raw.containerColor, 0, 0xFFFFFF);
+        if (value !== null) out.containerColor = Math.trunc(value);
     }
 
     if (Array.isArray(raw.talkWikis)) {
@@ -260,15 +268,20 @@ function sanitizeConfig(raw) {
             const entries = (Array.isArray(universes) ? universes : [universes])
                 .map(entry => {
                     if (entry && typeof entry === "object") {
-                        const universeId = String(entry.universeId || entry.id || "");
-                        if (!/^\d+$/.test(universeId)) return null;
+                        const id = String(entry.id || entry.universeId || "");
+                        if (!/^\d+$/.test(id)) return null;
+                        // older entries stored update/visit; keep their meaning.
+                        const updateSet = entry.updateSet ?? entry.update;
+                        const visitSet = entry.visitSet ?? entry.visit;
                         return {
-                            universeId,
+                            id,
+                            ...(entry.rootPlaceOnly === true ? { rootPlaceOnly: true } : {}),
                             ...(entry.ping === false ? { ping: false } : {}),
-                            ...(entry.updateSet === false ? { updateSet: false } : {}),
-                            ...(entry.updateSet === true ? { updateSet: true } : {}),
-                            ...(entry.visitSet === false ? { visitSet: false } : {}),
-                            ...(entry.visitSet === true ? { visitSet: true } : {}),
+                            ...(entry.ping === true ? { ping: true } : {}),
+                            ...(updateSet === false ? { updateSet: false } : {}),
+                            ...(updateSet === true ? { updateSet: true } : {}),
+                            ...(visitSet === false ? { visitSet: false } : {}),
+                            ...(visitSet === true ? { visitSet: true } : {}),
                             ...(entry.updatePing === false ? { updatePing: false } : {}),
                             ...(entry.updatePing === true ? { updatePing: true } : {}),
                             ...(entry.visitPing === false ? { visitPing: false } : {}),
@@ -301,12 +314,33 @@ function sanitizeConfig(raw) {
         }
         const distribution = sanitizeDistribution(raw.tracker.distribution);
         if (distribution) tracker.distribution = distribution;
+        // per-aspect routes: an empty list is a real choice (that aspect is off).
+        for (const key of ["visitChannels", "updateChannels"]) {
+            if (!Array.isArray(raw.tracker[key])) continue;
+            tracker[key] = [...new Set(raw.tracker[key])]
+                .filter(id => typeof id === "string" && ID_PATTERN.test(id))
+                .slice(0, 50);
+        }
+        if (typeof raw.tracker.roleId === "string" && ID_PATTERN.test(raw.tracker.roleId)) {
+            tracker.roleId = raw.tracker.roleId;
+        }
+        // the original single-channel format is still read by the tracker.
+        for (const key of ["channelId", "universeId"]) {
+            const value = raw.tracker[key];
+            if (Array.isArray(value)) {
+                const list = value.filter(item => typeof item === "string" || (item && typeof item === "object"));
+                if (list.length > 0) tracker[key] = list.slice(0, 50);
+            } else if (typeof value === "string" && value) {
+                tracker[key] = value;
+            }
+        }
         if (Object.keys(tracker).length > 0) out.tracker = tracker;
     }
 
     if (raw.eventTracker && typeof raw.eventTracker === "object" && !Array.isArray(raw.eventTracker)) {
         const event = {};
-        if (["public", "private"].includes(raw.eventTracker.visibility)) event.visibility = raw.eventTracker.visibility;
+        const visibility = String(raw.eventTracker.visibility || "").toLowerCase();
+        if (["public", "private"].includes(visibility)) event.visibility = visibility;
         for (const key of ["lookaheadDays", "pastEventGraceDays", "maxPages", "fetchRetryAttempts", "requestStaggerMs"]) {
             const value = toNumber(raw.eventTracker[key], 0, 3650);
             if (value !== null) event[key] = value;

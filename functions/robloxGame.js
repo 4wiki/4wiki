@@ -1,9 +1,9 @@
 const { fetch } = require("./utils.js");
+const { newContainer } = require("./container.js");
 const {
     ActionRowBuilder,
     ButtonBuilder,
     ButtonStyle,
-    ContainerBuilder,
     MediaGalleryBuilder,
     MediaGalleryItemBuilder,
     MessageFlags,
@@ -180,8 +180,8 @@ function buildSubplacesSelectRow({ universeId, placeId, places, rootPlaceId = nu
     );
 }
 
-function buildGameMessage(game) {
-    const container = new ContainerBuilder();
+function buildGameMessage(game, guildId = null) {
+    const container = newContainer(guildId);
 
     const creatorUrl = getCreatorUrl(game.creator);
     const creatorName = game.creator?.name || "Unknown developer";
@@ -283,8 +283,8 @@ function sortPlaces(places) {
 }
 
 // one place on its own, reached from the select on a game card.
-function buildPlaceDetailsMessage({ universeId, placeId, place, places, iconUrl = null }) {
-    const container = new ContainerBuilder();
+function buildPlaceDetailsMessage({ universeId, placeId, place, places, iconUrl = null, guildId = null }) {
+    const container = newContainer(guildId);
     const gameUrl = `https://www.roblox.com/games/${placeId}`;
 
     container.addTextDisplayComponents(new TextDisplayBuilder().setContent(
