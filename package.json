@@ -20,7 +20,7 @@
         "dotenv": "^17.2.3",
         "express": "^5.1.0",
         "express.js": "^1.0.0",
-        "eyestalk": "github:doorswiki/eyestalk#main",
+        "eyestalk": "https://github.com/doorswiki/eyestalk/archive/refs/heads/main.tar.gz",
         "node-fetch": "^3.3.2",
         "sharp": "^0.35.6"
     }
