@@ -163,6 +163,9 @@ const TRACKER = {
     },
     frequency: 500000,
     updateBatchWindowMs: 5 * 60 * 1000,
+    // a game that keeps updating is still posted once its oldest pending
+    // update is this old.
+    updateMaxBatchAgeMs: 10 * 60 * 1000,
     updatePingAfterMs: 2 * 60 * 60 * 1000,
     intervalMs: 3 * 60 * 1000
 };

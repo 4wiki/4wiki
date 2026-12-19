@@ -59,7 +59,7 @@
 | `editMe` | Per-server configuration keyed by server ID (`default` applies everywhere): `name`, `pfp`, `bio`, `banner`, `defaultWiki`, `wikis`, `commands`, `features`, `speedrunGames`, `trackerRoleId`. Anything saved with `/panel` overrides it. |
 | `UPLOAD` | Configures `/upload` (`guildId`, approval expiry, per-file and total size limits, MediaWiki session reuse). |
 | `COSMETIC` | Configures `/cosmetic` (`guildId`). |
-| `TRACKER` | Configures the Roblox visit/update tracker: `guildId`, `roleId`, `distribution` (Discord channel → Roblox universe IDs; entries may set `ping: false` or their own `frequency`), `frequency`, `updateBatchWindowMs`, `updatePingAfterMs`, `intervalMs`. |
+| `TRACKER` | Configures the Roblox visit/update tracker: `guildId`, `roleId`, `distribution` (Discord channel → Roblox universe IDs; entries may set `ping: false` or their own `frequency`), `frequency`, `updateBatchWindowMs`, `updateMaxBatchAgeMs`, `updatePingAfterMs`, `intervalMs`. |
 | `EVENT_TRACKER` | Configures the Roblox experience-event tracker: `enabled`, `visibility`, `lookaheadDays`, `pastEventGraceDays`, `intervalMs`, `maxPages`, `fetchRetryAttempts`, `requestStaggerMs`. |
 | `DELETION_CHANNEL_ID` | Channel the deletion-candidate watcher posts to. Empty disables it. |
 | `DELETION_CHECK_INTERVAL_MS` | How often the deletion watcher checks. |
