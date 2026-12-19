@@ -21,7 +21,7 @@ test("Wikiguy imports eyestalk without starting Eyestalk's bot or creating data/
     const prevCwd = process.cwd();
     try {
         process.chdir(tmpDir);
-        const eyestalk = await import("eyestalk");
+        const eyestalk = await import("../functions/eyestalk/index.js");
         assert.equal(typeof eyestalk.FetcherChain, "function");
         assert.equal(typeof eyestalk.StateStore, "function");
         assert.equal(typeof eyestalk.buildTweetMessage, "function");
