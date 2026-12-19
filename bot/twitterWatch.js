@@ -181,7 +181,7 @@ async function runTwitterWatchRound(client, options = {}) {
         return { skipped: true, reason: "disabled or missing channelId" };
     }
 
-    const eyestalk = options.eyestalk || await import("eyestalk");
+    const eyestalk = options.eyestalk || await import("../functions/eyestalk/index.js");
     const {
         buildFetcherChain,
         buildFilterChain,
