@@ -7,7 +7,6 @@ const { resolveStateFile } = require("./monitorState.js");
 
 const statePath = resolveStateFile("visitchecker.json", [path.join("tracker", "visitchecker.json")]);
 let lastAnnouncedVisits = {};
-let firstLaunch = false;
 const activeChecks = new Set();
 const channelCache = new Map();
 const warnedChannels = new Set();
@@ -19,7 +18,6 @@ function loadState() {
     }
 
     lastAnnouncedVisits = JSON.parse(fs.readFileSync(statePath, "utf8"));
-    firstLaunch = Object.keys(lastAnnouncedVisits).length === 0;
 }
 
 function saveState() {
@@ -37,13 +35,12 @@ function saveState() {
 }
 
 // old state entries only had a name/lastVisit/lastUpdatedTimestamp. they have
-// no baselines for places, notifications or update history, so treat them like
-// a first launch instead of announcing everything as new.
+// no baseline for places or update history, so treat them like a first launch
+// instead of announcing everything as new.
 function isLegacyRecord(record) {
     return record &&
         typeof record.placeIds === "undefined" &&
-        typeof record.lastObservedUpdateTimestamp === "undefined" &&
-        typeof record.notificationsSuppressedUntil === "undefined";
+        typeof record.lastObservedUpdateTimestamp === "undefined";
 }
 
 function isConfigured() {
@@ -109,6 +106,18 @@ function formatMinutes(milliseconds) {
     return Math.max(1, Math.ceil(milliseconds / 60_000));
 }
 
+// a failed post must not abort the whole check: the caller keeps its state
+// untouched when this returns false, so the announcement is retried later.
+async function sendMessage(channel, content, context) {
+    try {
+        await channel.send(content);
+        return true;
+    } catch (error) {
+        console.error(`Tracker: could not post to channel ${channel.id}${context ? ` (${context})` : ""}:`, error.message);
+        return false;
+    }
+}
+
 // games.roblox.com hides private universes behind generic placeholders. the
 // cookie-free v2 places endpoint (the one used for update detection) still
 // returns the real root-place name, so use it as the display-name fallback.
@@ -130,6 +139,11 @@ function getUpdateBatchWindowMs(settings = getTrackerConfig()) {
     return Number.isFinite(value) && value > 0 ? value : 5 * 60 * 1000;
 }
 
+function getUpdateMaxBatchAgeMs(settings = getTrackerConfig()) {
+    const value = Number(settings.updateMaxBatchAgeMs);
+    return Number.isFinite(value) && value > 0 ? value : 10 * 60 * 1000;
+}
+
 function getUpdatePingAfterMs(settings = getTrackerConfig()) {
     const value = Number(settings.updatePingAfterMs);
     return Number.isFinite(value) && value >= 0 ? value : 2 * 60 * 60 * 1000;
@@ -138,13 +152,16 @@ function getUpdatePingAfterMs(settings = getTrackerConfig()) {
 async function flushUpdateBatch(channel, record, now, canPing = true, settings = getTrackerConfig(channel.guildId)) {
     const pending = Array.isArray(record.pendingUpdates) ? record.pendingUpdates : [];
     if (pending.length === 0) return false;
-
-    const notificationsSuppressedUntil = new Date(record.notificationsSuppressedUntil || 0).getTime();
-    if (Number.isFinite(notificationsSuppressedUntil) && now < notificationsSuppressedUntil) return false;
+    // saved state may predate the per-place entries; order before batching.
+    pending.sort((a, b) => new Date(a.created).getTime() - new Date(b.created).getTime());
 
     const latestObservedAt = new Date(pending[pending.length - 1].created).getTime();
+    const oldestObservedAt = new Date(pending[0].created).getTime();
     const batchWindow = getUpdateBatchWindowMs(settings);
-    if (Number.isFinite(latestObservedAt) && now - latestObservedAt < batchWindow) return false;
+    // a game that updates more often than the batch window would never go
+    // quiet, so flush anyway once the oldest pending update is old enough.
+    const overdue = Number.isFinite(oldestObservedAt) && now - oldestObservedAt >= getUpdateMaxBatchAgeMs(settings);
+    if (!overdue && Number.isFinite(latestObservedAt) && now - latestObservedAt < batchWindow) return false;
 
     const batch = [];
     let batchStart = null;
@@ -158,15 +175,16 @@ async function flushUpdateBatch(channel, record, now, canPing = true, settings =
     const firstUpdate = batch[0];
     const lastUpdate = batch[batch.length - 1];
     const span = Math.max(0, new Date(lastUpdate.created).getTime() - new Date(firstUpdate.created).getTime());
+    const spanMinutes = formatMinutes(span);
     const message = batch.length > 1
-        ? `**${record.name}** updated ${batch.length} times within ${formatMinutes(span)} minutes!`
+        ? `**${record.name}** updated ${batch.length} times within ${spanMinutes} minute${spanMinutes === 1 ? "" : "s"}!`
         : `**${record.name}** updated <t:${Math.floor(new Date(firstUpdate.created).getTime() / 1000)}:R>!`;
 
     const previousUpdateAt = record.lastNotifiedUpdateAt ? new Date(record.lastNotifiedUpdateAt).getTime() : null;
     const longEnoughSinceUpdate = previousUpdateAt !== null &&
         new Date(firstUpdate.created).getTime() - previousUpdateAt >= getUpdatePingAfterMs(settings);
     const roleId = getTrackerRoleId(channel.guildId);
-    await channel.send(`${canPing && batch.length === 1 && longEnoughSinceUpdate && roleId ? `<@&${roleId}> ` : ""}${message}`);
+    if (!await sendMessage(channel, `${canPing && batch.length === 1 && longEnoughSinceUpdate && roleId ? `<@&${roleId}> ` : ""}${message}`, "update batch")) return false;
 
     record.lastNotifiedUpdateAt = lastUpdate.created;
     record.pendingUpdates = pending.slice(batch.length);
@@ -209,7 +227,7 @@ async function checkTracker(client, game) {
         const stateKey = `${channelId}:${universeId}`;
         let record = lastAnnouncedVisits[stateKey] || {};
         let hasChanges = false;
-        const seedBaseline = firstLaunch || isLegacyRecord(record);
+        const seedBaseline = isLegacyRecord(record);
         if (seedBaseline && typeof record.lastUpdatedTimestamp !== "undefined") {
             delete record.lastUpdatedTimestamp;
             hasChanges = true;
@@ -227,8 +245,6 @@ async function checkTracker(client, game) {
         );
         const rootUpdates = updatedPlaces.filter(place => place.isRootPlace === true);
         const subplaceUpdates = updatedPlaces.filter(place => place.isRootPlace !== true);
-        record.placeUpdates = currentPlaceUpdates;
-        if (seedPlaceUpdates) hasChanges = true;
 
         let channel = channelCache.get(channelId);
         if (!channel) {
@@ -288,22 +304,29 @@ async function checkTracker(client, game) {
             record.lastVisit = 0;
             hasChanges = true;
         }
-        if (seedBaseline && typeof record.notificationsSuppressedUntil === "undefined") {
+        if (seedBaseline) {
+            // adopt the current milestone as the baseline: a milestone the game
+            // already passed before the tracker knew it is not announced, and
+            // nothing stays muted afterwards.
             const seedFrequency = Number(gameFrequency || settings.frequency || 10000);
-            record.lastVisit = Math.floor(gameData.visits / seedFrequency) * seedFrequency;
-            record.notificationsSuppressedUntil = new Date(Date.now() + getUpdatePingAfterMs(settings)).toISOString();
-            hasChanges = true;
+            const seedVisits = Number(gameData.visits);
+            if (Number.isFinite(seedFrequency) && seedFrequency > 0 && Number.isFinite(seedVisits)) {
+                record.lastVisit = Math.floor(seedVisits / seedFrequency) * seedFrequency;
+                hasChanges = true;
+            }
         }
         if (newPlaceIds.length > 0) {
-            record.placeIds = currentPlaceIds;
-            hasChanges = true;
+            let announced = true;
             if (canUpdateHere && announceUpdates) {
                 const newPlacesList = newPlaceIds.map(id => {
                     const name = currentPlaceMap[id] || `Unknown Place (${id})`;
                     return `- [${name}](<https://www.roblox.com/games/${id}>)`;
                 }).join("\n");
-                await channel.send(`**${record.name}** has ${newPlaceIds.length} new subplace${newPlaceIds.length > 1 ? "s" : ""}!\n${newPlacesList}`);
+                announced = await sendMessage(channel, `**${record.name}** has ${newPlaceIds.length} new subplace${newPlaceIds.length > 1 ? "s" : ""}!\n${newPlacesList}`, "new places");
             }
+            // a failed post keeps the old baseline so the places are retried.
+            record.placeIds = announced ? currentPlaceIds : previousPlaceIds;
+            hasChanges = true;
         } else {
             record.placeIds = currentPlaceIds;
         }
@@ -318,12 +341,18 @@ async function checkTracker(client, game) {
         }
 
         if (rootUpdates.length > 0) {
-            record.pendingUpdates = rootUpdates.reduce((pending, place) => [
-                ...pending,
-                { created: place.updated }
-            ].filter((version, index, versions) =>
-                index === versions.findIndex(candidate => candidate.created === version.created)
-            ), Array.isArray(record.pendingUpdates) ? record.pendingUpdates : []);
+            const pending = Array.isArray(record.pendingUpdates) ? record.pendingUpdates : [];
+            for (const place of rootUpdates) {
+                // one entry per place and publish time: two places updated at the
+                // same second are two updates, not one. legacy entries have no
+                // placeId, so they still match on the timestamp alone.
+                const known = pending.some(entry =>
+                    entry.created === place.updated &&
+                    (!entry.placeId || !place.id || String(entry.placeId) === String(place.id))
+                );
+                if (!known) pending.push({ created: place.updated, placeId: place.id, name: place.name });
+            }
+            record.pendingUpdates = pending;
             record.lastObservedUpdateTimestamp = rootUpdates.reduce((latest, place) =>
                 !latest || new Date(place.updated).getTime() > new Date(latest).getTime()
                     ? place.updated
@@ -342,30 +371,55 @@ async function checkTracker(client, game) {
             }
         }
 
+        const failedSubplaceIds = new Set();
         if (subplaceUpdates.length > 0) {
             for (const place of subplaceUpdates) {
                 const when = `<t:${Math.floor(new Date(place.updated).getTime() / 1000)}:R>`;
                 if (canUpdateHere && announceUpdates) {
-                    await channel.send(`**${record.name}**'s subplace [${place.name || `Place ${place.id}`}](<https://www.roblox.com/games/${place.id}>) updated ${when}!`);
+                    const sent = await sendMessage(channel, `**${record.name}**'s subplace [${place.name || `Place ${place.id}`}](<https://www.roblox.com/games/${place.id}>) updated ${when}!`, "subplace update");
+                    if (!sent) failedSubplaceIds.add(place.id);
                 }
             }
             hasChanges = true;
         }
 
+        // advance the per-place baseline only after the posts above. a place whose
+        // post failed keeps its old timestamp and is announced again next poll.
+        record.placeUpdates = { ...currentPlaceUpdates };
+        for (const placeId of failedSubplaceIds) {
+            if (typeof previousPlaceUpdates[placeId] === "string") record.placeUpdates[placeId] = previousPlaceUpdates[placeId];
+            else delete record.placeUpdates[placeId];
+        }
+        if (seedPlaceUpdates) hasChanges = true;
+
         const frequency = Number(gameFrequency || settings.frequency);
-        const notificationsSuppressedUntil = new Date(record.notificationsSuppressedUntil || 0).getTime();
-        const notificationsReady = !Number.isFinite(notificationsSuppressedUntil) || Date.now() >= notificationsSuppressedUntil;
-        if (notificationsReady && Number.isFinite(frequency) && frequency > 0) {
-            const nextMilestone = Math.floor(gameData.visits / frequency) * frequency;
-            // compare the reached milestone with the last one announced, so a
-            // changed frequency isn't skipped.
-            if (nextMilestone > record.lastVisit) {
-                record.lastVisit = nextMilestone;
-                hasChanges = true;
+        const visits = Number(gameData.visits);
+        if (Number.isFinite(frequency) && frequency > 0 && Number.isFinite(visits)) {
+            const reached = Math.floor(visits / frequency) * frequency;
+            const previous = Number(record.lastVisit) || 0;
+            const first = Math.floor(previous / frequency) * frequency + frequency;
+            // list every multiple crossed since the last announced one, so a
+            // frequency change or a long gap never skips milestones.
+            if (reached > previous && reached >= first) {
+                const count = Math.floor((reached - first) / frequency) + 1;
+                let announced = true;
                 if (canVisitHere && announceVisits) {
                     // no role configured means no pings at all.
                     const roleId = visitPing && visitPingRoleId ? visitPingRoleId : null;
-                    await channel.send(`${roleId ? `<@&${roleId}> ` : ""}**${record.name}** has reached **${nextMilestone.toLocaleString()}** visits!`);
+                    const milestones = count === 1
+                        ? `**${first.toLocaleString()}**`
+                        : count <= 5
+                            ? Array.from({ length: count }, (_, index) => (first + index * frequency).toLocaleString()).join(", ")
+                            : `${first.toLocaleString()}–${reached.toLocaleString()}`;
+                    const message = count === 1
+                        ? `**${record.name}** has reached ${milestones} visits!`
+                        : `**${record.name}** has reached **${reached.toLocaleString()}** visits (passed ${count} milestones: ${milestones})!`;
+                    announced = await sendMessage(channel, `${roleId ? `<@&${roleId}> ` : ""}${message}`, "visit milestone");
+                }
+                // keep the milestone pending if the post failed.
+                if (announced) {
+                    record.lastVisit = reached;
+                    hasChanges = true;
                 }
             }
         }
@@ -393,6 +447,7 @@ function startTracker(client) {
         // reschedules itself so /admin changes (interval, distribution) apply
         // without a restart.
         const loop = async () => {
+            const startedAt = Date.now();
             if (!isConfigured()) {
                 if (!warned) {
                     warned = true;
@@ -412,7 +467,9 @@ function startTracker(client) {
                 }
             }
             const delay = Math.min(2 ** 31 - 1, Math.max(60 * 1000, Number(getTrackerConfig().intervalMs) || 3 * 60 * 1000));
-            setTimeout(loop, delay);
+            // steady cadence: the next pass starts `delay` after this one began,
+            // so a slow pass doesn't push the whole schedule back.
+            setTimeout(loop, Math.max(0, delay - (Date.now() - startedAt)));
         };
         loop();
     });

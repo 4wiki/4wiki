@@ -295,7 +295,7 @@ function sanitizeConfig(raw) {
 
     if (raw.tracker && typeof raw.tracker === "object" && !Array.isArray(raw.tracker)) {
         const tracker = {};
-        for (const key of ["frequency", "updateBatchWindowMs", "updatePingAfterMs", "intervalMs"]) {
+        for (const key of ["frequency", "updateBatchWindowMs", "updateMaxBatchAgeMs", "updatePingAfterMs", "intervalMs"]) {
             const value = toNumber(raw.tracker[key], key === "updatePingAfterMs" ? 0 : 60000, 30 * 24 * 60 * 60 * 1000);
             if (value !== null) tracker[key] = value;
         }
