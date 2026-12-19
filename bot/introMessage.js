@@ -2,11 +2,11 @@ const fs = require("fs");
 const path = require("path");
 const {
     AuditLogEvent,
-    ContainerBuilder,
     MessageFlags,
     TextDisplayBuilder
 } = require("discord.js");
 const { getBotName } = require("./name.js");
+const { newContainer } = require("../functions/container.js");
 
 // remember which dm was sent to which user, so the message can be edited
 // instead of sent again.
@@ -63,12 +63,12 @@ async function findInviterId(guild) {
     return guild.ownerId;
 }
 
-function buildIntroPayload(botName, applicationId, adminCommandId) {
-    const container = new ContainerBuilder();
+function buildIntroPayload(botName, applicationId, adminCommandId, guildId = null) {
+    const container = newContainer(guildId);
     container.addTextDisplayComponents(
         new TextDisplayBuilder().setContent([
             "## Getting started",
-            `Thanks for using ${botName}! I can embed wiki pages from \`[[Page]]\` or \`{{Template}}\` links, search wikis, show speedrun leaderboards, user profiles and more.`,
+            `Thanks for using ${botName}! I can embed wiki pages from \`[[Page]]\` or \`{{Template}}\` links and Roblox games from \`[[game:...]]\`, search wikis, show speedrun leaderboards, user profiles and more.`,
             adminCommandId
                 ? `Get started using the bot by setting up </panel:${adminCommandId}> now.`
                 : "Get started using the bot by setting up `/panel` now."
@@ -86,10 +86,10 @@ function buildIntroPayload(botName, applicationId, adminCommandId) {
 async function sendIntroMessage(client, guild, adminCommandId = null) {
     const inviterId = await findInviterId(guild);
     if (!inviterId) return null;
-    return withUserLock(inviterId, () => deliverIntro(client, inviterId, adminCommandId));
+    return withUserLock(inviterId, () => deliverIntro(client, inviterId, adminCommandId, guild.id));
 }
 
-async function deliverIntro(client, inviterId, adminCommandId) {
+async function deliverIntro(client, inviterId, adminCommandId, guildId = null) {
     const user = await client.users.fetch(inviterId).catch(() => null);
     if (!user) return null;
 
@@ -101,7 +101,7 @@ async function deliverIntro(client, inviterId, adminCommandId) {
         return null;
     }
 
-    const payload = buildIntroPayload(getBotName(), client.user?.id, adminCommandId);
+    const payload = buildIntroPayload(getBotName(), client.user?.id, adminCommandId, guildId);
     const state = loadState();
     const previous = state[inviterId];
 

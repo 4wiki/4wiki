@@ -110,4 +110,28 @@ async function assertJsonResponse(res) {
     throw new Error(`API returned a non-JSON response (${meta})`);
 }
 
-module.exports = { fetch, retry, truncateToParagraphs, assertJsonResponse };
+/**
+ * inline code span that stays intact when the text itself contains backticks.
+ * @param {string} value - the text to show as code.
+ * @returns {string} - a markdown code span with a safe fence.
+ */
+function formatInlineCode(value) {
+    const text = String(value ?? "");
+    const fence = "`".repeat((text.match(/`+/g) || []).reduce((max, run) => Math.max(max, run.length), 0) + 1);
+    const pad = text.startsWith("`") || text.endsWith("`") ? " " : "";
+    return `${fence}${pad}${text}${pad}${fence}`;
+}
+
+/**
+ * a markdown link, falling back to inline code when the label has square
+ * brackets (they would break the link).
+ * @param {string} label - the link text.
+ * @param {string} url - the link destination.
+ * @returns {string} - markdown for the label.
+ */
+function formatMarkdownLink(label, url) {
+    const text = String(label ?? "");
+    return /[[\]]/.test(text) ? formatInlineCode(text) : `[${text}](<${url}>)`;
+}
+
+module.exports = { fetch, retry, truncateToParagraphs, assertJsonResponse, formatInlineCode, formatMarkdownLink };

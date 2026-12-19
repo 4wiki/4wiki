@@ -445,6 +445,8 @@ function buildGuildCommands(guildId) {
 
     for (const base of commands) {
         if (!getServerCommandEnabled(guildId, base.name)) continue;
+        // /game only exists while Roblox game cards are enabled.
+        if (base.name === 'game' && !getServerFeature(guildId, 'robloxGame')) continue;
         // /contribs only exists while contribution scores are enabled.
         if (base.name === 'contribs' && !getServerFeature(guildId, 'contributionScores')) continue;
         const command = structuredClone(base);
@@ -495,6 +497,7 @@ function buildDmCommands() {
 
     for (const base of commands) {
         if (base.name === 'panel' || base.name === 'setup') continue;
+        if (base.name === 'game' && !getServerFeature(null, 'robloxGame')) continue;
         if (base.name === 'contribs' && !getServerFeature(null, 'contributionScores')) continue;
         const command = structuredClone(base);
         // keep the wiki option even with a single wiki, and drop ephemeral.

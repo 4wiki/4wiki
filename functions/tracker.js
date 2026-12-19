@@ -4,6 +4,7 @@ const { COMMANDS, UPLOAD } = require("../config.js");
 const { PermissionFlagsBits } = require("discord.js");
 const { getServerFeature, getTrackerRoleId, getVisitPingRoleId, getTrackerConfig, getTrackerDistributions, getConfiguredGuildIds, getTrackerRoutes } = require("./serverConfig.js");
 const { resolveStateFile } = require("./monitorState.js");
+const { formatMarkdownLink } = require("./utils.js");
 
 const statePath = resolveStateFile("visitchecker.json", [path.join("tracker", "visitchecker.json")]);
 let lastAnnouncedVisits = {};
@@ -54,16 +55,18 @@ function isConfigured() {
 }
 
 // distribution entries are a universe id string or an object:
-//   { "universeId": "123", "update": true, "visit": true,
+//   { "id": "123", "update": true, "visit": true,
 //     "updatePing": true, "visitPing": false, "frequency": 1000000 }
 // update/visit default to true; pings default to update-only. a legacy "ping"
-// key applies to both.
+// key applies to both, and a legacy "universeId" is still read.
 function normalizeGame(channelId, entry) {
     const isObject = entry && typeof entry === "object";
-    const universeId = isObject ? (entry.universeId || entry.id) : entry;
+    const universeId = isObject ? (entry.id || entry.universeId) : entry;
     return {
         channelId: String(channelId),
         universeId: String(universeId || ""),
+        // only root place updates are announced for this entry.
+        rootPlaceOnly: isObject ? entry.rootPlaceOnly === true : false,
         updatePing: isObject ? (entry.updatePing ?? entry.ping) !== false : true,
         visitPing: isObject ? (entry.visitPing ?? entry.ping) === true : false,
         announceUpdates: isObject ? (entry.updateSet ?? entry.update) !== false : true,
@@ -192,7 +195,7 @@ async function flushUpdateBatch(channel, record, now, canPing = true, settings =
 }
 
 async function checkTracker(client, game) {
-    const { universeId, channelId, updatePing = true, visitPing = false, announceUpdates = true, announceVisits = true, frequency: gameFrequency } = game;
+    const { universeId, channelId, rootPlaceOnly = false, updatePing = true, visitPing = false, announceUpdates = true, announceVisits = true, frequency: gameFrequency } = game;
     if (activeChecks.has(universeId)) return;
     activeChecks.add(universeId);
 
@@ -317,10 +320,11 @@ async function checkTracker(client, game) {
         }
         if (newPlaceIds.length > 0) {
             let announced = true;
-            if (canUpdateHere && announceUpdates) {
+            // root-place-only entries ignore new subplaces.
+            if (canUpdateHere && announceUpdates && !rootPlaceOnly) {
                 const newPlacesList = newPlaceIds.map(id => {
                     const name = currentPlaceMap[id] || `Unknown Place (${id})`;
-                    return `- [${name}](<https://www.roblox.com/games/${id}>)`;
+                    return `- ${formatMarkdownLink(name, `https://www.roblox.com/games/${id}`)}`;
                 }).join("\n");
                 announced = await sendMessage(channel, `**${record.name}** has ${newPlaceIds.length} new subplace${newPlaceIds.length > 1 ? "s" : ""}!\n${newPlacesList}`, "new places");
             }
@@ -375,8 +379,8 @@ async function checkTracker(client, game) {
         if (subplaceUpdates.length > 0) {
             for (const place of subplaceUpdates) {
                 const when = `<t:${Math.floor(new Date(place.updated).getTime() / 1000)}:R>`;
-                if (canUpdateHere && announceUpdates) {
-                    const sent = await sendMessage(channel, `**${record.name}**'s subplace [${place.name || `Place ${place.id}`}](<https://www.roblox.com/games/${place.id}>) updated ${when}!`, "subplace update");
+                if (canUpdateHere && announceUpdates && !rootPlaceOnly) {
+                    const sent = await sendMessage(channel, `**${record.name}**'s subplace ${formatMarkdownLink(place.name || `Place ${place.id}`, `https://www.roblox.com/games/${place.id}`)} updated ${when}!`, "subplace update");
                     if (!sent) failedSubplaceIds.add(place.id);
                 }
             }

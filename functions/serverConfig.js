@@ -18,6 +18,7 @@ const {
     TALK_CHANNEL_ID,
     TALK_CHECK_INTERVAL_MS,
     TALK_WIKI,
+    TWITTER_WATCH,
     EMOJIS
 } = require("../config.js");
 
@@ -398,6 +399,11 @@ function getServerFeature(guildId, featureName) {
     const config = getServerConfig(guildId);
     const value = config.features?.[featureName];
     if (typeof value === "boolean") return value;
+    // /game was a command toggle before it became the robloxGame feature.
+    // keep reading the old setting until it has been migrated away.
+    if (featureName === "robloxGame" && typeof config.commands?.game === "boolean") {
+        return config.commands.game;
+    }
     return FEATURES[featureName] === true;
 }
 
@@ -656,6 +662,26 @@ function getTrackerDistributions() {
     }
     return merged;
 }
+// every server's saved event distribution is merged over the global one, so
+// event announcements follow the channels configured in any server.
+function getEventTrackerDistributions() {
+    const merged = {
+        ...(EVENT_TRACKER?.distribution || {}),
+        ...(editMe?.default?.eventTracker?.distribution || {})
+    };
+    const ids = new Set([
+        ...Object.keys(saved),
+        ...Object.keys(editMe || {}).filter(id => id !== "default")
+    ]);
+    for (const id of ids) {
+        const distribution = getServerConfig(id).eventTracker?.distribution;
+        if (distribution && typeof distribution === "object" && !Array.isArray(distribution)) {
+            Object.assign(merged, distribution);
+        }
+    }
+    return merged;
+}
+
 function getEventTrackerConfig(guildId) {
     // shared scheduler/query policy is operator-owned: without a guild only the
     // deployment defaults apply, never another guild's saved overrides.
@@ -667,6 +693,41 @@ function getWatcherInterval(guildId, kind) {
     const config = getServerConfig(guildId);
     const key = kind === "talk" ? "talkCheckIntervalMs" : "deletionCheckIntervalMs";
     return config[key] || (kind === "talk" ? TALK_CHECK_INTERVAL_MS : DELETION_CHECK_INTERVAL_MS);
+}
+
+// channels the Twitter watcher relays to. channelIds is the current list;
+// channelId is the legacy single-channel value kept for old configs and env.
+function resolveTwitterChannelIds(watchConfig) {
+    if (!watchConfig || typeof watchConfig !== "object") return [];
+    const source = Array.isArray(watchConfig.channelIds)
+        ? watchConfig.channelIds
+        : (watchConfig.channelId ? [watchConfig.channelId] : []);
+    return [...new Set(source.map(id => String(id ?? "").trim()).filter(Boolean))];
+}
+
+function getTwitterWatchConfig(guildId) {
+    const base = { ...(TWITTER_WATCH || {}) };
+    let watchConfig = base;
+    const savedWatch = guildId ? getServerConfig(guildId).twitterWatch : null;
+    if (savedWatch && typeof savedWatch === "object" && !Array.isArray(savedWatch)) {
+        watchConfig = { ...base, ...savedWatch };
+    }
+    return { ...watchConfig, channelIds: resolveTwitterChannelIds(watchConfig) };
+}
+
+function getTwitterWatchGuildConfigs() {
+    reloadIfChanged();
+    const ids = new Set([
+        ...Object.keys(saved),
+        ...Object.keys(editMe || {}).filter(id => id !== "default")
+    ]);
+    const out = [];
+    for (const guildId of ids) {
+        if (!getServerFeature(guildId, "twitterWatch")) continue;
+        const cfg = getTwitterWatchConfig(guildId);
+        out.push({ guildId: String(guildId), config: { ...cfg, enabled: true } });
+    }
+    return out;
 }
 
 // wiki the deletion watcher reads (config.js default, overridable per server).
@@ -735,6 +796,17 @@ function getContribsEmoji(guildId) {
     return config.contribsEmoji || EMOJIS?.contribs || null;
 }
 
+// accent color for the bot's container cards, as an RGB integer, or null when
+// none is set. accepts "#rrggbb" from config.js and an integer from /panel.
+function getContainerColor(guildId) {
+    const value = getServerConfig(guildId).containerColor;
+    if (typeof value === "string") {
+        const match = value.trim().match(/^#?([0-9a-f]{6})$/i);
+        return match ? parseInt(match[1], 16) : null;
+    }
+    return Number.isInteger(value) && value >= 0 && value <= 0xFFFFFF ? value : null;
+}
+
 function isAdminUser(userId) {
     return ADMIN_USER_IDS.map(String).includes(String(userId));
 }
@@ -782,6 +854,7 @@ async function applyServerProfile(guild, changedKeys = null) {
 }
 
 // old tracker entries used update/visit/ping; normalize them to the split flags.
+// the universe id also moved from `universeId` to `id`.
 function migrateDistribution(distribution) {
     if (!distribution || typeof distribution !== "object" || Array.isArray(distribution)) return false;
     let changed = false;
@@ -790,10 +863,15 @@ function migrateDistribution(distribution) {
         const list = Array.isArray(universes) ? universes : [universes];
         const migrated = list.map(entry => {
             if (!entry || typeof entry !== "object") return entry;
-            if (entry.update === undefined && entry.visit === undefined && entry.ping === undefined) return entry;
-
             const next = { ...entry };
             let entryChanged = false;
+
+            if (next.universeId !== undefined) {
+                if (next.id === undefined) next.id = next.universeId;
+                delete next.universeId;
+                entryChanged = true;
+            }
+
             if (next.update !== undefined) {
                 if (next.updateSet === undefined) next.updateSet = next.update;
                 delete next.update;
@@ -823,6 +901,24 @@ function migrateDistribution(distribution) {
     }
 
     return changed;
+}
+
+// /game moved from the commands list to the robloxGame feature. carry the old
+// toggle over once (then drop it) so a disabled /game stays disabled and the
+// feature is the only control.
+function migrateLegacyGameSetting(entry) {
+    if (!entry || typeof entry !== "object") return false;
+    const commands = entry.commands;
+    if (!commands || typeof commands !== "object" || Array.isArray(commands)) return false;
+    if (typeof commands.game !== "boolean") return false;
+
+    const features = entry.features && typeof entry.features === "object" && !Array.isArray(entry.features)
+        ? entry.features
+        : {};
+    if (features.robloxGame === undefined) features.robloxGame = commands.game;
+    entry.features = features;
+    delete commands.game;
+    return true;
 }
 
 // old configurations referenced wikis by key. keys still resolve, but drop
@@ -875,7 +971,10 @@ function migrateSavedConfig(config) {
                 }
             }
         }
+        if (migrateLegacyGameSetting(entry)) changed = true;
         if (migrateDistribution(entry.tracker?.distribution)) changed = true;
+        // event routes use the same universe entry shape as the tracker.
+        if (migrateDistribution(entry.eventTracker?.distribution)) changed = true;
     }
     return changed;
 }
@@ -887,7 +986,7 @@ load();
 if (migrateSavedConfig(saved)) {
     try {
         persist(saved);
-        console.log("serverConfig: migrated old wiki references.");
+        console.log("serverConfig: migrated old saved settings.");
     } catch (error) {
         console.warn("Could not write the migrated server config:", error.message);
     }
@@ -952,7 +1051,11 @@ module.exports = {
     getTrackerRoutes,
     getVisitPingRoleId,
     getEventTrackerConfig,
+    getEventTrackerDistributions,
     getWatcherInterval,
+    getTwitterWatchConfig,
+    getTwitterWatchGuildConfigs,
+    resolveTwitterChannelIds,
     getTalkWikis,
     getDeletionWiki,
     isWikiEnabled,
@@ -961,7 +1064,10 @@ module.exports = {
     getTrackerRoleId,
     getSpeedrunEmoji,
     getContribsEmoji,
+    getContainerColor,
     isAdminUser,
     applyServerProfile,
-    captureServerProfile
+    captureServerProfile,
+    // exported so the migration of older saved formats can be tested.
+    migrateSavedConfig
 };

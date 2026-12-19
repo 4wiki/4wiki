@@ -29,6 +29,36 @@ async function getUserSocials(username, wikiConfig) {
     }
 }
 
+// the User talk namespace is named differently on each wiki language (for
+// example "Benutzer Diskussion" on de.wikipedia), so ask the wiki for it and
+// match on the language-independent canonical name.
+const userTalkNamespaceCache = new Map();
+const USER_TALK_NAMESPACE_TTL_MS = 60 * 60 * 1000;
+
+async function getUserTalkNamespace(wikiConfig) {
+    if (!wikiConfig?.apiEndpoint) return "User talk";
+    const cached = userTalkNamespaceCache.get(wikiConfig.apiEndpoint);
+    if (cached && Date.now() < cached.expiresAt) return cached.name;
+
+    let name = "User talk";
+    try {
+        const params = new URLSearchParams({ action: "query", format: "json", meta: "siteinfo", siprop: "namespaces" });
+        const response = await fetch(`${wikiConfig.apiEndpoint}?${params}`, {
+            headers: { "User-Agent": getBotUserAgent() },
+            signal: AbortSignal.timeout(5000)
+        });
+        if (response.ok) {
+            const namespaces = Object.values((await response.json()).query?.namespaces || {});
+            const userTalk = namespaces.find(namespace => namespace?.canonical === "User talk");
+            if (userTalk?.["*"]) name = userTalk["*"];
+        }
+    } catch (error) {
+        console.warn("Failed to fetch User talk namespace:", error.message);
+    }
+    userTalkNamespaceCache.set(wikiConfig.apiEndpoint, { name, expiresAt: Date.now() + USER_TALK_NAMESPACE_TTL_MS });
+    return name;
+}
+
 // user groups the wiki defines (for the user lookup configuration modal).
 const userGroupsCache = new Map();
 const USER_GROUPS_TTL_MS = 60 * 60 * 1000;
@@ -105,7 +135,9 @@ async function getUserProfile(username, wikiConfig, { excludeImplicitGroups = tr
         const clean = label => String(label).replace(/\{\{\s*GENDER\s*:\s*[^|}]+\|([^{}]*)\}\}/gi, "$1").replace(/\{\{[^{}]*\}\}/g, "").trim().replace(/[-_]+/g, " ").toLowerCase();
         const groups = visibleGroups.map(group => clean(labels[`group-${group}-member`] || fallback[group] || group)).map((group, index) => index === 0 ? group.charAt(0).toUpperCase() + group.slice(1) : group);
         const contribsUsernamePath = encodeURIComponent(String(user.name || normalized).replace(/\s+/g, "_"));
-        return { username: user.name || normalized, groups: [...new Set(groups)], editCount: Number.isFinite(Number(user.editcount)) ? Number(user.editcount) : null, avatarUrl, profileUrl, contribsUrl: `${wikiConfig.articlePath}Special:Contributions/${contribsUsernamePath}`, content: page?.extract || "", socials, discordUsername: socials?.["profile-discord"] || null };
+        const userTalkNamespace = await getUserTalkNamespace(wikiConfig);
+        const userTalkUrl = `${wikiConfig.articlePath}${encodeURIComponent(userTalkNamespace.replace(/\s+/g, "_"))}:${contribsUsernamePath}`;
+        return { username: user.name || normalized, groups: [...new Set(groups)], editCount: Number.isFinite(Number(user.editcount)) ? Number(user.editcount) : null, avatarUrl, profileUrl, contribsUrl: `${wikiConfig.articlePath}Special:Contributions/${contribsUsernamePath}`, userTalkUrl, content: page?.extract || "", socials, discordUsername: socials?.["profile-discord"] || null };
     } catch (err) { console.warn("getUserProfile failed:", err.message); return null; }
 }
 

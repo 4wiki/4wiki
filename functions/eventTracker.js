@@ -2,7 +2,6 @@ const fs = require("fs");
 const path = require("path");
 const {
     AttachmentBuilder,
-    ContainerBuilder,
     GuildScheduledEventEntityType,
     GuildScheduledEventPrivacyLevel,
     GuildScheduledEventStatus,
@@ -11,8 +10,10 @@ const {
     TextDisplayBuilder
 } = require("discord.js");
 const { COMMANDS, UPLOAD } = require("../config.js");
-const { getServerFeature, getTrackerRoleId, getEventTrackerConfig, getTrackerConfig, getTrackerDistributions, getConfiguredGuildIds, getTrackerRoutes } = require("./serverConfig.js");
+const { getServerFeature, getTrackerRoleId, getEventTrackerConfig, getEventTrackerDistributions, getTrackerConfig, getTrackerDistributions, getConfiguredGuildIds, getTrackerRoutes } = require("./serverConfig.js");
 const { resolveStateFile } = require("./monitorState.js");
+const { newContainer } = require("./container.js");
+const { formatInlineCode } = require("./utils.js");
 
 const statePath = resolveStateFile("eventchecker.json", [path.join("tracker", "eventchecker.json")]);
 let state = {};
@@ -119,7 +120,7 @@ async function fetchScheduledEventsCached(guild) {
 // optional `ping: false` to suppress role pings for that universe.
 function normalizeGame(channelId, entry) {
     const isObject = entry && typeof entry === "object";
-    const universeId = isObject ? (entry.universeId || entry.id) : entry;
+    const universeId = isObject ? (entry.id || entry.universeId) : entry;
     return {
         channelId: String(channelId),
         universeId: String(universeId || ""),
@@ -128,7 +129,7 @@ function normalizeGame(channelId, entry) {
 }
 
 function getGames() {
-    const configured = getEventTrackerConfig().distribution;
+    const configured = getEventTrackerDistributions();
     const distribution = configured && typeof configured === "object" && Object.keys(configured).length > 0
         ? configured
         : getTrackerDistributions();
@@ -511,7 +512,7 @@ async function reconcileDiscordEvents(guild, events, mapping) {
     }
 }
 
-function buildEventComponents(event, status, imageUrl, pingRoleId) {
+function buildEventComponents(event, status, imageUrl, pingRoleId, guildId = null) {
     const { startUtc, endUtc } = getEventTime(event);
     const title = event.title || event.displayTitle || "Untitled event";
     const subtitle = event.subtitle || event.displaySubtitle || "";
@@ -523,8 +524,13 @@ function buildEventComponents(event, status, imageUrl, pingRoleId) {
     // status text immediately to the right of the mention.
     const pingMention = pingRoleId ? `<@&${pingRoleId}> ` : "";
     const statusLine = `-# ${pingMention}**${status}** · ${getEventCategory(event)}`;
+    // square brackets inside a link label break the link, so those titles are
+    // shown as inline code instead of a hyperlink.
+    const titleLine = /[[\]]/.test(String(title))
+        ? formatInlineCode(title)
+        : `[${escapeMarkdown(title)}](<https://www.roblox.com/events/${event.id}>)`;
     const lines = [
-        `## [${escapeMarkdown(title)}](https://www.roblox.com/events/${event.id})`,
+        `## ${titleLine}`,
         subtitle ? `-# ${truncate(subtitle, 500)}` : "",
         `Starts ${start ? `<t:${start}:R>` : "TBA"} · Ends ${end ? `<t:${end}:R>` : "TBA"}`,
         description ? quoteLines(truncate(description, 2500)) : ""
@@ -535,7 +541,7 @@ function buildEventComponents(event, status, imageUrl, pingRoleId) {
 
     const components = [new TextDisplayBuilder().setContent(statusLine)];
     if (imageUrl) {
-        components.push(new ContainerBuilder()
+        components.push(newContainer(guildId)
             .addSectionComponents((section) => section
                 .addTextDisplayComponents((textDisplay) => textDisplay.setContent(content))
                 .setThumbnailAccessory((thumbnail) => thumbnail
@@ -545,7 +551,7 @@ function buildEventComponents(event, status, imageUrl, pingRoleId) {
             )
         );
     } else {
-        components.push(new ContainerBuilder()
+        components.push(newContainer(guildId)
             .addTextDisplayComponents((textDisplay) => textDisplay.setContent(content))
         );
     }
@@ -704,7 +710,7 @@ async function checkEventTracker(client, game, extraGames = []) {
                 if (!getServerFeature(destination.guildId, 'eventTracker')) continue;
                 const destinationRoleId = ping ? getRoleId(destination.guildId) : null;
                 await destination.send({
-                    components: buildEventComponents(event, status, thumbnailUrl, destinationRoleId),
+                    components: buildEventComponents(event, status, thumbnailUrl, destinationRoleId, destination.guildId),
                     files,
                     flags: MessageFlags.IsComponentsV2,
                     allowedMentions: destinationRoleId

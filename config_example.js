@@ -35,11 +35,13 @@ const COMMANDS = {
 // background features. servers can override these with editMe or /panel.
 const FEATURES = {
     inlineText: true,
+    robloxGame: true,
     visitTracker: false,
     eventTracker: false,
     discordEvents: false,
     deletionWatch: false,
     talkWatch: false,
+    twitterWatch: false,
     uploads: false,
     contributionScores: true
 };
@@ -73,7 +75,8 @@ const editMe = {
         speedrunEmoji: null, // custom emoji ID for /speedrun buttons
         trackerRoleId: null, // role pinged by the Roblox tracker
         deletionChannelId: null, // falls back to DELETION_CHANNEL_ID
-        talkChannelId: null     // falls back to TALK_CHANNEL_ID
+        talkChannelId: null,    // falls back to TALK_CHANNEL_ID
+        containerColor: null    // accent color for the bot's cards ("#rrggbb")
     },
     // "123456789012345678": {
     //     name: "My Bot",
@@ -134,6 +137,25 @@ const TALK_CHANNEL_ID = "";
 const TALK_CHECK_INTERVAL_MS = 5 * 60 * 1000;
 const TALK_WIKI = "example-wiki";
 
+// optional Twitter/X watcher powered by the shared `eyestalk` library.
+const TWITTER_WATCH = {
+    enabled: false,
+    channelId: "",
+    handles: [],
+    intervalMs: 10 * 60 * 1000,
+    backendOrder: ["x_ssr", "fxtwitter"],
+    nitterBaseUrl: "",
+    proxy: "",
+    skipRetweets: false,
+    skipReplies: false,
+    skipQuotes: false,
+    keywordBlacklist: [],
+    maxImages: 9,
+    maxVideoMb: 25,
+    maxPublishPerRound: 5,
+    publishGapSeconds: 2
+};
+
 // enable or disable inline wiki syntax such as [[Page]] and {{Template}}.
 const INLINE_TEXT = true;
 
@@ -165,6 +187,7 @@ module.exports = {
     TALK_CHANNEL_ID,
     TALK_CHECK_INTERVAL_MS,
     TALK_WIKI,
+    TWITTER_WATCH,
     INLINE_TEXT,
     EMOJIS,
     WEB_SERVER,

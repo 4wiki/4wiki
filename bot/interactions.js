@@ -47,9 +47,9 @@ const {
 const { getBotName, getBotUserAgent } = require("./name.js");
 const { fetch, truncateToParagraphs: truncateContentToParagraphs, assertJsonResponse } = require("../functions/utils.js");
 const { exportConfig } = require("../functions/configTransfer.js");
+const { newContainer } = require("../functions/container.js");
 
 const {
-    ContainerBuilder,
     SectionBuilder,
     TextDisplayBuilder,
     MediaGalleryBuilder,
@@ -455,8 +455,8 @@ function withoutEmojis(components) {
     );
 }
 
-function buildPageEmbed(title, content, imageUrl, wikiConfig, gallery = null, buttonEmoji = null) {
-    const container = new ContainerBuilder();
+function buildPageEmbed(title, content, imageUrl, wikiConfig, gallery = null, buttonEmoji = null, guildId = null) {
+    const container = newContainer(guildId);
 
     const hasContent = content && content !== "No content available.";
     const hasGallery = gallery && gallery.length > 0;
@@ -685,8 +685,8 @@ async function handleMultiplePageRequests(pageRequests, messageOrInteraction, bo
     return buttonsResponse;
 }
 
-function buildUserEmbed(profile, wikiConfig, discordId = null) {
-    const container = new ContainerBuilder();
+function buildUserEmbed(profile, wikiConfig, discordId = null, guildId = null) {
+    const container = newContainer(guildId);
     const groupText = profile.groups.length > 1
         ? `${profile.groups.slice(0, -1).join(", ")} & ${profile.groups.at(-1)}`
         : profile.groups[0] || "";
@@ -711,39 +711,54 @@ function buildUserEmbed(profile, wikiConfig, discordId = null) {
         container.addTextDisplayComponents(new TextDisplayBuilder().setContent(content));
     }
 
-    // Socials from the wiki's user profile extension, as icon-only link buttons.
+    // Socials from the wiki's user profile extension, in an overflow menu.
     const socials = profile.socials || {};
     const socialValue = key => {
         const value = socials[key];
         return typeof value === "string" && value.trim() ? value.trim() : null;
     };
-    const socialButtons = [];
+    const socialItems = [];
 
     const twitter = socialValue("profile-twitter");
     if (twitter) {
-        socialButtons.push(new ButtonBuilder()
-            .setStyle(ButtonStyle.Link)
-            .setURL(`https://x.com/${twitter.replace(/^@/, "")}`)
-            .setEmoji({ id: "1583581037743833088", name: "twitter" }));
+        socialItems.push({
+            type: 26, // ComponentType.MenuActionItem
+            label: "Twitter",
+            style: 3, // MenuActionItemStyle.Link
+            url: `https://x.com/${twitter.replace(/^@/, "")}`,
+            emoji: { id: "1583581037743833088", name: "twitter" }
+        });
     }
     const roblox = socialValue("profile-roblox");
     if (roblox) {
-        socialButtons.push(new ButtonBuilder()
-            .setStyle(ButtonStyle.Link)
-            .setURL(`https://www.roblox.com/users/profile?username=${encodeURIComponent(roblox)}`)
-            .setEmoji({ id: "1583581040499232901", name: "roblox" }));
+        socialItems.push({
+            type: 26, // ComponentType.MenuActionItem
+            label: "Roblox",
+            style: 3, // MenuActionItemStyle.Link
+            url: `https://www.roblox.com/users/profile?username=${encodeURIComponent(roblox)}`,
+            emoji: { id: "1583581040499232901", name: "roblox" }
+        });
     }
     const youtube = socialValue("profile-youtube");
     if (youtube) {
-        socialButtons.push(new ButtonBuilder()
-            .setStyle(ButtonStyle.Link)
-            .setURL(youtube.startsWith("@") ? `https://www.youtube.com/${youtube}` : `https://www.youtube.com/@${youtube}`)
-            .setEmoji({ id: "1583581380535787620", name: "youtube" }));
+        socialItems.push({
+            type: 26, // ComponentType.MenuActionItem
+            label: "YouTube",
+            style: 3, // MenuActionItemStyle.Link
+            url: youtube.startsWith("@") ? `https://www.youtube.com/${youtube}` : `https://www.youtube.com/@${youtube}`,
+            emoji: { id: "1583581380535787620", name: "youtube" }
+        });
     }
-    if (socialButtons.length > 0) {
-        container.addActionRowComponents(new ActionRowBuilder().addComponents(socialButtons.slice(0, 5)));
+    const github = socialValue("profile-github");
+    if (github) {
+        socialItems.push({
+            type: 26, // ComponentType.MenuActionItem
+            label: "GitHub",
+            style: 3, // MenuActionItemStyle.Link
+            url: `https://github.com/${github.replace(/^@/, "")}`,
+            emoji: { id: "1583942291041550437", name: "github" }
+        });
     }
-
     const row = new ActionRowBuilder();
     const button = new ButtonBuilder()
         .setLabel(`User:${profile.username}`.slice(0, 80))
@@ -757,6 +772,26 @@ function buildUserEmbed(profile, wikiConfig, discordId = null) {
             .setStyle(ButtonStyle.Link)
             .setURL(`${profile.contribsUrl}?utm_source=${encodeURIComponent(getBotName())}`));
     }
+    // User talk always comes first, in its own group ahead of the socials.
+    const overflowGroups = [{
+        components: [{
+            type: 26, // ComponentType.MenuActionItem
+            label: "User talk",
+            style: 3, // MenuActionItemStyle.Link
+            url: profile.userTalkUrl
+        }]
+    }];
+    if (socialItems.length > 0) {
+        overflowGroups.push({
+            label: "Socials",
+            // the menu allows 8 items across all groups, and User talk takes one.
+            components: socialItems.slice(0, 7)
+        });
+    }
+    // discord.js has no builders for overflow menus yet, so pass the raw json.
+    row.addComponents({
+        toJSON: () => ({ type: 25, groups: overflowGroups }) // ComponentType.OverflowMenu
+    });
     container.addActionRowComponents(row);
     return container;
 }
@@ -874,7 +909,7 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
                 return await smartReply({ content: `User "${username}" not found on [${getWikiDisplayName(wikiConfig)}](<${wikiConfig.baseUrl}>).`, components: [], flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
             }
             const discordId = await resolveDiscordUserId(messageOrInteraction, profile.discordUsername);
-            const container = buildUserEmbed(profile, wikiConfig, discordId);
+            const container = buildUserEmbed(profile, wikiConfig, discordId, messageOrInteraction.guildId);
             // the heading may mention the user, so never allow pings.
             return await smartReply({ content: "", components: [container], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } });
         }
@@ -956,7 +991,7 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
 
             const image = await resolvePageImage(imageUrl, imageSvgUrl);
             const embedContent = truncateContentToParagraphs(content).replace(/\\n/g, "\n");
-            const container = buildPageEmbed(displayTitle, embedContent, image.url, wikiConfig, gallery, buttonEmoji);
+            const container = buildPageEmbed(displayTitle, embedContent, image.url, wikiConfig, gallery, buttonEmoji, messageOrInteraction.guildId);
 
             return await smartReply({
                 content: "",
@@ -1036,7 +1071,7 @@ async function handleInteraction(interaction) {
             if (!place) {
                 return await interaction.followUp({ content: 'That place is no longer available.', flags: MessageFlags.Ephemeral }).catch(() => {});
             }
-            return await interaction.editReply(buildPlaceDetailsMessage({ universeId, placeId, place, places, iconUrl }));
+            return await interaction.editReply(buildPlaceDetailsMessage({ universeId, placeId, place, places, iconUrl, guildId: interaction.guildId }));
         } catch (err) {
             return sendInteractionError(interaction, err, 'game select');
         }
@@ -1057,7 +1092,7 @@ async function handleInteraction(interaction) {
             if (game.error) {
                 return await interaction.followUp({ content: 'That game is no longer available.', flags: MessageFlags.Ephemeral }).catch(() => {});
             }
-            return await interaction.editReply(buildGameMessage(game));
+            return await interaction.editReply(buildGameMessage(game, interaction.guildId));
         } catch (err) {
             return sendInteractionError(interaction, err, 'game button');
         }
@@ -1268,7 +1303,7 @@ async function handleInteraction(interaction) {
             if (!outfit) {
                 return interaction.editReply({ content: `Outfit "${name}" not found.`, components: [] }).catch(() => {});
             }
-            const container = await buildOutfitResponse(outfit, wikiConfig);
+            const container = await buildOutfitResponse(outfit, wikiConfig, interaction.guildId);
             const response = await interaction.editReply({
                 content: "",
                 components: [container],
@@ -1283,6 +1318,9 @@ async function handleInteraction(interaction) {
             return sendInteractionError(interaction, err, 'cosmetic');
         }
     } else if (interaction.commandName === 'game') {
+        if (!getServerFeature(interaction.guildId, 'robloxGame')) {
+            return interaction.reply({ content: 'Roblox game cards are disabled in this server.', flags: MessageFlags.Ephemeral }).catch(() => {});
+        }
         const input = interaction.options.getString('game');
         if (!parsePlaceId(input)) {
             return interaction.reply({ content: 'Give me a Roblox game link or a place ID, e.g. `16732694052`.', flags: MessageFlags.Ephemeral }).catch(() => {});
@@ -1293,7 +1331,7 @@ async function handleInteraction(interaction) {
             if (game.error) {
                 return interaction.editReply({ content: `No Roblox game found for place ID \`${game.placeId}\`.`, components: [] }).catch(() => {});
             }
-            const response = await interaction.editReply(buildGameMessage(game));
+            const response = await interaction.editReply(buildGameMessage(game, interaction.guildId));
             if (response && response.id) {
                 botToAuthorMap.set(response.id, interaction.user.id);
                 pruneMap(botToAuthorMap);

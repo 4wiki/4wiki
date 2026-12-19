@@ -1,6 +1,7 @@
 const { BOT_NAME } = require("../config.js");
 const { fetch } = require("./utils.js");
 const { getPageData, linkIntroductionPageName, getFullSizeImageUrl } = require("./page.js");
+const { newContainer } = require("./container.js");
 
 const OUTFIT_BUCKET = "outfit";
 const UTG_COINS_EMOJI = "1539619263609053244";
@@ -151,7 +152,7 @@ function formatDescription(description) {
         .replace(/''([^']+)''/g, "*$1*");
 }
 
-async function buildOutfitResponse(outfit, wikiConfig) {
+async function buildOutfitResponse(outfit, wikiConfig, guildId = null) {
     const name = decodeHtmlEntities(valueOf(outfit, "name", "title") || "");
     const rarity = String(valueOf(outfit, "rarity") || "");
     const game = String(valueOf(outfit, "version", "game") || "");
@@ -173,7 +174,8 @@ async function buildOutfitResponse(outfit, wikiConfig) {
 
     const creatorText = await formatCreators(creator, wikiConfig);
 
-    const container = new (require("discord.js").ContainerBuilder)();
+    const container = newContainer(guildId);
+    // a rarity color is more specific than the server's appearance color.
     const accentColor = RARITY_ACCENT_COLORS[rarity];
     if (accentColor) container.setAccentColor(accentColor);
     const metadata = `-# ${[rarity, game].filter(Boolean).join(" ")} outfit${cost ? `; <:utgcoins:${UTG_COINS_EMOJI}> ${cost}` : ""}`;

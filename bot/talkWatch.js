@@ -674,12 +674,24 @@ async function resolveTarget(client, state) {
 
 // webhooks allow the per-message `username` / `avatarURL` overrides that a
 // regular bot message can't use. the webhook is created once and its id is
-// persisted so restarts reuse it.
+// persisted so restarts reuse it. when the watcher channel changes, the stored
+// webhook is moved to the new channel instead of being left behind and a new
+// one being created.
 async function resolveWebhook(client, channel, state) {
     if (state.webhookId) {
         try {
             const webhook = await client.fetchWebhook(state.webhookId);
             if (webhook?.channelId === channel.id) return webhook;
+            try {
+                return await webhook.edit({
+                    channel,
+                    reason: "Talk page watcher channel changed",
+                });
+            } catch (err) {
+                // no fallback to a new webhook: retry the move on the next check.
+                console.error("talkWatch: failed to move webhook to the new channel:", err.message);
+                return null;
+            }
         } catch (err) {
             console.warn("talkWatch: stored webhook not usable, looking for another:", err.message);
         }

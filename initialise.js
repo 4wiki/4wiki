@@ -11,8 +11,10 @@ const {
     pruneMap
 } = require("./bot/interactions.js");
 const { findSyntaxMatches } = require("./bot/messageParser.js");
+const { parsePlaceId, fetchRobloxGame, buildGameMessage } = require("./functions/robloxGame.js");
 const { startDeletionWatch } = require("./bot/deletionWatch.js");
 const { startTalkWatch } = require("./bot/talkWatch.js");
+const { startTwitterWatch } = require("./bot/twitterWatch.js");
 const { startTracker } = require("./functions/tracker.js");
 const { startEventTracker } = require("./functions/eventTracker.js");
 const { sendIntroMessage } = require("./bot/introMessage.js");
@@ -90,6 +92,7 @@ client.once("ready", async () => {
 
     startDeletionWatch(client);
     startTalkWatch(client);
+    startTwitterWatch(client);
     startConfigBackups();
 
     try {
@@ -207,11 +210,67 @@ function getWikiAndPageFromMatch(match, channel) {
     return { wikiConfig, rawPageName, label: matchedPageName };
 }
 
-function getWikiAndPages(messageContent, channel) {
-    if (typeof messageContent !== "string") return [];
-    return findSyntaxMatches(messageContent)
-        .map(match => getWikiAndPageFromMatch(match, channel))
-        .filter(Boolean);
+const GAME_PREFIX = "game";
+// a message full of game links shouldn't become a wall of cards (or a burst
+// of Roblox API calls).
+const MAX_INLINE_GAMES = 3;
+
+// splits the inline syntax of a message into wiki page requests and game
+// embeds. [[game:<place id or roblox link>]] behaves like /game; anything else
+// stays a page request, including [[game:SomePage]] on a wiki whose prefix is
+// "game" (a game embed needs a place id or a Roblox link). with the robloxGame
+// feature off, [[game:...]] is an ordinary page link again.
+function getInlineRequests(messageContent, channel) {
+    const pageRequests = [];
+    const gameInputs = [];
+    if (typeof messageContent !== "string") return { pageRequests, gameInputs };
+
+    const robloxGameEnabled = getServerFeature(channel?.guildId, "robloxGame");
+
+    for (const match of findSyntaxMatches(messageContent)) {
+        // {{...}} matches carry the prefix in group 1, [[...]] in group 3.
+        const isTemplate = match[2] !== undefined;
+        const prefix = isTemplate ? match[1] : match[3];
+        const body = (isTemplate ? match[2] : match[4]).trim();
+
+        if (robloxGameEnabled && !isTemplate && prefix && prefix.toLowerCase() === GAME_PREFIX && parsePlaceId(body)) {
+            if (!gameInputs.includes(body)) gameInputs.push(body);
+            continue;
+        }
+
+        const request = getWikiAndPageFromMatch(match, channel);
+        if (request) pageRequests.push(request);
+    }
+
+    return { pageRequests, gameInputs };
+}
+
+// sends the same card as /game for an inline [[game:...]] link.
+async function handleGameRequest(input, message, botMessageToEdit = null) {
+    let game;
+    try {
+        game = await fetchRobloxGame(input);
+    } catch (err) {
+        console.warn(`Roblox game lookup failed for ${input}:`, err.message);
+        return null;
+    }
+
+    if (game.error) {
+        return botMessageToEdit
+            ? botMessageToEdit.edit({ content: `No Roblox game found for \`${input}\`.`, components: [] }).catch(() => null)
+            : message.reply({ content: `No Roblox game found for \`${input}\`.`, allowedMentions: { parse: [], repliedUser: false } }).catch(() => null);
+    }
+
+    const payload = buildGameMessage(game, message.guildId);
+    const response = botMessageToEdit
+        ? await botMessageToEdit.edit(payload).catch(() => null)
+        : await message.reply({ ...payload, allowedMentions: { parse: [], repliedUser: false } });
+
+    if (response?.id && message.author?.id) {
+        botToAuthorMap.set(response.id, message.author.id);
+        pruneMap(botToAuthorMap);
+    }
+    return response;
 }
 
 client.on("messageCreate", async (message) => {
@@ -219,7 +278,21 @@ client.on("messageCreate", async (message) => {
         if (message.author?.bot) return;
         if (INLINE_TEXT === false || !getServerFeature(message.guildId, 'inlineText')) return;
 
-        const pageRequests = getWikiAndPages(message.content, message.channel);
+        const { pageRequests, gameInputs } = getInlineRequests(message.content, message.channel);
+
+        // game embeds first, one card per link (up to MAX_INLINE_GAMES).
+        let gameResponse = null;
+        for (const input of gameInputs.slice(0, MAX_INLINE_GAMES)) {
+            const response = await handleGameRequest(input, message);
+            if (!gameResponse && response?.id) gameResponse = response;
+        }
+        // when the message also links a wiki page, the page reply is the one
+        // tracked for edits, like before.
+        if (gameResponse?.id && pageRequests.length === 0) {
+            responseMap.set(message.id, gameResponse.id);
+            pruneMap(responseMap);
+        }
+
         if (pageRequests.length > 1) {
             const response = await handleMultiplePageRequests(pageRequests, message);
             if (response && response.id) {
@@ -276,23 +349,29 @@ client.on("messageUpdate", async (oldMessage, newMessage) => {
     if (!responseMap.has(newMessage.id)) return;
     if (INLINE_TEXT === false || !getServerFeature(newMessage.guildId, 'inlineText')) return;
 
-    const pageRequests = getWikiAndPages(newMessage.content, newMessage.channel);
-    const res = pageRequests[0] || null;
-    if (!res) return;
-
-    const { wikiConfig, rawPageName } = res;
+    const { pageRequests, gameInputs } = getInlineRequests(newMessage.content, newMessage.channel);
     const botMessageId = responseMap.get(newMessage.id);
 
     try {
         const botMessage = await newMessage.channel.messages.fetch(botMessageId);
-        if (botMessage) {
-            const response = pageRequests.length > 1
-                ? await handleMultiplePageRequests(pageRequests, newMessage, botMessage)
-                : await handleUserRequest(wikiConfig, rawPageName, newMessage, botMessage);
-            if (response && response.id) {
-                botToAuthorMap.set(response.id, newMessage.author.id);
-                pruneMap(botToAuthorMap);
-            }
+        if (!botMessage) return;
+
+        // an edited game link refreshes the card instead of leaving it stale.
+        if (gameInputs.length > 0) {
+            await handleGameRequest(gameInputs[0], newMessage, botMessage);
+            return;
+        }
+
+        const res = pageRequests[0] || null;
+        if (!res) return;
+
+        const { wikiConfig, rawPageName } = res;
+        const response = pageRequests.length > 1
+            ? await handleMultiplePageRequests(pageRequests, newMessage, botMessage)
+            : await handleUserRequest(wikiConfig, rawPageName, newMessage, botMessage);
+        if (response && response.id) {
+            botToAuthorMap.set(response.id, newMessage.author.id);
+            pruneMap(botToAuthorMap);
         }
     } catch (err) {
         console.warn("Failed to fetch bot message for update:", err.message);
