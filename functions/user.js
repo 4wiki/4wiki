@@ -59,6 +59,35 @@ async function getUserTalkNamespace(wikiConfig) {
     return name;
 }
 
+// Special:Block is localised too (for example "Sperren" on de.wikipedia), so
+// ask the wiki for its special page aliases and match on the canonical name.
+const blockSpecialPageCache = new Map();
+const BLOCK_SPECIAL_PAGE_TTL_MS = 60 * 60 * 1000;
+
+async function getBlockSpecialPageName(wikiConfig) {
+    if (!wikiConfig?.apiEndpoint) return "Block";
+    const cached = blockSpecialPageCache.get(wikiConfig.apiEndpoint);
+    if (cached && Date.now() < cached.expiresAt) return cached.name;
+
+    let name = "Block";
+    try {
+        const params = new URLSearchParams({ action: "query", format: "json", meta: "siteinfo", siprop: "specialpagealiases" });
+        const response = await fetch(`${wikiConfig.apiEndpoint}?${params}`, {
+            headers: { "User-Agent": getBotUserAgent() },
+            signal: AbortSignal.timeout(5000)
+        });
+        if (response.ok) {
+            const aliases = (await response.json()).query?.specialpagealiases || [];
+            const block = aliases.find(entry => entry?.realname === "Block");
+            if (block?.aliases?.length) name = block.aliases[0];
+        }
+    } catch (error) {
+        console.warn("Failed to fetch Block special page name:", error.message);
+    }
+    blockSpecialPageCache.set(wikiConfig.apiEndpoint, { name, expiresAt: Date.now() + BLOCK_SPECIAL_PAGE_TTL_MS });
+    return name;
+}
+
 // user groups the wiki defines (for the user lookup configuration modal).
 const userGroupsCache = new Map();
 const USER_GROUPS_TTL_MS = 60 * 60 * 1000;
@@ -137,7 +166,9 @@ async function getUserProfile(username, wikiConfig, { excludeImplicitGroups = tr
         const contribsUsernamePath = encodeURIComponent(String(user.name || normalized).replace(/\s+/g, "_"));
         const userTalkNamespace = await getUserTalkNamespace(wikiConfig);
         const userTalkUrl = `${wikiConfig.articlePath}${encodeURIComponent(userTalkNamespace.replace(/\s+/g, "_"))}:${contribsUsernamePath}`;
-        return { username: user.name || normalized, groups: [...new Set(groups)], editCount: Number.isFinite(Number(user.editcount)) ? Number(user.editcount) : null, avatarUrl, profileUrl, contribsUrl: `${wikiConfig.articlePath}Special:Contributions/${contribsUsernamePath}`, userTalkUrl, content: page?.extract || "", socials, discordUsername: socials?.["profile-discord"] || null };
+        const blockSpecialPage = await getBlockSpecialPageName(wikiConfig);
+        const blockUrl = `${wikiConfig.articlePath}Special:${encodeURIComponent(blockSpecialPage.replace(/\s+/g, "_"))}/${contribsUsernamePath}`;
+        return { username: user.name || normalized, groups: [...new Set(groups)], editCount: Number.isFinite(Number(user.editcount)) ? Number(user.editcount) : null, avatarUrl, profileUrl, contribsUrl: `${wikiConfig.articlePath}Special:Contributions/${contribsUsernamePath}`, userTalkUrl, blockUrl, content: page?.extract || "", socials, discordUsername: socials?.["profile-discord"] || null };
     } catch (err) { console.warn("getUserProfile failed:", err.message); return null; }
 }
 

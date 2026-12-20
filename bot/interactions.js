@@ -815,13 +815,19 @@ function buildUserEmbed(profile, wikiConfig, discordId = null, guildId = null) {
             label: "User talk",
             style: 3, // MenuActionItemStyle.Link
             url: profile.userTalkUrl
+        }, {
+            type: 26, // ComponentType.MenuActionItem
+            label: "Block",
+            style: 3, // MenuActionItemStyle.Link
+            url: profile.blockUrl,
+            emoji: { name: "🚫" }
         }]
     }];
     if (socialItems.length > 0) {
         overflowGroups.push({
             label: "Socials",
-            // the menu allows 8 items across all groups, and User talk takes one.
-            components: socialItems.slice(0, 7)
+            // the menu allows 8 items across all groups, and User talk and Block take two.
+            components: socialItems.slice(0, 6)
         });
     }
     // discord.js has no builders for overflow menus yet, so pass the raw json.
