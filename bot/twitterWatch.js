@@ -3,7 +3,6 @@
 // through Wikiguy's own discord.js client.
 
 const path = require("path");
-const { AttachmentBuilder } = require("discord.js");
 const config = require("../config.js");
 const { MONITOR_DIR } = require("../functions/monitorState.js");
 const { getTwitterWatchGuildConfigs, resolveTwitterChannelIds } = require("../functions/serverConfig.js");
@@ -96,16 +95,13 @@ function readWatermark(store, handle, accountCount, watermarkKeyFor, watermarkKe
     return null;
 }
 
-async function publishTweetToChannels(channels, tweet, mediaFiles, buildTweetMessage) {
+async function publishTweetToChannels(channels, tweet, buildTweetMessage) {
     const payload = buildTweetMessage(tweet);
     const failures = [];
     for (const channel of channels) {
         try {
-            // fresh attachment builders per channel: each send consumes its own.
-            const files = (mediaFiles || []).map((filePath) => new AttachmentBuilder(filePath));
             await channel.send({
-                content: payload.content,
-                files
+                content: payload.content
             });
         } catch (err) {
             // one bad channel must not stop the others from receiving the post.
@@ -121,12 +117,10 @@ async function processTweet({
     tweet,
     store,
     filters,
-    downloader,
     channels,
-    tmpDir,
     eyestalk
 }) {
-    const { VerdictKind, TweetStatus, mediaKind, purgeTweetDir, buildTweetMessage } = eyestalk;
+    const { VerdictKind, TweetStatus, mediaKind, buildTweetMessage } = eyestalk;
     const tid = tweet.tweet_id;
     const row = store.get(tid);
     if (row && (row.status === TweetStatus.PUBLISHED || row.status === TweetStatus.FILTERED)) {
@@ -150,19 +144,11 @@ async function processTweet({
             return { status: TweetStatus.FILTERED, skipped: false };
         }
 
-        let mediaFiles = [];
-        if (mediaKind(tweet) !== "none") {
-            mediaFiles = await downloader.downloadTweetMedia(tweet, {
-                truncateImages: ctx.extras.truncateImages ?? null
-            });
-        }
-
-        await publishTweetToChannels(channels, tweet, mediaFiles, buildTweetMessage);
+        await publishTweetToChannels(channels, tweet, buildTweetMessage);
         store.mark(tid, TweetStatus.PUBLISHED, {
             reason: "discord.js",
             mediaKind: mediaKind(tweet)
         });
-        purgeTweetDir(tmpDir, tid);
         return { status: TweetStatus.PUBLISHED, skipped: false };
     } catch (err) {
         store.mark(tid, TweetStatus.FAILED, {
@@ -185,8 +171,6 @@ async function runTwitterWatchRound(client, options = {}) {
     const {
         buildFetcherChain,
         buildFilterChain,
-        MediaDownloader,
-        purgeOrphans,
         StateStore,
         TweetStatus,
         resolveTargetHandles,
@@ -224,21 +208,14 @@ async function runTwitterWatchRound(client, options = {}) {
     }
 
     const dbPath = options.dbPath || watchConfig.dbPath || DEFAULT_DB_PATH;
-    const tmpDir = options.tmpDir || watchConfig.tmpDir || DEFAULT_TMP_DIR;
     const store = new StateStore(dbPath);
     const fetchChain = options.chain || buildFetcherChain(cfg);
     const filters = buildFilterChain(cfg);
-    const downloader = options.downloader || new MediaDownloader(tmpDir, {
-        maxVideoMb: Math.min(cfg.filter.max_video_mb, cfg.discord.max_upload_mb),
-        maxImages: Math.min(cfg.filter.max_images, 10),
-        proxy: cfg.twitter.proxy
-    });
 
     const stats = { fetched: 0, published: 0, filtered: 0, failed: 0, deferred: 0 };
 
     try {
         await fetchChain.start();
-        purgeOrphans(tmpDir, new Set(store.pendingRows().map((r) => r.tweet_id)));
 
         const resumeRows = [
             ...store.pendingRows(),
@@ -257,9 +234,7 @@ async function runTwitterWatchRound(client, options = {}) {
                 tweet,
                 store,
                 filters,
-                downloader,
                 channels,
-                tmpDir,
                 eyestalk
             });
             if (!outcome.skipped && outcome.status === TweetStatus.PUBLISHED) {
@@ -308,9 +283,7 @@ async function runTwitterWatchRound(client, options = {}) {
                     tweet,
                     store,
                     filters,
-                    downloader,
                     channels,
-                    tmpDir,
                     eyestalk
                 });
                 store.setMeta(wmKey, tweet.tweet_id);
