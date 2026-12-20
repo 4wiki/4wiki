@@ -153,7 +153,9 @@ const TWITTER_WATCH = {
     maxImages: 9,
     maxVideoMb: 25,
     maxPublishPerRound: 5,
-    publishGapSeconds: 2
+    publishGapSeconds: 2,
+    maxTweetAgeDays: 30,
+    catchUpMaxAgeHours: 24
 };
 
 // enable or disable inline wiki syntax such as [[Page]] and {{Template}}.
