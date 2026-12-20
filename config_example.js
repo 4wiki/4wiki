@@ -75,6 +75,9 @@ const editMe = {
         speedrunEmoji: null, // custom emoji ID for /speedrun buttons
         trackerRoleId: null, // role pinged by the Roblox tracker
         deletionChannelId: null, // falls back to DELETION_CHANNEL_ID
+        deletionWiki: null,     // falls back to DELETION_WIKI
+        deletionCategory: null, // falls back to DELETION_CATEGORY
+        deletionRoleId: null,   // role pinged by deletion notices (none by default)
         talkChannelId: null,    // falls back to TALK_CHANNEL_ID
         containerColor: null    // accent color for the bot's cards ("#rrggbb")
     },
@@ -129,8 +132,8 @@ const EVENT_TRACKER = {
 // deletion-candidate watcher (fih). set the channel to "" to disable it.
 const DELETION_CHANNEL_ID = "";
 const DELETION_CHECK_INTERVAL_MS = 30 * 60 * 1000;
-const DELETION_ROLE_PING = "";
 const DELETION_WIKI = "example-wiki";
+const DELETION_CATEGORY = "Category:Candidates_for_deletion";
 
 // talk-page watcher (fih). set the channel to "" to disable it.
 const TALK_CHANNEL_ID = "";
@@ -184,8 +187,8 @@ module.exports = {
     EVENT_TRACKER,
     DELETION_CHANNEL_ID,
     DELETION_CHECK_INTERVAL_MS,
-    DELETION_ROLE_PING,
     DELETION_WIKI,
+    DELETION_CATEGORY,
     TALK_CHANNEL_ID,
     TALK_CHECK_INTERVAL_MS,
     TALK_WIKI,

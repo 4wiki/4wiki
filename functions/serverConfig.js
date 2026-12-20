@@ -15,6 +15,7 @@ const {
     DELETION_CHANNEL_ID,
     DELETION_CHECK_INTERVAL_MS,
     DELETION_WIKI,
+    DELETION_CATEGORY,
     TALK_CHANNEL_ID,
     TALK_CHECK_INTERVAL_MS,
     TALK_WIKI,
@@ -38,8 +39,8 @@ const GUILD_LOCKED_COMMANDS = {
 const GUILD_LOCKED_FEATURES = {
     // discord scheduled events are derik's feature: only that server.
     discordEvents: TRACKER?.guildId,
-    // fih's watchers and uploads: only the doors wiki server.
-    deletionWatch: UPLOAD?.guildId,
+    // fih's talk watcher and uploads: only the doors wiki server. the deletion
+    // watcher is not locked: every server can enable and configure it.
     talkWatch: UPLOAD?.guildId,
     uploads: UPLOAD?.guildId
 };
@@ -684,6 +685,8 @@ function getInterwikiRoles(guildId) {
     return Array.isArray(list) ? list.filter(id => typeof id === "string") : [];
 }
 
+// legacy user grants: the panel no longer edits them, but saved or imported
+// values keep working so removing the field doesn't revoke anyone's access.
 function getInterwikiUsers(guildId) {
     const list = getServerConfig(guildId).interwikiUsers;
     return Array.isArray(list) ? list.filter(id => typeof id === "string") : [];
@@ -692,7 +695,13 @@ function getInterwikiUsers(guildId) {
 function getWatcherChannel(guildId, kind) {
     const config = getServerConfig(guildId);
     const key = kind === "talk" ? "talkChannelId" : "deletionChannelId";
-    return config[key] || (kind === "talk" ? TALK_CHANNEL_ID : DELETION_CHANNEL_ID) || null;
+    const saved = config[key];
+    if (saved) return saved;
+    const fallback = kind === "talk" ? TALK_CHANNEL_ID : DELETION_CHANNEL_ID;
+    // config.js channels belong to the deployment's primary (upload) server;
+    // every other server configures its own in /panel.
+    if (!guildId || String(guildId) === String(UPLOAD?.guildId)) return fallback || null;
+    return null;
 }
 
 // these features run in one server each, so their saved settings are read from
@@ -845,9 +854,38 @@ function getTwitterWatchGuildConfigs() {
 }
 
 // wiki the deletion watcher reads (config.js default, overridable per server).
+// a server that doesn't have the deployment's default wiki falls back to its
+// own default wiki instead of failing every check.
 function getDeletionWiki(guildId) {
     const config = getServerConfig(guildId);
-    return config.deletionWiki || DELETION_WIKI;
+    if (config.deletionWiki) return config.deletionWiki;
+    const catalogue = getServerWikis(guildId);
+    if (DELETION_WIKI && catalogue[DELETION_WIKI]) return DELETION_WIKI;
+    return getDefaultWikiKey(guildId) || DELETION_WIKI;
+}
+
+// normalizes a category setting to a "Category:Name" title. accepts the full
+// title, just the name, and underscores instead of spaces, since every wiki
+// names its deletion category differently.
+function normalizeCategoryTitle(value, fallback = DELETION_CATEGORY || "Category:Candidates_for_deletion") {
+    const raw = String(value || "").trim().replace(/_/g, " ");
+    if (!raw) return fallback;
+    const match = raw.match(/^category\s*:\s*(.*)$/i);
+    const name = (match ? match[1] : raw).trim();
+    return name ? `Category:${name}` : fallback;
+}
+
+// category the deletion watcher reads (config.js default, overridable per server).
+function getDeletionCategory(guildId) {
+    const config = getServerConfig(guildId);
+    return normalizeCategoryTitle(config.deletionCategory);
+}
+
+// role pinged by deletion notices, stored as a role ID. no default: a server
+// only pings a role it selected itself.
+function getDeletionRoleId(guildId) {
+    const config = getServerConfig(guildId);
+    return config.deletionRoleId || null;
 }
 
 // wikis the talk page watcher monitors. empty selection falls back to the
@@ -1180,6 +1218,9 @@ module.exports = {
     resolveTwitterChannelIds,
     getTalkWikis,
     getDeletionWiki,
+    getDeletionCategory,
+    getDeletionRoleId,
+    normalizeCategoryTitle,
     isWikiEnabled,
     getDefaultWikiKey,
     getServerProfile,

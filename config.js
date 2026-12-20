@@ -85,11 +85,13 @@ const CONFIG_BACKUP = {
 //   trackerRoleId          - role pinged by the Roblox tracker in this server
 //   deletionChannelId      - deletion watcher channel (falls back to config.js)
 //   deletionWiki           - wiki the deletion watcher reads (falls back to DELETION_WIKI)
+//   deletionCategory       - category the deletion watcher reads (falls back to DELETION_CATEGORY)
+//   deletionRoleId         - role pinged by deletion notices
 //   talkChannelId          - talk page watcher channel (falls back to config.js)
 //   excludeImplicitGroups  - hide implicit MediaWiki groups from /user
 //   hiddenGroups           - MediaWiki groups not shown in /user
 //   interwikiRoles         - role IDs allowed to use interwiki links
-//   interwikiUsers         - user IDs allowed to use interwiki links
+//   interwikiUsers         - legacy user IDs allowed to use interwiki links (kept working, no longer edited in /panel)
 //   containerColor         - accent color for the bot's cards ("#rrggbb" or an RGB integer)
 const editMe = {
     default: {
@@ -105,6 +107,9 @@ const editMe = {
         speedrunEmoji: null,
         trackerRoleId: null,
         deletionChannelId: null,
+        deletionWiki: null,
+        deletionCategory: null,
+        deletionRoleId: null,
         talkChannelId: null,
         containerColor: null
     },
@@ -189,8 +194,8 @@ const EVENT_TRACKER = {
 // posts newly added candidates from Category:Candidates_for_deletion.
 const DELETION_CHANNEL_ID = "1021805956344066129";
 const DELETION_CHECK_INTERVAL_MS = 30 * 60 * 1000;
-const DELETION_ROLE_PING = "<@&1570491422321148044>";
 const DELETION_WIKI = "doors-en";
+const DELETION_CATEGORY = "Category:Candidates_for_deletion";
 
 // posts newly created talk-page topics through a webhook.
 const TALK_CHANNEL_ID = "1018420502286581817";
@@ -246,8 +251,8 @@ module.exports = {
     EVENT_TRACKER,
     DELETION_CHANNEL_ID,
     DELETION_CHECK_INTERVAL_MS,
-    DELETION_ROLE_PING,
     DELETION_WIKI,
+    DELETION_CATEGORY,
     TALK_CHANNEL_ID,
     TALK_CHECK_INTERVAL_MS,
     TALK_WIKI,

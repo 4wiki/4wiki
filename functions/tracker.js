@@ -178,6 +178,42 @@ function getUpdatePingAfterMs(settings = getTrackerConfig()) {
     return Number.isFinite(value) && value >= 0 ? Math.min(value, MAX_DATE_MS) : 2 * 60 * 60 * 1000;
 }
 
+// every milestone crossed since the last announced one, so a frequency change
+// or a long gap never skips milestones. returns null when nothing is due.
+function getVisitMilestone(previous, visits, frequency) {
+    const freq = Number(frequency);
+    const current = Number(visits);
+    const prev = Number(previous);
+    if (!Number.isSafeInteger(freq) || freq <= 0) return null;
+    if (!Number.isSafeInteger(current) || current < 0) return null;
+    if (!Number.isSafeInteger(prev) || prev < 0) return null;
+
+    const reached = Math.floor(current / freq) * freq;
+    const first = Math.floor(prev / freq) * freq + freq;
+    if (reached <= prev || reached < first) return null;
+    return { reached, first, count: Math.floor((reached - first) / freq) + 1 };
+}
+
+function formatVisitMilestone(name, milestone, frequency) {
+    const { reached, first, count } = milestone;
+    const milestones = count === 1
+        ? `**${first.toLocaleString()}**`
+        : count <= 5
+            ? Array.from({ length: count }, (_, index) => (first + index * frequency).toLocaleString()).join(", ")
+            : `${first.toLocaleString()}–${reached.toLocaleString()}`;
+    return count === 1
+        ? `**${name}** has reached ${milestones} visits!`
+        : `**${name}** has reached **${reached.toLocaleString()}** visits (passed ${count} milestones: ${milestones})!`;
+}
+
+// re-reads just the visit count before posting, so a slow check (rate-limited
+// update posts, a long places request) can't announce an old snapshot.
+async function fetchVisitCount(universeId) {
+    const response = await fetchJson(`https://games.roblox.com/v1/games?universeIds=${encodeURIComponent(universeId)}`);
+    const visits = Number(response.data?.[0]?.visits);
+    return Number.isSafeInteger(visits) && visits >= 0 ? visits : null;
+}
+
 async function flushUpdateBatch(channel, record, now, canPing = true, settings = getTrackerConfig(channel.guildId)) {
     const pending = Array.isArray(record.pendingUpdates) ? record.pendingUpdates : [];
     if (pending.length === 0) return false;
@@ -349,6 +385,50 @@ async function checkTracker(client, game) {
                 hasChanges = true;
             }
         }
+
+        // visit milestones are handled before the slower place/update work, so
+        // the visit count is as fresh as possible when the message is posted.
+        const frequency = Number(gameFrequency || settings.frequency);
+        const visits = Number(gameData.visits);
+        if (Number.isSafeInteger(frequency) && frequency > 0 && Number.isSafeInteger(visits) && visits >= 0) {
+            const reached = Math.floor(visits / frequency) * frequency;
+            const storedPrevious = Number(record.lastVisit);
+            const previousValid = Number.isSafeInteger(storedPrevious) && storedPrevious >= 0;
+            if (!previousValid) {
+                // an invalid stored checkpoint would poison every comparison:
+                // adopt the current milestone as the baseline.
+                record.lastVisit = reached;
+                hasChanges = true;
+            }
+            const previous = previousValid ? storedPrevious : reached;
+            let milestone = getVisitMilestone(previous, visits, frequency);
+            if (milestone) {
+                let announced = true;
+                if (canVisitHere && announceVisits) {
+                    // a slow check (places, rate-limited update posts) must not
+                    // announce a milestone from an old snapshot: read the count
+                    // again right before posting.
+                    try {
+                        const freshVisits = await fetchVisitCount(universeId);
+                        if (freshVisits !== null) {
+                            milestone = getVisitMilestone(previous, Math.max(visits, freshVisits), frequency) || milestone;
+                        }
+                    } catch (error) {
+                        console.warn(`Tracker: could not refresh visits for Universe ID ${universeId}:`, error.message);
+                    }
+                    // no role configured means no pings at all.
+                    const roleId = visitPing && visitPingRoleId ? visitPingRoleId : null;
+                    const message = formatVisitMilestone(record.name, milestone, frequency);
+                    announced = await sendMessage(channel, `${roleId ? `<@&${roleId}> ` : ""}${message}`, "visit milestone");
+                }
+                // keep the milestone pending if the post failed.
+                if (announced) {
+                    record.lastVisit = milestone.reached;
+                    hasChanges = true;
+                }
+            }
+        }
+
         if (newPlaceIds.length > 0) {
             let announced = true;
             // root-place-only entries ignore new subplaces.
@@ -431,46 +511,6 @@ async function checkTracker(client, game) {
         if (JSON.stringify(record.placeIds ?? null) !== savedPlaceIds) hasChanges = true;
         if (JSON.stringify(record.placeUpdates ?? null) !== savedPlaceUpdates) hasChanges = true;
 
-        const frequency = Number(gameFrequency || settings.frequency);
-        const visits = Number(gameData.visits);
-        if (Number.isSafeInteger(frequency) && frequency > 0 && Number.isSafeInteger(visits) && visits >= 0) {
-            const reached = Math.floor(visits / frequency) * frequency;
-            const storedPrevious = Number(record.lastVisit);
-            const previousValid = Number.isSafeInteger(storedPrevious) && storedPrevious >= 0;
-            if (!previousValid) {
-                // an invalid stored checkpoint would poison every comparison:
-                // adopt the current milestone as the baseline.
-                record.lastVisit = reached;
-                hasChanges = true;
-            }
-            const previous = previousValid ? storedPrevious : reached;
-            const first = Math.floor(previous / frequency) * frequency + frequency;
-            // list every multiple crossed since the last announced one, so a
-            // frequency change or a long gap never skips milestones.
-            if (reached > previous && reached >= first) {
-                const count = Math.floor((reached - first) / frequency) + 1;
-                let announced = true;
-                if (canVisitHere && announceVisits) {
-                    // no role configured means no pings at all.
-                    const roleId = visitPing && visitPingRoleId ? visitPingRoleId : null;
-                    const milestones = count === 1
-                        ? `**${first.toLocaleString()}**`
-                        : count <= 5
-                            ? Array.from({ length: count }, (_, index) => (first + index * frequency).toLocaleString()).join(", ")
-                            : `${first.toLocaleString()}–${reached.toLocaleString()}`;
-                    const message = count === 1
-                        ? `**${record.name}** has reached ${milestones} visits!`
-                        : `**${record.name}** has reached **${reached.toLocaleString()}** visits (passed ${count} milestones: ${milestones})!`;
-                    announced = await sendMessage(channel, `${roleId ? `<@&${roleId}> ` : ""}${message}`, "visit milestone");
-                }
-                // keep the milestone pending if the post failed.
-                if (announced) {
-                    record.lastVisit = reached;
-                    hasChanges = true;
-                }
-            }
-        }
-
         if (hasChanges || dirtyStateKeys.has(stateKey)) {
             lastAnnouncedVisits[stateKey] = record;
             dirtyStateKeys.add(stateKey);
@@ -503,25 +543,31 @@ function startTracker(client) {
         // without a restart.
         const loop = async () => {
             const startedAt = Date.now();
+            // work is selected per destination server: any server that
+            // enabled the tracker gets its channels checked.
+            const trackerGuilds = [
+                getTrackerConfig().guildId,
+                UPLOAD?.guildId,
+                ...getConfiguredGuildIds()
+            ].filter(Boolean);
             if (!isConfigured()) {
                 if (!warned) {
                     warned = true;
                     console.warn("Tracker is enabled, but TRACKER is not configured; tracker checks are paused.");
                 }
-            } else {
-                // work is selected per destination server: any server that
-                // enabled the tracker gets its channels checked.
-                const trackerGuilds = [
-                    getTrackerConfig().guildId,
-                    UPLOAD?.guildId,
-                    ...getConfiguredGuildIds()
-                ].filter(Boolean);
-                if (trackerGuilds.some(id => getServerFeature(id, "visitTracker") || getServerFeature(id, "updateTracker"))) {
-                    warned = false;
-                    for (const game of getGames()) await checkTracker(client, game);
-                }
+            } else if (trackerGuilds.some(id => getServerFeature(id, "visitTracker") || getServerFeature(id, "updateTracker"))) {
+                warned = false;
+                for (const game of getGames()) await checkTracker(client, game);
             }
-            const delay = Math.min(2 ** 31 - 1, Math.max(60 * 1000, Number(getTrackerConfig().intervalMs) || 3 * 60 * 1000));
+            // the shortest interval any server configured wins, so one
+            // server's long interval can't delay another server's checks.
+            const intervals = trackerGuilds
+                .map(id => Number(getTrackerConfig(id).intervalMs))
+                .filter(value => Number.isFinite(value) && value > 0);
+            const delay = Math.min(
+                2 ** 31 - 1,
+                Math.max(60 * 1000, intervals.length > 0 ? Math.min(...intervals) : 3 * 60 * 1000)
+            );
             // steady cadence: the next pass starts `delay` after this one began,
             // so a slow pass doesn't push the whole schedule back.
             setTimeout(loop, Math.max(0, delay - (Date.now() - startedAt)));
@@ -530,4 +576,4 @@ function startTracker(client) {
     });
 }
 
-module.exports = { startTracker, normalizeGame };
+module.exports = { startTracker, normalizeGame, getVisitMilestone, formatVisitMilestone };

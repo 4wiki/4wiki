@@ -1,29 +1,32 @@
-// periodically checks the doors wiki's "Candidates for deletion" category and
-// posts newly added pages to a discord channel.
+// periodically checks a wiki's "Candidates for deletion" category and posts
+// newly added pages to a discord channel. every server can run it with its own
+// channel, wiki, category and ping role.
 //
 // how it works:
-//   1. on bot ready (and then every DELETION_CHECK_INTERVAL_MS), it asks the
-//      mediawiki API for the current members of Category:Candidates_for_deletion.
+//   1. on bot ready (and then on each server's configured interval), it asks the
+//      mediawiki API for the current members of that server's deletion category
+//      (Category:Candidates_for_deletion by default).
 //   2. it diffs the members against a small json state file (gitignored).
 //      anything that wasn't in the previous check counts as new. on a fresh
 //      deployment (no state file) every current member counts as new, so the
-//      first check is sent immediately; later checks run every DELETION_CHECK_INTERVAL_MS.
+//      first check is sent immediately; later checks run every interval.
 //   3. for each new page it fetches the rendered page html and reads the
 //      reason from `.notice-template .doorswiki-deletion-reason`.
 //   4. mediawiki formatting inside the reason (bold, italic, links, code, ...)
 //      rendered as html is converted to discord markdown.
 //   5. one message (chunked to respect discord's 2000 char limit) is sent to
-//      DELETION_CHANNEL_ID. if that channel is a forum channel, notifications go
-//      into a dedicated "New pages for deletion" post (created on demand, unlocked
-//      and reopened if necessary) instead of the forum itself. when
-//      DELETION_ROLE_PING is set, the message starts
-//      with a "-# <@&role>" subtext line below the heading and is sent silently
+//      the server's deletion channel. if that channel is a forum channel,
+//      notifications go into a dedicated "New pages for deletion" post
+//      (created on demand, unlocked and reopened if necessary) instead of the
+//      forum itself. when a ping role is configured, the message starts with a
+//      "-# <@&role>" subtext line below the heading and is sent silently
 //      (MessageFlags.SuppressNotifications). wiki text can never ping anyone.
-//   6. if the check announces new candidates and members from the
-//      previous check are still present, an extra plain message is sent afterwards
+//   6. if the check announces new candidates and members from the previous
+//      check are still present, an extra plain message is sent afterwards
 //      (no heading, no role ping): "[Name](<url>), [Name](<url>) have not been
-//      deleted since the previous check." when the category is empty again after
-//      having members, a plain "all files have been deleted. congrats!" is sent instead.
+//      deleted since the previous check." when the category is empty again
+//      after having members, a plain "all files have been deleted. congrats!"
+//      is sent instead.
 //   7. every check also edits previously sent messages: candidates that
 //      disappeared from the category get their line (or link in the stale
 //      reminder) wrapped in ||~~...~~|| to comment them out. when a message's
@@ -32,26 +35,27 @@
 //      deletion](<url>)").
 
 const fs = require("fs");
-const path = require("path");
 const cheerio = require("cheerio");
 
 const { fetch } = require("../functions/utils.js");
-const { getServerWiki, getWatcherChannel, getWatcherInterval, getDeletionWiki } = require("../functions/serverConfig.js");
+const {
+    getServerWiki,
+    getWatcherChannel,
+    getWatcherInterval,
+    getDeletionWiki,
+    getDeletionCategory,
+    getDeletionRoleId,
+    normalizeCategoryTitle,
+    getServerFeature
+} = require("../functions/serverConfig.js");
 const { resolveStateFile } = require("../functions/monitorState.js");
 const { getBotName } = require("./name.js");
 const { MessageFlags, ChannelType } = require("discord.js");
-const {
-    WIKIS,
-    DELETION_ROLE_PING,
-    DELETION_WIKI,
-    UPLOAD
-} = require("../config.js");
-const { getServerFeature } = require("../functions/serverConfig.js");
+const { UPLOAD } = require("../config.js");
 
-const CATEGORY_TITLE = "Category:Candidates_for_deletion";
+// how often the scheduler looks for servers whose check is due.
+const TICK_MS = 60 * 1000;
 let pollInProgress = false;
-// api endpoint the current state file belongs to.
-let stateWikiSource = null;
 const STATE_FILE = resolveStateFile("deletion-watch-state.json", ["deletion-watch-state.json"]);
 const MAX_MESSAGE_LENGTH = 2000;
 const HEADER = "## New pages for deletion";
@@ -62,36 +66,36 @@ const FORUM_STARTER_MESSAGE = "This post will notify future files that are candi
 // plain message sent when the category becomes empty again.
 const ALL_DELETED_MESSAGE = "all files have been deleted. congrats!";
 
-function buildRemainingSummary(count, wikiConfig) {
-    const categoryUrl = wikiConfig ? pageUrl(CATEGORY_TITLE, "", wikiConfig) : null;
+function buildRemainingSummary(count, wikiConfig, categoryTitle) {
+    const categoryUrl = wikiConfig && categoryTitle ? pageUrl(categoryTitle, "", wikiConfig) : null;
     const label = "candidates for deletion";
     return `${count} files are remaining ${categoryUrl ? `[${label}](<${categoryUrl}>)` : label}`;
 }
 
 const getBotUserAgent = () => `${getBotName()} Discord bot`;
 
-let warnedMissingWiki = false;
+const warnedMissingWiki = new Set();
 
-function getDefaultWiki() {
-    const wikiKey = getDeletionWiki(UPLOAD?.guildId);
-    const configured = getServerWiki(UPLOAD?.guildId, wikiKey);
+function getDefaultWiki(guildId) {
+    const wikiKey = getDeletionWiki(guildId);
+    const configured = getServerWiki(guildId, wikiKey);
     if (configured) {
-        warnedMissingWiki = false;
+        warnedMissingWiki.delete(String(guildId));
         return configured;
     }
-    if (!warnedMissingWiki) {
-        warnedMissingWiki = true;
-        console.error(`deletionWatch: wiki "${wikiKey}" is not in this server's wiki catalogue; pick one in /panel or add it.`);
+    if (!warnedMissingWiki.has(String(guildId))) {
+        warnedMissingWiki.add(String(guildId));
+        console.error(`deletionWatch: wiki "${wikiKey}" is not in the wiki catalogue of ${guildId}; pick one in /panel or add it.`);
     }
     return null;
 }
 
-function getDeletionChannelId() {
-    return getWatcherChannel(UPLOAD?.guildId, "deletion");
+function getDeletionChannelId(guildId) {
+    return getWatcherChannel(guildId, "deletion");
 }
 
-// normalizes DELETION_ROLE_PING to the "<@&id>" form. accepts "1570491422321148044",
-// "<@&1570491422321148044>" and similar; returns null when the config is unset/empty.
+// normalizes a configured role (an id, a "<@&id>" mention, ...) to the
+// "<@&id>" form; returns null when nothing is configured.
 function normalizeRolePing(value) {
     const raw = String(value || "").trim();
     if (!raw) return null;
@@ -109,57 +113,72 @@ function buildHeader(rolePing) {
 
 // --- state file ---
 
-// state shape:
+// state shape (one entry per server, so several servers can watch at once):
 // {
-//   members: string[],             // wiki titles from the previous check
-//   forumThreadId: string | null,  // forum post to post into, when DELETION_CHANNEL_ID is a forum
-//   messages: [{ id, units: [{ title, text, struck }] }],
+//   guilds: {
+//     "<guildId>": {
+//       wikiKey: string | null,        // api endpoint + category the members came from
+//       members: string[],            // wiki titles from the previous check
+//       forumThreadId: string | null, // forum post to post into, when the channel is a forum
+//       messages: [{ id, channelId, units: [{ title, text, struck }] }],
+//     }
+//   }
 // }
 // `messages` tracks messages the bot sent, so deleted candidates can be
-// struck through (||~~...~~||) by editing those messages afterwards.
+// struck through (||~~...~~||) by editing those messages afterwards. an old
+// single-server file (members at the root) is read as the upload server's entry.
 
-function loadState() {
+function parseStateEntry(parsed) {
+    if (!Array.isArray(parsed?.members)) return null;
+    const messages = Array.isArray(parsed.messages)
+        ? parsed.messages.map(message => ({
+            id: String(message?.id || ""),
+            channelId: message?.channelId ? String(message.channelId) : null,
+            units: Array.isArray(message?.units)
+                ? message.units.map(unit => ({
+                    title: String(unit?.title || ""),
+                    text: String(unit?.text || ""),
+                    struck: Boolean(unit?.struck),
+                }))
+                : [],
+        })).filter(message => message.id)
+        : [];
+    return {
+        members: parsed.members.map(String),
+        forumThreadId: parsed.forumThreadId ? String(parsed.forumThreadId) : null,
+        messages,
+        wikiKey: parsed.wikiKey ? String(parsed.wikiKey) : null,
+    };
+}
+
+// returns { "<guildId>": state }.
+function loadStates() {
     try {
-        const raw = fs.readFileSync(STATE_FILE, "utf8");
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed?.members)) {
-            const messages = Array.isArray(parsed.messages)
-                ? parsed.messages.map(message => ({
-                    id: String(message?.id || ""),
-                    channelId: message?.channelId ? String(message.channelId) : null,
-                    units: Array.isArray(message?.units)
-                        ? message.units.map(unit => ({
-                            title: String(unit?.title || ""),
-                            text: String(unit?.text || ""),
-                            struck: Boolean(unit?.struck),
-                        }))
-                        : [],
-                })).filter(message => message.id)
-                : [];
-            return {
-                members: parsed.members.map(String),
-                forumThreadId: parsed.forumThreadId ? String(parsed.forumThreadId) : null,
-                messages,
-                wikiKey: parsed.wikiKey ? String(parsed.wikiKey) : null,
-            };
+        const parsed = JSON.parse(fs.readFileSync(STATE_FILE, "utf8"));
+        if (parsed?.guilds && typeof parsed.guilds === "object" && !Array.isArray(parsed.guilds)) {
+            const states = {};
+            for (const [guildId, entry] of Object.entries(parsed.guilds)) {
+                const state = parseStateEntry(entry);
+                if (state) states[String(guildId)] = state;
+            }
+            return states;
         }
+        // legacy single-server file: the watcher used to run only in the
+        // upload server, so its checkpoint belongs there.
+        const legacy = parseStateEntry(parsed);
+        if (legacy && UPLOAD?.guildId) return { [String(UPLOAD.guildId)]: legacy };
     } catch (err) {
         if (err.code !== "ENOENT") {
             console.warn("deletionWatch: failed to read state file, starting fresh:", err.message);
         }
     }
-    return null;
+    return {};
 }
 
-function saveState(members, forumThreadId, messages) {
+function saveStates(states) {
     const tempPath = `${STATE_FILE}.tmp`;
     try {
-        fs.writeFileSync(tempPath, JSON.stringify({
-            wikiKey: stateWikiSource,
-            members,
-            forumThreadId: forumThreadId || null,
-            messages: messages || []
-        }, null, 2));
+        fs.writeFileSync(tempPath, JSON.stringify({ guilds: states }, null, 2));
         // rename only after the write succeeded, so a failure keeps the last checkpoint.
         fs.renameSync(tempPath, STATE_FILE);
     } catch (err) {
@@ -168,6 +187,23 @@ function saveState(members, forumThreadId, messages) {
         } catch {}
         console.error("deletionWatch: failed to write state file:", err.message);
     }
+}
+
+// the members only belong together when wiki and category are unchanged.
+function stateSource(wikiConfig, categoryTitle) {
+    return `${wikiConfig.apiEndpoint}|${categoryTitle}`;
+}
+
+function isSameSource(state, source) {
+    if (!state?.wikiKey) return false;
+    const key = String(state.wikiKey);
+    if (key === source) return true;
+    // legacy files stored just the api endpoint: the category was fixed to the
+    // default back then, so they only match that one.
+    if (key.includes("|")) return false;
+    const separator = source.indexOf("|");
+    if (separator === -1 || source.slice(0, separator) !== key) return false;
+    return source.slice(separator + 1) === normalizeCategoryTitle(undefined);
 }
 
 // --- forum post ---
@@ -237,7 +273,7 @@ async function resolveForumPost(client, forumChannel, preferredId) {
 
 // --- wiki api ---
 
-async function getCategoryMembers(wikiConfig) {
+async function getCategoryMembers(wikiConfig, categoryTitle) {
     const members = [];
     let cmcontinue = null;
 
@@ -247,7 +283,7 @@ async function getCategoryMembers(wikiConfig) {
         const params = new URLSearchParams({
             action: "query",
             list: "categorymembers",
-            cmtitle: CATEGORY_TITLE,
+            cmtitle: categoryTitle,
             cmlimit: "500",
             format: "json",
         });
@@ -438,7 +474,7 @@ function chunkItems(header, items) {
 // wraps the lines/links of candidates that disappeared from the category in
 // ||~~...~~|| by editing the previously sent messages. returns the messages
 // that still have unstruck units (fully struck ones are dropped from tracking).
-async function strikeDeletedCandidates(target, messages, currentMemberSet, client, wikiConfig) {
+async function strikeDeletedCandidates(target, messages, currentMemberSet, client, wikiConfig, categoryTitle) {
     const updated = [];
 
     for (const message of messages) {
@@ -480,7 +516,7 @@ async function strikeDeletedCandidates(target, messages, currentMemberSet, clien
             // when striking would push the message over the limit, overwrite
             // the whole message with a summary of the category instead.
             if (content.length > MAX_MESSAGE_LENGTH) {
-                content = buildRemainingSummary(currentMemberSet.size, wikiConfig);
+                content = buildRemainingSummary(currentMemberSet.size, wikiConfig, categoryTitle);
                 units.forEach(unit => { unit.struck = true; });
             }
 
@@ -502,20 +538,21 @@ async function strikeDeletedCandidates(target, messages, currentMemberSet, clien
     return updated;
 }
 
-// fetches the configured channel and, for forum channels, resolves the shared
-// "New pages for deletion" post. returns null on failure (caller retries next check).
-async function resolveTarget(client, state) {
+// fetches the server's configured channel and, for forum channels, resolves
+// the shared "New pages for deletion" post. returns null on failure (caller
+// retries next check).
+async function resolveTarget(client, state, guildId) {
     let channel;
     try {
-        channel = await client.channels.fetch(getDeletionChannelId());
+        channel = await client.channels.fetch(getDeletionChannelId(guildId));
     } catch (err) {
         console.error("deletionWatch: failed to fetch channel:", err.message);
         return null;
     }
 
-    // the destination must stay in the upload server.
-    if (channel?.guildId && String(channel.guildId) !== String(UPLOAD?.guildId)) {
-        console.error(`deletionWatch: channel ${channel.id} is not in the configured server; skipping.`);
+    // the destination must stay in the server that configured it.
+    if (channel?.guildId && String(channel.guildId) !== String(guildId)) {
+        console.error(`deletionWatch: channel ${channel.id} is not in server ${guildId}; skipping.`);
         return null;
     }
 
@@ -530,16 +567,20 @@ async function resolveTarget(client, state) {
 
 // --- main check ---
 
-async function checkForNewCandidates(client) {
-    const wikiConfig = getDefaultWiki();
-    if (!wikiConfig) {
-        console.error("deletionWatch: no wiki configured, skipping check.");
+async function checkForNewCandidates(client, guildId = UPLOAD?.guildId) {
+    const id = guildId ? String(guildId) : null;
+    if (!id) {
+        console.error("deletionWatch: no server to check.");
         return;
     }
 
+    const wikiConfig = getDefaultWiki(id);
+    if (!wikiConfig) return;
+    const categoryTitle = getDeletionCategory(id);
+
     let members;
     try {
-        members = await getCategoryMembers(wikiConfig);
+        members = await getCategoryMembers(wikiConfig, categoryTitle);
     } catch (err) {
         console.error("deletionWatch: failed to fetch category members:", err.message);
         return;
@@ -547,20 +588,31 @@ async function checkForNewCandidates(client) {
 
     const titles = members.map(member => member.title);
     const currentMemberSet = new Set(titles);
-    const state = loadState();
-    // a different wiki source starts a fresh baseline, so notices from the old
-    // wiki are neither struck nor suppressed by the new one.
-    stateWikiSource = wikiConfig.apiEndpoint;
-    const sameWiki = state?.wikiKey === stateWikiSource;
+    const states = loadStates();
+    const state = states[id] || null;
+    const source = stateSource(wikiConfig, categoryTitle);
+    // a different wiki or category starts a fresh baseline, so notices from
+    // the old source are neither struck nor suppressed by the new one.
+    const sameWiki = isSameSource(state, source);
     const previousMembers = sameWiki ? state.members : null; // null = fresh deployment
     let trackedMessages = sameWiki ? state.messages : [];
+
+    const persist = (memberTitles, forumThreadId, messages) => {
+        states[id] = {
+            wikiKey: source,
+            members: memberTitles,
+            forumThreadId: forumThreadId || null,
+            messages: messages || []
+        };
+        saveStates(states);
+    };
 
     // no state file means a fresh deployment: every current member counts as new,
     // so the first check is sent immediately instead of seeding silently.
     const previous = new Set(previousMembers || []);
     const newMembers = members.filter(member => !previous.has(member.title));
 
-    const rolePing = normalizeRolePing(DELETION_ROLE_PING);
+    const rolePing = normalizeRolePing(getDeletionRoleId(id));
     const roleId = rolePingId(rolePing);
     // mentions are disabled so wiki text can't ping anyone; only the configured
     // role may be mentioned, and even then the message is sent silently.
@@ -575,17 +627,17 @@ async function checkForNewCandidates(client) {
         const wantsAllDeleted = members.length === 0 && previousMembers?.length > 0;
         // nothing to announce or strike: quiet check, just refresh member list.
         if (!wantsAllDeleted && !hasPendingStrike) {
-            saveState(titles, state?.forumThreadId, trackedMessages);
+            persist(titles, state?.forumThreadId, trackedMessages);
             return;
         }
 
-        const resolved = await resolveTarget(client, state);
+        const resolved = await resolveTarget(client, state, id);
         if (!resolved) {
-            saveState(titles, state?.forumThreadId, trackedMessages);
+            persist(titles, state?.forumThreadId, trackedMessages);
             return;
         }
         if (resolved.target?.isTextBased?.()) {
-            trackedMessages = await strikeDeletedCandidates(resolved.target, trackedMessages, currentMemberSet, client, wikiConfig);
+            trackedMessages = await strikeDeletedCandidates(resolved.target, trackedMessages, currentMemberSet, client, wikiConfig, categoryTitle);
             if (wantsAllDeleted) {
                 try {
                     await resolved.target.send({
@@ -597,7 +649,7 @@ async function checkForNewCandidates(client) {
                 }
             }
         }
-        saveState(titles, resolved.forumThreadId, trackedMessages);
+        persist(titles, resolved.forumThreadId, trackedMessages);
         return;
     }
 
@@ -612,20 +664,20 @@ async function checkForNewCandidates(client) {
         });
     }
 
-    const resolved = await resolveTarget(client, state);
+    const resolved = await resolveTarget(client, state, id);
     if (!resolved) return; // state isn't saved, so the next check retries
 
     const { target, forumThreadId } = resolved;
     if (!target?.isTextBased?.()) {
         console.error("deletionWatch: configured channel is missing or not text-based.");
-        saveState(titles, forumThreadId, trackedMessages);
+        persist(titles, forumThreadId, trackedMessages);
         return;
     }
 
     // strike through deleted candidates in the previously sent messages first,
     // so edits land before the new announcement.
     if (hasPendingStrike) {
-        trackedMessages = await strikeDeletedCandidates(target, trackedMessages, currentMemberSet, client, wikiConfig);
+        trackedMessages = await strikeDeletedCandidates(target, trackedMessages, currentMemberSet, client, wikiConfig, categoryTitle);
     }
 
     // candidates whose announcement Discord did not accept stay "new" for
@@ -656,31 +708,48 @@ async function checkForNewCandidates(client) {
 
     // save state only after the announcement was attempted so a failure retries next check.
     // a candidate Discord rejected is left out of the baseline, so it is new again.
-    saveState(
+    persist(
         undelivered.size > 0 ? titles.filter(title => !undelivered.has(title)) : titles,
         forumThreadId,
         trackedMessages
     );
 }
 
-function startDeletionWatch(client) {    // reschedules itself so /admin changes (channel, interval, enabled) apply
-    // without a restart - even when no channel was configured at startup.
+function startDeletionWatch(client) {
+    // one scheduler for every server the bot is in: each server's own interval
+    // decides when its check is due, and /admin changes (channel, interval,
+    // enabled, wiki, category, ping role) apply without a restart - even when
+    // nothing was configured at startup.
+    const lastChecked = new Map();
     const loop = async () => {
-        if (getDeletionChannelId() && getServerFeature(UPLOAD?.guildId, "deletionWatch") && !pollInProgress) {
-            pollInProgress = true;
-            try {
-                await checkForNewCandidates(client);
-            } catch (error) {
-                console.error("deletionWatch: check failed:", error.message);
-            } finally {
-                pollInProgress = false;
+        try {
+            for (const guildId of client.guilds.cache.keys()) {
+                if (!getDeletionChannelId(guildId)) continue;
+                if (!getServerFeature(guildId, "deletionWatch")) continue;
+                const interval = Math.min(
+                    2 ** 31 - 1,
+                    Math.max(60 * 1000, Number(getWatcherInterval(guildId, "deletion")) || 5 * 60 * 1000)
+                );
+                if (Date.now() - (lastChecked.get(guildId) || 0) < interval) continue;
+                if (pollInProgress) break;
+                pollInProgress = true;
+                lastChecked.set(guildId, Date.now());
+                try {
+                    await checkForNewCandidates(client, guildId);
+                } catch (error) {
+                    console.error(`deletionWatch: check failed for ${guildId}:`, error.message);
+                } finally {
+                    pollInProgress = false;
+                }
             }
+        } catch (error) {
+            console.error("deletionWatch: scheduler failed:", error.message);
+        } finally {
+            setTimeout(loop, TICK_MS);
         }
-        const delay = Math.min(2 ** 31 - 1, Math.max(60 * 1000, Number(getWatcherInterval(UPLOAD?.guildId, "deletion")) || 5 * 60 * 1000));
-        setTimeout(loop, delay);
     };
     loop();
-    console.log(`deletionWatch: watching ${CATEGORY_TITLE}.`);
+    console.log("deletionWatch: watching the configured deletion categories.");
 }
 
 module.exports = {
@@ -698,4 +767,9 @@ module.exports = {
     buildStaleReminderMessages,
     strikeDeletedCandidates,
     buildRemainingSummary,
+    loadStates,
+    saveStates,
+    stateSource,
+    isSameSource,
+    getDeletionChannelId,
 };

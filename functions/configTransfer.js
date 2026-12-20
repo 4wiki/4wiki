@@ -42,6 +42,8 @@ const SHORT_KEYS = {
     cosmeticWiki: "ck",
     contribsEmoji: "co",
     deletionWiki: "dw",
+    deletionCategory: "dcy",
+    deletionRoleId: "dr",
     speedrunEmoji: "se",
     speedrunGames: "sg",
     removedWikis: "rw",
@@ -224,7 +226,7 @@ function sanitizeConfig(raw) {
         out.speedrunGames = [...new Set(raw.speedrunGames.filter(name => typeof name === "string" && SETTING_PATTERN.test(name)))].slice(0, 20);
     }
 
-    for (const key of ["trackerRoleId", "deletionChannelId", "talkChannelId", "speedrunEmoji", "contribsEmoji", "visitPingRoleId"]) {
+    for (const key of ["trackerRoleId", "deletionChannelId", "deletionRoleId", "talkChannelId", "speedrunEmoji", "contribsEmoji", "visitPingRoleId"]) {
         // require a string: json numbers lose precision before this point.
         if (typeof raw[key] === "string" && ID_PATTERN.test(raw[key])) out[key] = raw[key];
     }
@@ -234,6 +236,10 @@ function sanitizeConfig(raw) {
     }
     if (typeof raw.deletionWiki === "string" && KEY_PATTERN.test(raw.deletionWiki)) {
         out.deletionWiki = raw.deletionWiki;
+    }
+    if (typeof raw.deletionCategory === "string") {
+        const category = raw.deletionCategory.trim().replace(/\s+/g, " ").slice(0, 255);
+        if (category) out.deletionCategory = category;
     }
 
     const toNumber = (value, min, max) => {
