@@ -5,7 +5,7 @@
 // literals), so no transaction signing, guest token or official API is needed.
 // Downside: a page only holds the most recent few tweets, with no pagination.
 import { createFetch } from "../http.js";
-import { FetchError } from "./base.js";
+import { FetchError, compareTweetIds, selectRecentTweets } from "./base.js";
 
 const MEDIA_LINK_PAT = /^https?:\/\/pic\.twitter\.com\/|\/status\/\d+\/photo/;
 const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -174,7 +174,7 @@ export function extractTweetsFromHtml(html, fallbackHandle = "") {
     });
   });
 
-  out.sort((a, b) => Number(a.tweet_id) - Number(b.tweet_id));
+  out.sort((a, b) => compareTweetIds(a.tweet_id, b.tweet_id));
   return out;
 }
 
@@ -207,17 +207,14 @@ export class XSsrFetcher {
       );
     }
 
-    let tweets = extractTweetsFromHtml(html, targetHandle);
+    const tweets = extractTweetsFromHtml(html, targetHandle);
     if (!tweets.length) {
       throw new FetchError(
         `x_ssr could not parse tweets from @${targetHandle} page ` +
           "(page structure may have changed)",
       );
     }
-    if (sinceId && sinceId !== "0") {
-      tweets = tweets.filter((t) => Number(t.tweet_id) > Number(sinceId));
-    }
-    return tweets.slice(0, limit);
+    return selectRecentTweets(tweets, { sinceId, limit });
   }
 
   async fetchTweet(tweetId) {
