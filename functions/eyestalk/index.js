@@ -1,5 +1,5 @@
 // Simplified Twitter/X fetching, filtering, media, state, and Discord formatting.
-import { FetchError, FetcherChain } from "./fetchers/base.js";
+import { FetchError, FetcherChain, RetryableError } from "./fetchers/base.js";
 import { FxTwitterFetcher } from "./fetchers/fxtwitter.js";
 import { DEFAULT_NITTER_BASE, NitterFetcher, itemToTweet, parseRss } from "./fetchers/nitter.js";
 import { XSsrFetcher, extractTweetsFromHtml } from "./fetchers/x-ssr.js";
@@ -57,6 +57,7 @@ export {
   FetcherChain,
   FxTwitterFetcher,
   NitterFetcher,
+  RetryableError,
   XSsrFetcher,
   extractTweetsFromHtml,
   itemToTweet,

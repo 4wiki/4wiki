@@ -1,6 +1,6 @@
 // FxTwitter public API backend: unauthenticated single-tweet lookup (no timeline).
-import { createFetch } from "../http.js";
-import { FetchError } from "./base.js";
+import { createFetch, parseRetryAfter } from "../http.js";
+import { FetchError, RetryableError } from "./base.js";
 
 const API = "https://api.fxtwitter.com/2/status/{tweet_id}";
 
@@ -29,9 +29,21 @@ export class FxTwitterFetcher {
         signal: AbortSignal.timeout(this.timeoutMs),
         redirect: "follow",
       });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      if (!resp.ok) {
+        if (resp.status === 429 || resp.status >= 500) {
+          throw new RetryableError(
+            `fxtwitter HTTP ${resp.status} for ${tweetId}`,
+            {
+              retryAfterMs: parseRetryAfter(resp.headers?.get?.("retry-after")),
+              status: resp.status,
+            },
+          );
+        }
+        throw new Error(`HTTP ${resp.status}`);
+      }
       data = await resp.json();
     } catch (e) {
+      if (e instanceof RetryableError) throw e;
       throw new FetchError(
         `fxtwitter lookup failed ${tweetId}: ${e.name}: ${e.message}`,
       );
