@@ -256,6 +256,46 @@ async function flushUpdateBatch(channel, record, now, canPing = true, settings =
     return true;
 }
 
+function cloneLegacyRecord(legacy) {
+    if (!legacy || typeof legacy !== "object" || Array.isArray(legacy)) return {};
+    return structuredClone(legacy);
+}
+
+// migrates legacy records keyed only by universeId into destination-specific
+// `${channelId}:${universeId}` entries before polling so each destination
+// keeps independent mutable checkpoint state (e.g. pendingUpdates, lastNotifiedUpdateAt).
+function migrateLegacyRecords(games = getGames()) {
+    const migratedUniverses = new Set();
+    let changed = false;
+    for (const game of games) {
+        const universeId = String(game.universeId || "");
+        const channelId = String(game.channelId || "");
+        if (!universeId || !channelId) continue;
+        const legacy = lastAnnouncedVisits[universeId];
+        if (!legacy || typeof legacy !== "object" || Array.isArray(legacy)) continue;
+        const stateKey = `${channelId}:${universeId}`;
+        if (!lastAnnouncedVisits[stateKey]) {
+            lastAnnouncedVisits[stateKey] = cloneLegacyRecord(legacy);
+            dirtyStateKeys.add(stateKey);
+            changed = true;
+        }
+        migratedUniverses.add(universeId);
+    }
+    for (const universeId of migratedUniverses) {
+        delete lastAnnouncedVisits[universeId];
+        changed = true;
+    }
+    if (changed) {
+        try {
+            saveState();
+            dirtyStateKeys.clear();
+        } catch (error) {
+            console.error("Tracker: could not save migrated state; will retry on the next poll:", error.message);
+        }
+    }
+    return changed;
+}
+
 async function checkTracker(client, game) {
     const { universeId, channelId, rootPlaceOnly = false, updatePing = true, visitPing = false, announceUpdates = true, announceVisits = true, frequency: gameFrequency } = game;
     if (activeChecks.has(universeId)) return;
@@ -557,7 +597,9 @@ function startTracker(client) {
                 }
             } else if (trackerGuilds.some(id => getServerFeature(id, "visitTracker") || getServerFeature(id, "updateTracker"))) {
                 warned = false;
-                for (const game of getGames()) await checkTracker(client, game);
+                const games = getGames();
+                migrateLegacyRecords(games);
+                for (const game of games) await checkTracker(client, game);
             }
             // the shortest interval any server configured wins, so one
             // server's long interval can't delay another server's checks.

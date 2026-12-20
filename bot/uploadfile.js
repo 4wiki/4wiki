@@ -557,27 +557,28 @@ async function refreshPendingFileState(pending) {
     const fileExists = pending.targetWikiKeys.some(key => Object.keys(existingFileInfo[key] || {}).length > 0);
 
     // when overwriting an existing file, keep its category lines and add the
-    // categories the requester asked for.
-    const wikitextByWiki = {};
+    // categories the requester asked for — stored per wiki AND filename so
+    // files never share each other's existing categories.
+    const wikitextByWikiAndFile = {};
     for (const targetWikiKey of pending.targetWikiKeys) {
-        const categories = new Set();
-        for (const content of Object.values(existingFileInfo[targetWikiKey] || {})) {
-            for (const category of extractCategories(content)) categories.add(category);
+        wikitextByWikiAndFile[targetWikiKey] = {};
+        for (const file of pending.files) {
+            const categories = new Set(extractCategories(existingFileInfo[targetWikiKey]?.[file.filename] || ""));
+            for (const category of pending.categories || []) {
+                categories.add(`[[Category:${category}]]`);
+            }
+            wikitextByWikiAndFile[targetWikiKey][file.filename] = buildFileWikitext(
+                { username: pending.username, id: pending.userId },
+                pending.description,
+                pending.license,
+                [...categories]
+            );
         }
-        for (const category of pending.categories || []) {
-            categories.add(`[[Category:${category}]]`);
-        }
-        wikitextByWiki[targetWikiKey] = buildFileWikitext(
-            { username: pending.username, id: pending.userId },
-            pending.description,
-            pending.license,
-            [...categories]
-        );
     }
 
     pending.existingFileInfo = existingFileInfo;
     pending.fileExists = fileExists;
-    pending.wikitextByWiki = wikitextByWiki;
+    pending.wikitextByWikiAndFile = wikitextByWikiAndFile;
 
     // check each file name against MediaWiki:Titleblacklist on every target
     // wiki. a blocked name disables "Approve upload" in the preview.
@@ -1566,14 +1567,10 @@ function getCredentials(wikiKey) {
     const suffix = String(wikiKey || "").toUpperCase().replace(/[^A-Z0-9]/g, "_");
     // credentials can be shared for the whole upload server with its id as suffix.
     const guildSuffix = String(UPLOAD?.guildId || "").replace(/[^A-Z0-9]/g, "_");
-    // custom wikis must have their own credential pair; the global one is only
-    // for the deployment's built-in wikis.
+    // custom wikis must have their own credential pair (or the upload server's
+    // explicit pair); the global one is only for the deployment's built-in wikis.
     const isCustom = Boolean(getCustomWikis(UPLOAD?.guildId)?.[wikiKey]);
 
-    // username and password always come from the same tier. an incomplete tier
-    // is skipped and the next one is tried. the server-id pair is an explicit
-    // per-server binding, while the global pair is only for the deployment's
-    // own wikis, never for custom endpoints.
     const tiers = [
         [`WIKI_BOT_USERNAME_${suffix}`, `WIKI_BOT_PASSWORD_${suffix}`]
     ];
@@ -1601,24 +1598,34 @@ function apiHeaders(jar) {
     return headers;
 }
 
-async function apiGet(endpoint, params, jar) {
+async function apiGet(endpoint, params, jar, { noRedirect = false } = {}) {
     const query = new URLSearchParams({ ...params, format: "json" });
-    const res = await fetch(`${endpoint}?${query.toString()}`, { headers: apiHeaders(jar) });
+    const res = await fetch(`${endpoint}?${query.toString()}`, {
+        headers: apiHeaders(jar),
+        ...(noRedirect ? { redirect: "manual" } : {})
+    });
+    if (noRedirect && res.status >= 300 && res.status < 400) {
+        throw new UploadError("Refusing to follow a redirect on a credential-bearing request.");
+    }
     jar.update(res);
     if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText}`);
     await assertJsonResponse(res);
     return res.json();
 }
 
-async function apiPostForm(endpoint, params, jar) {
+async function apiPostForm(endpoint, params, jar, { noRedirect = false } = {}) {
     const res = await fetch(endpoint, {
         method: "POST",
         headers: {
             ...apiHeaders(jar),
             "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8"
         },
-        body: new URLSearchParams({ ...params, format: "json" }).toString()
+        body: new URLSearchParams({ ...params, format: "json" }).toString(),
+        ...(noRedirect ? { redirect: "manual" } : {})
     });
+    if (noRedirect && res.status >= 300 && res.status < 400) {
+        throw new UploadError("Refusing to follow a redirect on a credential-bearing request.");
+    }
     jar.update(res);
     if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText}`);
     await assertJsonResponse(res);
@@ -1639,10 +1646,10 @@ async function loginToWiki(wikiKey, wikiConfig) {
         throw new UploadError(`The API endpoint of ${wikiConfig.name} is not a valid HTTPS URL.`);
     }
     const jar = new CookieJar();
-    const tokenData = await apiGet(wikiConfig.apiEndpoint, { action: "query", meta: "tokens", type: "login" }, jar);
+    const tokenData = await apiGet(wikiConfig.apiEndpoint, { action: "query", meta: "tokens", type: "login" }, jar, { noRedirect: true });
     const loginToken = tokenData.query?.tokens?.logintoken;
     if (!loginToken) throw new UploadError(`Could not start a login session on ${wikiConfig.name}.`);
-    const loginData = await apiPostForm(wikiConfig.apiEndpoint, { action: "login", lgname: credentials.username, lgpassword: credentials.password, lgtoken: loginToken }, jar);
+    const loginData = await apiPostForm(wikiConfig.apiEndpoint, { action: "login", lgname: credentials.username, lgpassword: credentials.password, lgtoken: loginToken }, jar, { noRedirect: true });
     if (loginData.login?.result !== "Success") {
         throw new UploadError(`Login failed on ${wikiConfig.name}: ${loginData.login?.reason || loginData.login?.result || "unknown error"}`);
     }
@@ -1671,76 +1678,50 @@ async function getWikiSession(wikiKey, wikiConfig, force = false) {
 }
 
 /**
- * parses MediaWiki:Titleblacklist (and whitelist) text into RegExp objects.
- * each non-comment line is a rule; rules may be wrapped in /.../ with flags.
+ * evaluates a full page title (e.g. "File:foo.png") against MediaWiki's
+ * TitleBlacklist API (`action=titleblacklist&tbaction=upload`).
+ * distinguishes an unavailable check from an allowed title (only caches
+ * definitive "ok" or "blacklisted" results).
  */
-function parseTitleBlacklistLines(text) {
-    const regexes = [];
-    for (const line of String(text || "").split(/\r?\n/)) {
-        const trimmed = line.trim();
-        if (!trimmed || trimmed.startsWith("#")) continue;
-        let pattern = trimmed;
-        let flags = "";
-        if (pattern.startsWith("/") && pattern.length > 1) {
-            const lastSlash = pattern.lastIndexOf("/");
-            if (lastSlash > 0) {
-                flags = pattern.slice(lastSlash + 1);
-                pattern = pattern.slice(1, lastSlash);
-            }
-        }
-        try {
-            regexes.push(new RegExp(pattern, flags));
-        } catch (err) {
-            console.warn("Invalid titleblacklist rule:", trimmed, err.message);
-        }
-    }
-    return regexes;
-}
-
-/**
- * fetches MediaWiki:Titleblacklist and MediaWiki:Titleblacklistwhitelist for a
- * wiki, cached per wiki key. fails open (empty lists) on error.
- */
-async function fetchTitleBlacklist(wikiKey) {
+async function checkTitleBlacklist(wikiKey, title) {
     const wikiConfig = getServerWiki(UPLOAD?.guildId, wikiKey);
-    if (!wikiConfig) return { blacklist: [], whitelist: [] };
+    if (!wikiConfig) return { blacklisted: false, unavailable: true };
 
     const now = Date.now();
-    // cached per endpoint, so a replaced wiki can't reuse the old rules.
-    const cacheKey = wikiConfig.apiEndpoint;
+    const cacheKey = `${wikiConfig.apiEndpoint}|${title}`;
     const cached = titleBlacklistCache.get(cacheKey);
     if (cached && now - cached.fetchedAt < TITLEBLACKLIST_TTL_MS) return cached;
 
     let data;
     try {
         data = await apiGet(wikiConfig.apiEndpoint, {
-            action: "query",
-            meta: "siteinfo",
-            siprop: "titleblacklist|titleblacklistwhitelist"
+            action: "titleblacklist",
+            tbtitle: title,
+            tbaction: "upload"
         }, new CookieJar());
     } catch (err) {
-        console.warn(`Could not load titleblacklist for ${wikiConfig.name}:`, err.message);
-        return { blacklist: [], whitelist: [] };
+        console.warn(`Could not check titleblacklist for ${wikiConfig.name}:`, err.message);
+        return { blacklisted: false, unavailable: true };
     }
 
-    const general = data.query?.general || {};
+    const result = data?.titleblacklist?.result;
+    if (result !== "ok" && result !== "blacklisted") {
+        // extension not installed or unexpected response: do not cache as allowed.
+        return { blacklisted: false, unavailable: true };
+    }
+
     const entry = {
-        blacklist: parseTitleBlacklistLines(general.titleblacklist),
-        whitelist: parseTitleBlacklistLines(general.titleblacklistwhitelist),
+        blacklisted: result === "blacklisted",
+        unavailable: false,
         fetchedAt: now
     };
     titleBlacklistCache.set(cacheKey, entry);
     return entry;
 }
 
-/**
- * whether a full page title (e.g. "File:foo.png") is blocked by the wiki's
- * title blacklist, unless it also matches the whitelist.
- */
 async function isTitleBlacklisted(wikiKey, title) {
-    const { blacklist, whitelist } = await fetchTitleBlacklist(wikiKey);
-    if (whitelist.some(regex => regex.test(title))) return false;
-    return blacklist.some(regex => regex.test(title));
+    const status = await checkTitleBlacklist(wikiKey, title);
+    return status.blacklisted;
 }
 
 async function performUpload(session, wikiConfig, wikiKey, file, pending) {
@@ -1754,7 +1735,7 @@ async function performUpload(session, wikiConfig, wikiKey, file, pending) {
     // description stays, so don't send it and don't imply it was updated.
     const isExistingPage = pending.existingFileInfo?.[wikiKey]?.[file.filename] !== undefined;
     if (!isExistingPage) {
-        form.append("text", pending.wikitextByWiki?.[wikiKey] || pending.wikitext);
+        form.append("text", pending.wikitextByWikiAndFile?.[wikiKey]?.[file.filename] || pending.wikitextByWiki?.[wikiKey] || pending.wikitext);
     }
     form.append("token", session.csrfToken);
     form.append("ignorewarnings", "1");
@@ -1811,8 +1792,8 @@ function getFilePageUrl(wikiConfig, filename) {
     return `${wikiConfig.articlePath}${encoded}`;
 }
 
-async function getWikiFileUrl(wikiKey, filename) {
-    const wikiConfig = getServerWiki(UPLOAD?.guildId, wikiKey);
+async function getWikiFileUrl(wikiKey, filename, wikiConfigOverride = null) {
+    const wikiConfig = wikiConfigOverride || getServerWiki(UPLOAD?.guildId, wikiKey);
     if (!wikiConfig) throw new UploadError(`Unknown wiki: ${wikiKey}`);
     const session = await getWikiSession(wikiKey, wikiConfig);
     const data = await apiGet(wikiConfig.apiEndpoint, {
@@ -1833,7 +1814,7 @@ async function getWikiFileUrl(wikiKey, filename) {
 // image modifications (sharp)
 
 async function applyModifications(file, modifications) {
-    if (!modifications.length || !isImageFile(file) || isSvgFile(file)) return file;
+    if (!modifications.length || !isModifiableFile(file)) return file;
     if (!sharp) throw new UploadError("Image modifications are unavailable because the sharp package is not installed.");
     let working = file.buffer;
     let pipeline = sharp(working, { animated: false });
@@ -1997,16 +1978,22 @@ async function sendUploadResults(interaction, pending, results) {
             }).catch(() => null);
         } else if (uniqueOk.length === 1) {
             const result = uniqueOk[0];
-            const wikiConfig = getServerWiki(UPLOAD?.guildId, result.wikiKey);
+            const wikiConfig = result.wikiConfig || getServerWiki(UPLOAD?.guildId, result.wikiKey);
             if (wikiConfig) {
                 try {
                     // resolve the direct file URL for the media gallery preview.
-                    const url = await getWikiFileUrl(result.wikiKey, result.filename);
+                    const url = await getWikiFileUrl(result.wikiKey, result.filename, wikiConfig);
                     const mime = (result.file && result.file.mime) || "";
                     const title = `File:${result.filename}`;
+                    const components = [header, buildFileContainer(url, mime, title, wikiConfig, interaction.guildId)];
+                    const failed = results.filter(entry => !entry.ok);
+                    if (failed.length > 0) {
+                        const names = failed.map(entry => `\`${entry.file.filename}\``).join(", ");
+                        components.push(new TextDisplayBuilder().setContent(`-# Failed to upload: ${names}`));
+                    }
                     message = await pending.loadingMessage.edit({
                         content: "",
-                        components: [header, buildFileContainer(url, mime, title, wikiConfig, interaction.guildId)],
+                        components,
                         flags: MessageFlags.IsComponentsV2,
                         allowedMentions: { parse: [], repliedUser: false }
                     }).catch(() => null);
@@ -2015,10 +2002,11 @@ async function sendUploadResults(interaction, pending, results) {
                 }
             }
         }
+    }
 
-        // if the loading message couldn't be edited (or nothing built),
-        // fall back to the ephemeral reply with the results summary.
-        if (!message) {
+    // if the loading message wasn't created, couldn't be edited, or nothing built,
+    // fall back to the ephemeral reply with the results summary.
+    if (!message) {
             const lines = ["## Upload results"];
             if (pending.modifications.length > 0) {
                 lines.push(`-# Applied: ${pending.modifications.map(v => MODIFICATION_LABELS.get(v) || v).join(", ")}`);
@@ -2046,7 +2034,6 @@ async function sendUploadResults(interaction, pending, results) {
                     allowedMentions: { parse: [], repliedUser: false }
                 }).catch(() => {});
             }
-        }
     }
 }
 

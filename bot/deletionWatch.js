@@ -397,12 +397,20 @@ function inlineHtmlToDiscord(html, baseUrl) {
 
 function pageUrl(title, suffix, wikiConfig) {
     // same title-to-url shape as the rest of the bot: articlePath already
-    // contains any /wiki/ segment.
+    // contains any /wiki/ segment or query template (e.g. /index.php?title=$1).
     const encoded = String(title)
         .split(":")
         .map(part => encodeURIComponent(part.replace(/ /g, "_")))
         .join(":");
-    return `${wikiConfig.articlePath}${encoded}${suffix || ""}`;
+    const template = String(wikiConfig.articlePath || "");
+    const base = template.includes("$1")
+        ? template.replace(/\$1/g, encoded)
+        : `${template}${encoded}`;
+    if (!suffix) return base;
+    const normalizedSuffix = suffix.startsWith("?") && base.includes("?")
+        ? `&${suffix.slice(1)}`
+        : suffix;
+    return `${base}${normalizedSuffix}`;
 }
 
 function displayTitle(title, ns) {
@@ -499,7 +507,11 @@ async function strikeDeletedCandidates(target, messages, currentMemberSet, clien
             // watcher points now.
             let channel = target;
             if (message.channelId && message.channelId !== target.id && client) {
-                channel = await client.channels.fetch(message.channelId).catch(() => target);
+                channel = await client.channels.fetch(message.channelId).catch(() => null);
+                if (!channel) {
+                    updated.push(message);
+                    continue;
+                }
             }
 
             const fetched = await channel.messages.fetch(message.id);
@@ -507,17 +519,19 @@ async function strikeDeletedCandidates(target, messages, currentMemberSet, clien
             message.channelId = channel.id;
 
             let content = fetched.content;
+            const struckNow = [];
+            let summaryFallback = false;
             for (const unit of pending) {
                 // idempotency: never double-wrap if a previous edit went through
                 // but the strike wasn't persisted to the state file.
                 if (content.includes(`||~~${unit.text}~~||`)) {
-                    unit.struck = true;
+                    struckNow.push(unit);
                     continue;
                 }
                 if (content.includes(unit.text)) {
                     content = content.replace(unit.text, `||~~${unit.text}~~||`);
                 }
-                unit.struck = true;
+                struckNow.push(unit);
             }
 
             // discord rejects edits whose content exceeds the 2000 char limit.
@@ -525,10 +539,15 @@ async function strikeDeletedCandidates(target, messages, currentMemberSet, clien
             // the whole message with a summary of the category instead.
             if (content.length > MAX_MESSAGE_LENGTH) {
                 content = buildRemainingSummary(currentMemberSet.size, wikiConfig, categoryTitle);
-                units.forEach(unit => { unit.struck = true; });
+                summaryFallback = true;
             }
 
             if (content !== fetched.content) await fetched.edit(content);
+            if (summaryFallback) {
+                units.forEach(unit => { unit.struck = true; });
+            } else {
+                struckNow.forEach(unit => { unit.struck = true; });
+            }
         } catch (err) {
             if (err.code === 10008) {
                 // the message is gone for good.
@@ -605,12 +624,13 @@ async function checkForNewCandidates(client, guildId = UPLOAD?.guildId) {
     const previousMembers = sameWiki ? state.members : null; // null = fresh deployment
     let trackedMessages = sameWiki ? state.messages : [];
 
-    const persist = (memberTitles, forumThreadId, messages) => {
+    const persist = (memberTitles, forumThreadId, messages, pendingAllDeleted = false) => {
         states[id] = {
             wikiKey: source,
             members: memberTitles,
             forumThreadId: forumThreadId || null,
-            messages: messages || []
+            messages: messages || [],
+            ...(pendingAllDeleted ? { pendingAllDeleted: true } : {})
         };
         saveStates(states);
     };
@@ -632,7 +652,7 @@ async function checkForNewCandidates(client, guildId = UPLOAD?.guildId) {
     );
 
     if (newMembers.length === 0) {
-        const wantsAllDeleted = members.length === 0 && previousMembers?.length > 0;
+        const wantsAllDeleted = members.length === 0 && (Boolean(state?.pendingAllDeleted) || previousMembers?.length > 0);
         // nothing to announce or strike: quiet check, just refresh member list.
         if (!wantsAllDeleted && !hasPendingStrike) {
             persist(titles, state?.forumThreadId, trackedMessages);
@@ -641,9 +661,10 @@ async function checkForNewCandidates(client, guildId = UPLOAD?.guildId) {
 
         const resolved = await resolveTarget(client, state, id);
         if (!resolved) {
-            persist(titles, state?.forumThreadId, trackedMessages);
+            persist(titles, state?.forumThreadId, trackedMessages, wantsAllDeleted);
             return;
         }
+        let allDeletedDelivered = !wantsAllDeleted;
         if (resolved.target?.isTextBased?.()) {
             trackedMessages = await strikeDeletedCandidates(resolved.target, trackedMessages, currentMemberSet, client, wikiConfig, categoryTitle);
             if (wantsAllDeleted) {
@@ -652,12 +673,13 @@ async function checkForNewCandidates(client, guildId = UPLOAD?.guildId) {
                         content: ALL_DELETED_MESSAGE,
                         allowedMentions: { parse: [] },
                     });
+                    allDeletedDelivered = true;
                 } catch (err) {
                     console.error("deletionWatch: failed to send all-deleted message:", err.message);
                 }
             }
         }
-        persist(titles, resolved.forumThreadId, trackedMessages);
+        persist(titles, resolved.forumThreadId, trackedMessages, wantsAllDeleted && !allDeletedDelivered);
         return;
     }
 

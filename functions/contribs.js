@@ -133,21 +133,27 @@ async function handleContribScoresRequest(request, { toggleContribScore, WIKIS, 
         : null;
     const wikiConfig = requestedWikiConfig || WIKIS[wikiKey];
 
+    if (isInteraction && !request.deferred && !request.replied) {
+        const ephemeral = request.options.getBoolean('ephemeral');
+        await request.deferReply(ephemeral ? { flags: MessageFlags.Ephemeral } : {});
+    }
+
+    const sendError = async (content) => {
+        if (isInteraction) return await request.editReply({ content });
+        return await request.reply({ content, flags: MessageFlags.Ephemeral });
+    };
+
     if (!wikiConfig) {
-       await request.reply({ content: 'Unknown wiki selection.', flags: MessageFlags.Ephemeral });
-       return;
+        await sendError('Unknown wiki selection.');
+        return;
     }
 
     if (!(await hasContributionScores(wikiConfig))) {
-        await request.reply({ content: 'Contribution scores are not available on this wiki (the ContributionScores extension is missing).', flags: MessageFlags.Ephemeral });
+        await sendError('Contribution scores are not available on this wiki (the ContributionScores extension is missing).');
         return;
     }
 
     try {
-        if (isInteraction) {
-            const ephemeral = request.options.getBoolean('ephemeral');
-            await request.deferReply(ephemeral ? { flags: MessageFlags.Ephemeral } : {});
-        }
         const result = await getContributionScores(wikiConfig, category, emoji);
         
         if (result.error) {

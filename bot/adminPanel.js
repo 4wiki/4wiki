@@ -71,6 +71,7 @@ const { syncGuildCommands, COMMAND_DESCRIPTIONS } = require("./commands.js");
 const { getVersion } = require("./version.js");
 const { getBotUserAgent } = require("./name.js");
 const { getWikiUserGroups } = require("../functions/user.js");
+const { fetch: safeFetch } = require("../functions/utils.js");
 
 const EDIT_PREFIX = "admin:edit:";
 const MODAL_PREFIX = "admin:modal:";
@@ -1281,7 +1282,7 @@ function buildModal(type, guild, { origin = "component" } = {}) {
             );
         }
         deletionLabels.push(
-            new LabelBuilder().setLabel("Deletion category").setDescription("Empty = Candidates for deletion · prefix and underscores optional").setTextInputComponent(
+            new LabelBuilder().setLabel("Deletion category").setDescription("Empty = Candidates for deletion").setTextInputComponent(
                 textInput({
                     id: "deletionCategory",
                     value: getServerConfig(guild.id).deletionCategory || "",
@@ -1569,8 +1570,17 @@ function buildModal(type, guild, { origin = "component" } = {}) {
         // remember exactly what was shown for this modal instance.
         const nonce = String(modal.data?.custom_id || "").split(":").pop();
         if (nonce) {
-            if (userGroupSnapshots.size > 200) userGroupSnapshots.delete(userGroupSnapshots.keys().next().value);
-            userGroupSnapshots.set(nonce, chunks.flat().map(group => group.value));
+            const now = Date.now();
+            for (const [k, v] of userGroupSnapshots) {
+                if (now - v.createdAt > 15 * 60 * 1000) userGroupSnapshots.delete(k);
+            }
+            while (userGroupSnapshots.size >= 500) {
+                userGroupSnapshots.delete(userGroupSnapshots.keys().next().value);
+            }
+            userGroupSnapshots.set(nonce, {
+                groups: chunks.flat().map(group => group.value),
+                createdAt: now
+            });
         }
         modal.setTitle("User lookup").addLabelComponents(labels);
     } else if (type === "permissions") {
@@ -1703,7 +1713,39 @@ async function syncGuildCommandsOrReport(guild) {
 
 // --- wiki config helpers (shared by the combined modal) ---
 
-function applyWikiMapValue(guildId, value, catalogue = getServerWikis(guildId)) {
+function getOptionalStringSelectValues(fields, customId) {
+    try {
+        return fields.getStringSelectValues(customId) || [];
+    } catch {
+        return [];
+    }
+}
+
+function normalizeArticlePath(rawPath) {
+    const trimmed = String(rawPath || "").trim().replace(/\$1$/, "");
+    if (!trimmed) return "";
+    if (trimmed.endsWith("/") || trimmed.includes("?") || trimmed.endsWith("=")) return trimmed;
+    return `${trimmed}/`;
+}
+
+function resolveWikiKeyInCatalogue(catalogue, value) {
+    if (!value) return null;
+    const input = String(value).trim();
+    if (catalogue[input]) return input;
+
+    const lower = input.toLowerCase();
+    const byName = Object.keys(catalogue).filter(key => String(catalogue[key].name || "").toLowerCase() === lower);
+    if (byName.length === 1) return byName[0];
+    if (byName.length > 1) {
+        const exact = byName.filter(key => catalogue[key].name === input);
+        return exact.length === 1 ? exact[0] : null;
+    }
+
+    return Object.keys(catalogue)
+        .find(key => String(catalogue[key].prefix || "").toLowerCase() === lower) || null;
+}
+
+function applyWikiMapValue(guildId, value, catalogue = getServerWikis(guildId), { dryRun = false } = {}) {
     const parsed = parseWikiMap(value);
     if (parsed.error) return { error: parsed.error };
     // the barebones example is ignored when submitted unchanged.
@@ -1712,12 +1754,19 @@ function applyWikiMapValue(guildId, value, catalogue = getServerWikis(guildId)) 
     const resolved = {};
     const unknown = [];
     for (const [channelId, rawKey] of Object.entries(parsed.map)) {
-        const key = resolveWikiKey(guildId, rawKey);
+        const key = resolveWikiKeyInCatalogue(catalogue, rawKey);
         if (!key) unknown.push(rawKey);
         else resolved[channelId] = key;
     }
     if (unknown.length > 0) {
         return { error: `Unknown wiki name(s): ${[...new Set(unknown)].map(key => `\`${key}\``).join(", ")}. Add them with Add wiki first.` };
+    }
+
+    if (dryRun) {
+        return {
+            resolved,
+            note: Object.keys(resolved).length > 0 ? "Wiki map saved." : "Wiki map cleared."
+        };
     }
 
     return setWikiMap(guildId, resolved)
@@ -1756,9 +1805,11 @@ async function discoverWikiEndpoints(baseUrl) {
 
     for (const apiPath of ["/api.php", "/w/api.php"]) {
         try {
-            const res = await fetch(`${root}${apiPath}?action=query&meta=siteinfo&siprop=general&format=json&formatversion=2`, {
+            const res = await safeFetch(`${root}${apiPath}?action=query&meta=siteinfo&siprop=general&format=json&formatversion=2`, {
                 headers: { "User-Agent": getBotUserAgent() },
-                signal: AbortSignal.timeout(5000)
+                signal: AbortSignal.timeout(5000),
+                validateDestination: true,
+                logLabel: "discoverWikiEndpoints"
             });
             if (!res.ok) continue;
             const general = (await res.json()).query?.general;
@@ -1774,7 +1825,9 @@ async function discoverWikiEndpoints(baseUrl) {
 
             let articlePath = String(general.articlepath || "/").replace(/\$1$/, "");
             if (!articlePath.startsWith("/")) articlePath = `/${articlePath}`;
-            if (!articlePath.endsWith("/")) articlePath += "/";
+            if (!articlePath.endsWith("/") && !articlePath.includes("?") && !articlePath.endsWith("=")) {
+                articlePath += "/";
+            }
 
             return {
                 baseUrl: server,
@@ -1788,7 +1841,7 @@ async function discoverWikiEndpoints(baseUrl) {
     return null;
 }
 
-async function applyNewWikis(guildId, raw, setDefault) {
+async function applyNewWikis(guildId, raw, setDefault, { dryRun = false } = {}) {
     // the editor is prefilled with the whole catalogue and capped by discord's
     // field length; an unchanged (possibly truncated) value must not be parsed.
     if (raw.trim() === formatWikiCatalogue(guildId).slice(0, 4000).trim()) return {};
@@ -1911,7 +1964,7 @@ async function applyNewWikis(guildId, raw, setDefault) {
         if (!isHttpUrl(apiEndpoint)) {
             return { error: `\`${name}\`: apiEndpoint must be an http(s) URL.` };
         }
-        if (!articlePath.endsWith("/")) articlePath += "/";
+        articlePath = normalizeArticlePath(articlePath);
         if (!isHttpUrl(articlePath)) {
             return { error: `\`${name}\`: articlePath must be an http(s) URL.` };
         }
@@ -1957,6 +2010,16 @@ async function applyNewWikis(guildId, raw, setDefault) {
     }
     if (setDefault && !requestedDefault && targetKeys.length > 0) requestedDefault = targetKeys[0];
     if (requestedDefault) patch.defaultWiki = requestedDefault;
+
+    if (dryRun) {
+        return {
+            note: `Saved ${targetKeys.length} wiki${targetKeys.length === 1 ? "" : "s"}.`,
+            changed: true,
+            patch,
+            addedCatalogue: customWikis,
+            requestedDefault
+        };
+    }
 
     // one write, so a failed batch leaves the wiki list unchanged.
     if (!setServerOverrides(guildId, patch)) {
@@ -2115,7 +2178,7 @@ async function handleAdminModal(interaction) {
     } else if (type === "talkwatcher") {
         const talkChannelId = interaction.fields.getTextInputValue("talkChannelId").trim();
         const talkInterval = Number(interaction.fields.getTextInputValue("talkIntervalMinutes"));
-        const talkWikis = interaction.fields.getStringSelectValues("talkWikis");
+        const talkWikis = getOptionalStringSelectValues(interaction.fields, "talkWikis");
         if (talkChannelId && !/^\d{17,20}$/.test(talkChannelId)) {
             errorMessage = "The channel ID must be a numeric Discord ID (channel, forum post or thread).";
         } else if (!(talkInterval > 0)) {
@@ -2150,12 +2213,7 @@ async function handleAdminModal(interaction) {
             guild: interaction.guild
         });
         const deletionInterval = Number(interaction.fields.getTextInputValue("deletionIntervalMinutes"));
-        let deletionWiki = null;
-        try {
-            deletionWiki = interaction.fields.getStringSelectValues("deletionWiki")[0] || null;
-        } catch {
-            // the wiki select is only shown when the server has wikis.
-        }
+        const deletionWiki = getOptionalStringSelectValues(interaction.fields, "deletionWiki")[0] || null;
         const deletionCategoryInput = interaction.fields.getTextInputValue("deletionCategory").trim();
         // stored canonical: "Category:" prefix and underscores, whichever way
         // it was typed (the prefix and underscores are both optional).
@@ -2495,9 +2553,12 @@ async function handleAdminModal(interaction) {
         }
     } else if (type === "userlookup") {
         // validate the selections against the options this modal actually showed.
-        const shown = userGroupSnapshots.get(nonce)
-            || getUserGroupOptions(guildId).map(group => group.value);
+        const snapshot = userGroupSnapshots.get(nonce);
         userGroupSnapshots.delete(nonce);
+        if (!snapshot || Date.now() - snapshot.createdAt > 15 * 60 * 1000) {
+            return replyError(interaction, "This form has expired. Please reopen User lookup from /panel.");
+        }
+        const shown = snapshot.groups;
 
         const selected = [];
         for (let index = 0; index < shown.length; index += MAX_CHECKBOX_OPTIONS) {
@@ -2562,8 +2623,7 @@ async function handleAdminModal(interaction) {
                     }
                     const baseUrl = String(wiki.baseUrl || "").trim().replace(/\/+$/, "");
                     const apiEndpoint = String(wiki.apiEndpoint || "").trim();
-                    let articlePath = String(wiki.articlePath || "").trim();
-                    if (articlePath && !articlePath.endsWith("/")) articlePath += "/";
+                    let articlePath = normalizeArticlePath(wiki.articlePath);
                     if (![baseUrl, apiEndpoint, articlePath].every(isHttpUrl)) {
                         errorMessage = `\`${key}\`: baseUrl, apiEndpoint and articlePath must be http(s) URLs.`;
                         break;
@@ -2643,43 +2703,99 @@ async function handleAdminModal(interaction) {
     } else if (type === "wikiconfig") {
         const notes = [];
         const errors = [];
+        const proposedCatalogue = { ...getServerWikis(guildId) };
+        let newWikisResult = null;
+        let removeValue = "";
 
-        // add and remove first, so the map/default can target the final list.
+        // validate all edits against the proposed final catalogue before
+        // persisting anything, so an error in any field leaves config untouched.
         const addValue = interaction.fields.getTextInputValue("wikiJson").trim();
         if (addValue && addValue !== ADD_WIKI_PREFILL) {
-            const result = await applyNewWikis(guildId, addValue, false);
-            if (result.error) errors.push(result.error);
-            if (result.note) notes.push(result.note);
-            if (result.changed) registrationChanged = true;
+            newWikisResult = await applyNewWikis(guildId, addValue, false, { dryRun: true });
+            if (newWikisResult.error) errors.push(newWikisResult.error);
+            else if (newWikisResult.addedCatalogue) {
+                Object.assign(proposedCatalogue, newWikisResult.addedCatalogue);
+            }
         }
 
-        const removeValue = interaction.fields.getTextInputValue("wikiKey").trim();
-        if (removeValue) {
-            const result = applyRemovedWikis(guildId, removeValue);
-            if (result.error) errors.push(result.error);
-            if (result.note) notes.push(result.note);
-            if (result.changed) registrationChanged = true;
+        removeValue = interaction.fields.getTextInputValue("wikiKey").trim();
+        if (removeValue && errors.length === 0) {
+            const keys = resolveWikiKeyInCatalogue(proposedCatalogue, removeValue)
+                ? [removeValue]
+                : [...new Set(removeValue.split(",").map(k => k.trim()).filter(Boolean))];
+            const alreadyRemoved = getRemovedWikiKeys(guildId);
+            const resolvedKeys = [...new Set(keys.map(k => resolveWikiKeyInCatalogue(proposedCatalogue, k) || k))];
+            const problems = [];
+            for (const key of resolvedKeys) {
+                if (alreadyRemoved.includes(key)) problems.push(`\`${key}\` is already removed`);
+                else if (!proposedCatalogue[key]) problems.push(`\`${key}\` does not exist`);
+            }
+            if (problems.length > 0) {
+                errors.push(`${problems.join("\n")}\n${formatWikiKeyList(guildId)}`);
+            } else {
+                for (const key of resolvedKeys) delete proposedCatalogue[key];
+            }
         }
 
-        const catalogue = getServerWikis(guildId);
-
-        const defaultKey = interaction.fields.getStringSelectValues("defaultWiki")[0];
-        if (defaultKey) {
-            if (!catalogue[defaultKey]) errors.push(`Cannot set \`${defaultKey}\` as default: it is not available.`);
-            else if (setServerOverrides(guildId, { defaultWiki: defaultKey })) notes.push(`Default wiki set to \`${defaultKey}\`.`);
-            else errors.push("Could not save the default wiki.");
+        const currentDefault = getDefaultWikiKey(guildId);
+        const defaultKey = getOptionalStringSelectValues(interaction.fields, "defaultWiki")[0];
+        let nextDefaultWiki = null;
+        if (newWikisResult?.requestedDefault && (!defaultKey || defaultKey === currentDefault)) {
+            if (!proposedCatalogue[newWikisResult.requestedDefault]) {
+                errors.push(`Cannot set \`${newWikisResult.requestedDefault}\` as default: it is not available.`);
+            } else {
+                nextDefaultWiki = newWikisResult.requestedDefault;
+            }
+        } else if (defaultKey) {
+            if (!proposedCatalogue[defaultKey]) {
+                errors.push(`Cannot set \`${defaultKey}\` as default: it is not available.`);
+            } else {
+                nextDefaultWiki = defaultKey;
+            }
         }
 
         const mapValue = interaction.fields.getTextInputValue("wikiMap").trim();
-        // only write when it changed; an emptied field clears the override.
-        if (mapValue !== formatWikiMap(getServerWikiMap(guildId), guildId).trim()) {
-            const result = applyWikiMapValue(guildId, mapValue, catalogue);
-            if (result.error) errors.push(result.error);
-            if (result.note) notes.push(result.note);
+        const mapChanged = mapValue !== formatWikiMap(getServerWikiMap(guildId), guildId).trim();
+        let validatedMap = null;
+        if (mapChanged) {
+            validatedMap = applyWikiMapValue(guildId, mapValue, proposedCatalogue, { dryRun: true });
+            if (validatedMap.error) errors.push(validatedMap.error);
         }
 
-        if (errors.length > 0) errorMessage = errors.join("\n");
-        else successNote = notes.join(" ") || "Wiki configuration saved.";
+        if (errors.length > 0) {
+            errorMessage = errors.join("\n");
+        } else {
+            if (newWikisResult?.changed && newWikisResult.patch) {
+                if (setServerOverrides(guildId, newWikisResult.patch)) {
+                    notes.push(newWikisResult.note);
+                    registrationChanged = true;
+                } else {
+                    errors.push("Could not save your settings. Please try again later.");
+                }
+            }
+            if (removeValue && errors.length === 0) {
+                const result = applyRemovedWikis(guildId, removeValue);
+                if (result.error) errors.push(result.error);
+                if (result.note) notes.push(result.note);
+                if (result.changed) registrationChanged = true;
+            }
+            if (nextDefaultWiki && errors.length === 0) {
+                if (setServerOverrides(guildId, { defaultWiki: nextDefaultWiki })) {
+                    notes.push(`Default wiki set to \`${nextDefaultWiki}\`.`);
+                } else {
+                    errors.push("Could not save the default wiki.");
+                }
+            }
+            if (validatedMap?.resolved !== undefined && errors.length === 0) {
+                if (setWikiMap(guildId, validatedMap.resolved)) {
+                    if (validatedMap.note) notes.push(validatedMap.note);
+                } else {
+                    errors.push("Could not save your settings. Please try again later.");
+                }
+            }
+            if (errors.length > 0) errorMessage = errors.join("\n");
+            else successNote = notes.join(" ") || "Wiki configuration saved.";
+        }
     } else if (type === "export") {
         const selected = interaction.fields.getCheckboxGroup("exportSections");
         const saved = getSavedConfig(guildId);
@@ -2694,11 +2810,19 @@ async function handleAdminModal(interaction) {
         }
         const code = exportConfig(filtered);
         if (fromCommand) {
-            return interaction.reply({ content: `\`\`\`\n${code}\n\`\`\``, flags: MessageFlags.Ephemeral }).catch(() => {});
+            const body = `\`\`\`\n${code}\n\`\`\``;
+            const payload = body.length <= 2000
+                ? { content: body, flags: MessageFlags.Ephemeral }
+                : {
+                    content: "The configuration code is too long for a message, so it is attached.",
+                    files: [{ attachment: Buffer.from(code, "utf8"), name: "config-export.txt" }],
+                    flags: MessageFlags.Ephemeral
+                };
+            return interaction.reply(payload).catch(error => console.warn("Failed to send the config export:", error.message));
         }
         return interaction.editReply({ components: [buildExportView(interaction.guild, code)] }).catch(() => {});
     } else if (type === "defaultwiki") {
-        const key = interaction.fields.getStringSelectValues("defaultWiki")[0];
+        const key = getOptionalStringSelectValues(interaction.fields, "defaultWiki")[0];
         saveOk = Boolean(key) && setServerOverrides(guildId, { defaultWiki: key });
     } else if (type === "wikimap") {
         const parsed = parseWikiMap(interaction.fields.getTextInputValue("wikiMap"));
