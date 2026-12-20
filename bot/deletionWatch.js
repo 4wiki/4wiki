@@ -198,12 +198,20 @@ function isSameSource(state, source) {
     if (!state?.wikiKey) return false;
     const key = String(state.wikiKey);
     if (key === source) return true;
+    const separator = source.indexOf("|");
+    if (separator === -1) return false;
+    const sourceApi = source.slice(0, separator);
+    const sourceCategory = source.slice(separator + 1);
+    // spaces and underscores are the same title to mediawiki, and the prefix is
+    // optional, so states saved before the category form changed still match.
+    const sameCategory = (title) => normalizeCategoryTitle(title) === normalizeCategoryTitle(sourceCategory);
+    if (key.includes("|")) {
+        const keySeparator = key.indexOf("|");
+        return key.slice(0, keySeparator) === sourceApi && sameCategory(key.slice(keySeparator + 1));
+    }
     // legacy files stored just the api endpoint: the category was fixed to the
     // default back then, so they only match that one.
-    if (key.includes("|")) return false;
-    const separator = source.indexOf("|");
-    if (separator === -1 || source.slice(0, separator) !== key) return false;
-    return source.slice(separator + 1) === normalizeCategoryTitle(undefined);
+    return key === sourceApi && sameCategory(undefined);
 }
 
 // --- forum post ---
