@@ -1,6 +1,6 @@
 // Nitter RSS backend: reads {base_url}/{handle}/rss (no login, no official API).
 import { createFetch } from "../http.js";
-import { FetchError } from "./base.js";
+import { FetchError, selectRecentTweets } from "./base.js";
 
 export const DEFAULT_NITTER_BASE = "https://nitter.net";
 
@@ -122,17 +122,13 @@ export class NitterFetcher {
       );
     }
 
-    let tweets = parseRss(xml).map(itemToTweet).filter(Boolean);
+    const tweets = parseRss(xml).map(itemToTweet).filter(Boolean);
     if (!tweets.length) {
       throw new FetchError(
         `nitter returned no tweets for @${handle} (instance may be blocked)`,
       );
     }
-    if (sinceId && sinceId !== "0") {
-      tweets = tweets.filter((t) => Number(t.tweet_id) > Number(sinceId));
-    }
-    tweets.sort((a, b) => Number(a.tweet_id) - Number(b.tweet_id));
-    return tweets.slice(0, limit);
+    return selectRecentTweets(tweets, { sinceId, limit });
   }
 
   // Nitter status pages are brittle to parse; return null so the chain falls

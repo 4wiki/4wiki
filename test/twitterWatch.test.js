@@ -232,3 +232,73 @@ test("getTwitterWatchConfig returns defaults when guild has no overrides", () =>
     assert.deepEqual(cfg.handles, []);
     assert.deepEqual(cfg.channelIds, []);
 });
+
+test("NitterFetcher.fetchUserTimeline keeps the most recent limit tweets and compares 64-bit IDs accurately", async () => {
+    const { NitterFetcher } = await import("../functions/eyestalk/index.js");
+    const rssXml = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <channel>
+    <item>
+      <title>Newest 2026 post B</title>
+      <dc:creator>@twostacking</dc:creator>
+      <description><![CDATA[<p>Newest 2026 post B</p>]]></description>
+      <pubDate>Sun, 20 Dec 2026 00:59:36 GMT</pubDate>
+      <guid isPermaLink="false">2134453629549691186</guid>
+      <link>https://nitter.netbub.com/twostacking/status/2134453629549691186#m</link>
+    </item>
+    <item>
+      <title>Newest 2026 post A</title>
+      <dc:creator>@twostacking</dc:creator>
+      <description><![CDATA[<p>Newest 2026 post A</p>]]></description>
+      <pubDate>Sun, 20 Dec 2026 00:58:00 GMT</pubDate>
+      <guid isPermaLink="false">2134453629549691185</guid>
+      <link>https://nitter.netbub.com/twostacking/status/2134453629549691185#m</link>
+    </item>
+    <item>
+      <title>Old 2023 post 2</title>
+      <dc:creator>@twostacking</dc:creator>
+      <description><![CDATA[<p>Old 2023 post 2</p>]]></description>
+      <pubDate>Tue, 10 Oct 2023 12:00:00 GMT</pubDate>
+      <guid isPermaLink="false">1711713100000000000</guid>
+      <link>https://nitter.netbub.com/twostacking/status/1711713100000000000#m</link>
+    </item>
+    <item>
+      <title>Old 2023 post 1</title>
+      <dc:creator>@twostacking</dc:creator>
+      <description><![CDATA[<p>Old 2023 post 1</p>]]></description>
+      <pubDate>Mon, 09 Oct 2023 12:00:00 GMT</pubDate>
+      <guid isPermaLink="false">1711350700000000000</guid>
+      <link>https://nitter.netbub.com/twostacking/status/1711350700000000000#m</link>
+    </item>
+  </channel>
+</rss>`;
+
+    const fetcher = new NitterFetcher({ baseUrl: "https://nitter.netbub.com" });
+    fetcher.fetch = async () => ({
+        ok: true,
+        status: 200,
+        async text() {
+            return rssXml;
+        }
+    });
+
+    const recent = await fetcher.fetchUserTimeline({
+        targetHandle: "twostacking",
+        sinceId: null,
+        limit: 2
+    });
+    assert.deepEqual(
+        recent.map((t) => t.tweet_id),
+        ["2134453629549691185", "2134453629549691186"]
+    );
+
+    const since = await fetcher.fetchUserTimeline({
+        targetHandle: "twostacking",
+        sinceId: "2134453629549691185",
+        limit: 2
+    });
+    assert.deepEqual(
+        since.map((t) => t.tweet_id),
+        ["2134453629549691186"]
+    );
+});

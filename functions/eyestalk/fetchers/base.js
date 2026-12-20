@@ -2,6 +2,21 @@
 
 export class FetchError extends Error {}
 
+export function compareTweetIds(a, b) {
+  const idA = BigInt(/^\d+$/.test(String(a ?? "")) ? String(a) : "0");
+  const idB = BigInt(/^\d+$/.test(String(b ?? "")) ? String(b) : "0");
+  return idA < idB ? -1 : idA > idB ? 1 : 0;
+}
+
+export function selectRecentTweets(tweets, { sinceId = null, limit = 20 } = {}) {
+  let out = [...tweets];
+  if (sinceId && sinceId !== "0") {
+    out = out.filter((t) => compareTweetIds(t.tweet_id, sinceId) > 0);
+  }
+  out.sort((a, b) => compareTweetIds(a.tweet_id, b.tweet_id));
+  return limit > 0 ? out.slice(-limit) : [];
+}
+
 export class FetcherChain {
   constructor(fetchers, { stickyFailThreshold = 3, cooldownMs = 600_000 } = {}) {
     this.fetchers = fetchers;
