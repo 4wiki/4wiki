@@ -1,6 +1,6 @@
 // Discord message builder: one "new tweet" line plus regular media attachments.
 export const MAX_CONTENT_CHARS = 2000; // Discord message content limit
-export const EMBED_HOST = "fxtwitter.com"; // mirror that lets Discord render the tweet embed
+export const EMBED_HOST = "fixupx.com"; // mirror that lets Discord render the tweet embed
 
 const TWITTER_HOSTS = new Set([
   "x.com",
@@ -26,7 +26,7 @@ export function tweetEmbedUrl(url) {
 export function buildMessageContent(tweet) {
   const handle = (tweet.author_handle ?? "").replace(/^@+/, "");
   return (
-    `New [tweet](${tweetEmbedUrl(tweet.url)}) ` +
+    `New **[tweet](${tweetEmbedUrl(tweet.url)})** ` +
     `from [@${handle}](<https://x.com/${handle}>) ⤵`
   );
 }
