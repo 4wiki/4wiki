@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 
 const { migrateSavedConfig } = require("../functions/serverConfig.js");
-const { exportConfig, importConfig } = require("../functions/configTransfer.js");
+const { exportConfig, importConfig, sanitizeConfig } = require("../functions/configTransfer.js");
 const { normalizeGame, getVisitMilestone, formatVisitMilestone } = require("../functions/tracker.js");
 const { formatInlineCode, formatMarkdownLink } = require("../functions/utils.js");
 const {
@@ -65,6 +65,27 @@ test("legacy universe entries are migrated in the tracker and the event tracker"
 
     // running again changes nothing.
     assert.equal(migrateSavedConfig(config), false);
+});
+
+test("legacy interwiki user grants are purged from saved config", () => {
+    const config = {
+        [GUILD]: {
+            interwikiRoles: [CHANNEL_A],
+            interwikiUsers: [CHANNEL_B]
+        }
+    };
+
+    assert.equal(migrateSavedConfig(config), true);
+    assert.deepEqual(config[GUILD].interwikiRoles, [CHANNEL_A]);
+    assert.equal(config[GUILD].interwikiUsers, undefined);
+    // running again changes nothing.
+    assert.equal(migrateSavedConfig(config), false);
+});
+
+test("interwiki user grants are dropped from imported codes", () => {
+    const sanitized = sanitizeConfig({ interwikiRoles: [CHANNEL_A], interwikiUsers: [CHANNEL_B] });
+    assert.deepEqual(sanitized.interwikiRoles, [CHANNEL_A]);
+    assert.equal(sanitized.interwikiUsers, undefined);
 });
 
 test("export and import keep every tracker setting", () => {

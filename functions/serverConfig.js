@@ -433,6 +433,8 @@ function restoreServerConfig(guildId) {
             const latest = files[files.length - 1];
             const parsed = JSON.parse(fs.readFileSync(path.join(archiveDir, latest), "utf8"));
             if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+            // old archives may still hold settings that no longer exist.
+            delete parsed.interwikiUsers;
             current[id] = parsed;
             persist(current);
             saved = current;
@@ -679,16 +681,9 @@ function getUserLookupConfig(guildId) {
     };
 }
 
-// who may use interwiki links. empty role/user lists = everyone.
+// who may use interwiki links. an empty role list = everyone.
 function getInterwikiRoles(guildId) {
     const list = getServerConfig(guildId).interwikiRoles;
-    return Array.isArray(list) ? list.filter(id => typeof id === "string") : [];
-}
-
-// legacy user grants: the panel no longer edits them, but saved or imported
-// values keep working so removing the field doesn't revoke anyone's access.
-function getInterwikiUsers(guildId) {
-    const list = getServerConfig(guildId).interwikiUsers;
     return Array.isArray(list) ? list.filter(id => typeof id === "string") : [];
 }
 
@@ -1079,6 +1074,11 @@ function migrateSavedConfig(config) {
     let changed = false;
     for (const [id, entry] of Object.entries(config)) {
         if (!entry || typeof entry !== "object") continue;
+        // the interwiki user select is gone: purge its saved grants.
+        if (entry.interwikiUsers !== undefined) {
+            delete entry.interwikiUsers;
+            changed = true;
+        }
         const custom = entry.customWikis && typeof entry.customWikis === "object" ? entry.customWikis : {};
         // effective catalogue for this server, including inherited entries.
         const catalogue = {
@@ -1203,7 +1203,6 @@ module.exports = {
     getWatcherChannel,
     getUserLookupConfig,
     getInterwikiRoles,
-    getInterwikiUsers,
     getUploadConfig,
     getTrackerConfig,
     getTrackerDistributions,
