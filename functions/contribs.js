@@ -154,15 +154,19 @@ async function handleContribScoresRequest(request, { toggleContribScore, WIKIS, 
             if (isInteraction) return await request.editReply({ content: result.error });
             return await request.reply({ content: result.error });
         } else {
-            const container = buildPageEmbed(result.title, result.result, null, wikiConfig, null, null, request.guildId, request.client);
-            // a button-only embed returns just the action row.
+            const container = buildPageEmbed(result.title, result.result, null, wikiConfig, null, null, request.guildId);
+            // the help button shares the row with the "View list" link button.
+            const helpButton = new ButtonBuilder()
+                .setCustomId("contribs:help")
+                .setLabel("What does this mean?")
+                .setStyle(ButtonStyle.Secondary);
             if (typeof container.addActionRowComponents === "function") {
-                container.addActionRowComponents(new ActionRowBuilder().addComponents(
-                    new ButtonBuilder()
-                        .setCustomId("contribs:help")
-                        .setLabel("What does this mean?")
-                        .setStyle(ButtonStyle.Secondary)
-                ));
+                const row = (container.components || []).find(component => typeof component?.addComponents === "function");
+                if (row) row.addComponents(helpButton);
+                else container.addActionRowComponents(new ActionRowBuilder().addComponents(helpButton));
+            } else if (typeof container.addComponents === "function") {
+                // a button-only embed is just the action row.
+                container.addComponents(helpButton);
             }
             const payload = {
                 components: [container],

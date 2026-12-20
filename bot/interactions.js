@@ -457,33 +457,6 @@ function isInvalidEmojiError(error) {
     return error?.code === 50035 && text.includes("COMPONENT_INVALID_EMOJI");
 }
 
-// a wiki emoji may be a unicode emoji or a custom emoji id. text can only show
-// a custom emoji when its name is known (buttons accept just the id), so an
-// unresolvable one is simply left out.
-function formatWikiEmoji(emoji, client = null) {
-    if (!emoji) return "";
-    if (typeof emoji === "object") {
-        const id = emoji.id ? String(emoji.id) : "";
-        const name = emoji.name ? String(emoji.name) : "";
-        if (id && name) return `<${emoji.animated ? "a" : ""}:${name}:${id}>`;
-        return name || "";
-    }
-    const value = String(emoji).trim();
-    if (!value) return "";
-    if (!/^\d{17,20}$/.test(value)) return value;
-    const found = client?.emojis?.cache?.get?.(value)
-        || client?.application?.emojis?.cache?.get?.(value);
-    return found?.name ? `<${found.animated ? "a" : ""}:${found.name}:${value}>` : "";
-}
-
-// "-# <emoji> Wiki name", the source line above a page embed's content.
-function buildWikiSourceLine(wikiConfig, client = null) {
-    const name = String(wikiConfig?.name || "").trim();
-    if (!name) return "";
-    const emoji = formatWikiEmoji(wikiConfig?.emoji, client);
-    return `-# ${emoji ? `${emoji} ` : ""}${name}`;
-}
-
 // converts builders to raw component json with every emoji removed.
 function withoutEmojis(components) {
     const walk = node => {
@@ -499,7 +472,7 @@ function withoutEmojis(components) {
     );
 }
 
-function buildPageEmbed(title, content, imageUrl, wikiConfig, gallery = null, buttonEmoji = null, guildId = null, client = null) {
+function buildPageEmbed(title, content, imageUrl, wikiConfig, gallery = null, buttonEmoji = null, guildId = null) {
     const container = newContainer(guildId);
 
     const hasContent = content && content !== "No content available.";
@@ -511,11 +484,6 @@ function buildPageEmbed(title, content, imageUrl, wikiConfig, gallery = null, bu
     const isOnlyGalleryHeader = hasContent && content.trim() === "## Gallery";
     const shouldShowTextSection = hasContent && !(isOnlyGalleryHeader && hasGallery);
 
-    // the source line goes above the content, so a page always says which
-    // wiki it came from.
-    const sourceLine = buildWikiSourceLine(wikiConfig, client);
-    const textContent = sourceLine ? `${sourceLine}\n${content}` : content;
-
     const showEmbed = shouldShowTextSection || hasGallery;
     let hasBody = false;
 
@@ -525,11 +493,11 @@ function buildPageEmbed(title, content, imageUrl, wikiConfig, gallery = null, bu
         if (shouldShowTextSection) {
             const hasImage = !hasGallery && typeof imageUrl === "string" && imageUrl.trim() !== "";
             if (hasImage) {
-                mainSection.addTextDisplayComponents([new TextDisplayBuilder().setContent(textContent)]);
+                mainSection.addTextDisplayComponents([new TextDisplayBuilder().setContent(content)]);
                 mainSection.setThumbnailAccessory(thumbnail => thumbnail.setURL(imageUrl));
                 container.addSectionComponents(mainSection);
             } else {
-                container.addTextDisplayComponents(new TextDisplayBuilder().setContent(textContent));
+                container.addTextDisplayComponents(new TextDisplayBuilder().setContent(content));
             }
             hasBody = true;
         }
@@ -1065,7 +1033,7 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
 
             const image = await resolvePageImage(imageUrl, imageSvgUrl);
             const embedContent = truncateContentToParagraphs(content).replace(/\\n/g, "\n");
-            const container = buildPageEmbed(displayTitle, embedContent, image.url, wikiConfig, gallery, buttonEmoji, messageOrInteraction.guildId, messageOrInteraction.client);
+            const container = buildPageEmbed(displayTitle, embedContent, image.url, wikiConfig, gallery, buttonEmoji, messageOrInteraction.guildId);
 
             return await smartReply({
                 content: "",

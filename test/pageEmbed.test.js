@@ -20,35 +20,7 @@ function textContents(node, found = []) {
     return found;
 }
 
-test("page embeds prepend the wiki name as a subtext line", () => {
+test("page embeds show the content without a wiki source line", () => {
     const embed = buildPageEmbed("Fisch", "## Fisch\nA fish.", null, WIKI);
-    assert.deepEqual(textContents(embed.toJSON()), ["-# Fischipedia\n## Fisch\nA fish."]);
-});
-
-test("the wiki emoji is included when it is a unicode emoji", () => {
-    const embed = buildPageEmbed("Fisch", "## Fisch", null, { ...WIKI, emoji: "🎣" });
-    assert.deepEqual(textContents(embed.toJSON()), ["-# 🎣 Fischipedia\n## Fisch"]);
-});
-
-test("custom wiki emojis are resolved for the section builder text", () => {
-    const client = {
-        emojis: { cache: new Map([["123456789012345678", { name: "fisch", animated: true }]]) }
-    };
-    const embed = buildPageEmbed(
-        "Fisch",
-        "## Fisch\nA fish.",
-        "https://example.com/fisch.png",
-        { ...WIKI, emoji: "123456789012345678" },
-        null,
-        null,
-        null,
-        client
-    );
-    assert.deepEqual(textContents(embed.toJSON()), ["-# <a:fisch:123456789012345678> Fischipedia\n## Fisch\nA fish."]);
-});
-
-test("an emoji that cannot be shown in text is left out", () => {
-    // a custom emoji id without a client (or a cached emoji) has no name.
-    const embed = buildPageEmbed("Fisch", "## Fisch", null, { ...WIKI, emoji: "123456789012345678" });
-    assert.deepEqual(textContents(embed.toJSON()), ["-# Fischipedia\n## Fisch"]);
+    assert.deepEqual(textContents(embed.toJSON()), ["## Fisch\nA fish."]);
 });
