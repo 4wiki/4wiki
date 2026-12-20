@@ -76,9 +76,13 @@ client.once("ready", async () => {
     startStatusRotation(client);
 
     // bring back archived settings before anything reads the configuration.
+    const failedRestoreGuildIds = new Set();
     for (const guild of client.guilds.cache.values()) {
-        if (restoreServerConfig(guild.id)) {
+        const result = restoreServerConfig(guild.id, { detailed: true });
+        if (result.restored) {
             console.log(`Restored archived settings for ${guild.name || guild.id}.`);
+        } else if (result.status === "failed") {
+            failedRestoreGuildIds.add(guild.id);
         }
     }
 
@@ -87,6 +91,7 @@ client.once("ready", async () => {
     // profile itself isn't re-applied on startup: discord already keeps it,
     // and re-uploading avatars hits the avatar rate limit.
     for (const guild of client.guilds.cache.values()) {
+        if (failedRestoreGuildIds.has(guild.id)) continue;
         captureServerProfile(guild);
     }
 

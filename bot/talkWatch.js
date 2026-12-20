@@ -84,17 +84,54 @@ function getTalkChannelId() {
 // { webhookId, forumThreadId, processedIds: string[], lastCheck: ISO timestamp }
 // `fresh` is runtime-only (it's not saved): true when there's no usable state
 // file yet, meaning the watcher should limit its first check to a short window.
+function getReplayWindowStartMs(state) {
+    const lastCheckMs = Date.parse(state?.lastCheck);
+    return Number.isFinite(lastCheckMs) ? lastCheckMs - OVERLAP_MS : null;
+}
+
+// keeps every delivered ID whose topic is still within the replay window so a
+// held checkpoint can never cause successful deliveries to be replayed.
+function pruneProcessedIds(state, windowStartMs = getReplayWindowStartMs(state)) {
+    const ids = Array.isArray(state?.processedIds) ? [...new Set(state.processedIds.map(String))] : [];
+    const timestamps = state?.processedTimestamps && typeof state.processedTimestamps === "object"
+        ? { ...state.processedTimestamps }
+        : {};
+
+    const inWindow = [];
+    const outsideWindow = [];
+    for (const id of ids) {
+        const ts = Number(timestamps[id]);
+        if (Number.isFinite(windowStartMs) && Number.isFinite(ts) && ts >= windowStartMs) {
+            inWindow.push(id);
+        } else {
+            outsideWindow.push(id);
+        }
+    }
+
+    const keptOutside = outsideWindow.slice(-MAX_PROCESSED_IDS);
+    const keptSet = new Set([...keptOutside, ...inWindow]);
+    state.processedIds = ids.filter(id => keptSet.has(id));
+    for (const key of Object.keys(timestamps)) {
+        if (!keptSet.has(key)) delete timestamps[key];
+    }
+    state.processedTimestamps = timestamps;
+    return state;
+}
+
 function loadState() {
     try {
         const parsed = JSON.parse(fs.readFileSync(STATE_FILE, "utf8"));
         const fresh = !(parsed && typeof parsed === "object"
             && (typeof parsed.lastCheck === "string" || Array.isArray(parsed.processedIds)));
-        return {
+        const loaded = {
             webhookId: parsed?.webhookId ? String(parsed.webhookId) : null,
             forumThreadId: parsed?.forumThreadId ? String(parsed.forumThreadId) : null,
             processedIds: Array.isArray(parsed?.processedIds)
-                ? parsed.processedIds.map(String).slice(-MAX_PROCESSED_IDS)
+                ? parsed.processedIds.map(String)
                 : [],
+            processedTimestamps: parsed?.processedTimestamps && typeof parsed.processedTimestamps === "object" && !Array.isArray(parsed.processedTimestamps)
+                ? Object.fromEntries(Object.entries(parsed.processedTimestamps).map(([k, v]) => [String(k), Number(v)]).filter(([, v]) => Number.isFinite(v)))
+                : {},
             // wikiKey -> api endpoint its processed ids were recorded for.
             endpoints: parsed?.endpoints && typeof parsed.endpoints === "object" && !Array.isArray(parsed.endpoints)
                 ? Object.fromEntries(Object.entries(parsed.endpoints).map(([key, value]) => [String(key), String(value)]))
@@ -102,11 +139,12 @@ function loadState() {
             lastCheck: typeof parsed?.lastCheck === "string" ? parsed.lastCheck : null,
             fresh,
         };
+        return pruneProcessedIds(loaded);
     } catch (err) {
         if (err.code !== "ENOENT") {
             console.warn("talkWatch: failed to read state file, starting fresh:", err.message);
         }
-        return { webhookId: null, forumThreadId: null, processedIds: [], endpoints: {}, lastCheck: null, fresh: true };
+        return { webhookId: null, forumThreadId: null, processedIds: [], processedTimestamps: {}, endpoints: {}, lastCheck: null, fresh: true };
     }
 }
 
@@ -918,8 +956,12 @@ async function checkForNewTopics(client) {
 
                     // the source endpoint is part of the id: the same rcid on
                     // another wiki is a different change.
-                    state.processedIds.push(`${wikiConfig.apiEndpoint}|${change.rcid}`);
-                    state.processedIds = state.processedIds.slice(-MAX_PROCESSED_IDS);
+                    const processedId = `${wikiConfig.apiEndpoint}|${change.rcid}`;
+                    const changeMs = Date.parse(change.timestamp);
+                    state.processedIds.push(processedId);
+                    state.processedTimestamps = state.processedTimestamps || {};
+                    state.processedTimestamps[processedId] = Number.isFinite(changeMs) ? changeMs : Date.now();
+                    pruneProcessedIds(state, sinceMs);
                     saveState(state);
                 } catch (err) {
                     // leave the change unprocessed so the next check can retry it.
@@ -935,6 +977,9 @@ async function checkForNewTopics(client) {
     if (!hadFailure && !deliveryFailed) {
         state.lastCheck = scanStartedAt;
         freshScanStartMs = null;
+        pruneProcessedIds(state);
+    } else {
+        pruneProcessedIds(state, sinceMs);
     }
     saveState(state);
 }

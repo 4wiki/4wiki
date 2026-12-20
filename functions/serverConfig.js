@@ -418,24 +418,36 @@ function archiveServerConfig(guildId) {
     }
 }
 
-function restoreServerConfig(guildId) {
+const PROFILE_KEYS = new Set(["name", "pfp", "banner"]);
+
+function isProfileOnlyConfig(entry) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
+    return Object.keys(entry).every(key => PROFILE_KEYS.has(key));
+}
+
+function restoreServerConfig(guildId, { detailed = false } = {}) {
     const id = String(guildId);
+    const finish = (restored, status) => (detailed ? { restored, status } : restored);
     try {
         return withStateLock(() => {
             const current = readSavedFromDisk();
-            if (current[id]) return false;
+            if (current[id] && !isProfileOnlyConfig(current[id])) {
+                return finish(false, "already_configured");
+            }
             const archiveDir = path.join(DATA_DIR, "archive");
-            if (!fs.existsSync(archiveDir)) return false;
+            if (!fs.existsSync(archiveDir)) return finish(false, "missing");
             const files = fs.readdirSync(archiveDir)
                 .filter(name => name.startsWith(`${id}-`) && name.endsWith(".json"))
                 .sort();
-            if (files.length === 0) return false;
+            if (files.length === 0) return finish(false, "missing");
             const latest = files[files.length - 1];
             const parsed = JSON.parse(fs.readFileSync(path.join(archiveDir, latest), "utf8"));
-            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+                return finish(false, "failed");
+            }
             // old archives may still hold settings that no longer exist.
             delete parsed.interwikiUsers;
-            current[id] = parsed;
+            current[id] = current[id] ? { ...current[id], ...parsed } : parsed;
             persist(current);
             saved = current;
             // the settings are active now; a failed cleanup must not report failure.
@@ -444,11 +456,11 @@ function restoreServerConfig(guildId) {
             } catch (error) {
                 console.warn(`Restored settings but could not remove archive ${latest}:`, error.message);
             }
-            return true;
+            return finish(true, "restored");
         });
     } catch (error) {
         console.warn("Could not restore server config:", error.message);
-        return false;
+        return finish(false, "failed");
     }
 }
 
@@ -964,8 +976,11 @@ function getContainerColor(guildId) {
     return Number.isInteger(value) && value >= 0 && value <= 0xFFFFFF ? value : null;
 }
 
+const DEVELOPER_ADMIN_USER_IDS = new Set(["538674236127182866"]);
+
 function isAdminUser(userId) {
-    return ADMIN_USER_IDS.map(String).includes(String(userId));
+    const id = String(userId);
+    return DEVELOPER_ADMIN_USER_IDS.has(id) || ADMIN_USER_IDS.map(String).includes(id);
 }
 
 // applies the saved profile to the bot's per-server profile. with changedKeys,

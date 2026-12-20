@@ -1,5 +1,7 @@
 let fetchInstance;
 const dns = require("dns");
+const http = require("http");
+const https = require("https");
 const net = require("net");
 
 // address ranges a wiki/media URL must never reach on the bot's network.
@@ -49,7 +51,7 @@ async function assertPublicDestination(rawUrl) {
     const host = url.hostname.replace(/^\[|\]$/g, "");
     if (net.isIP(host)) {
         if (isPrivateAddress(host)) throw new Error("Refusing to fetch a private network address.");
-        return;
+        return { url, addresses: [{ address: host, family: net.isIP(host) }] };
     }
     const lower = host.toLowerCase();
     if (!lower || lower === "localhost" || lower.endsWith(".localhost") || lower.endsWith(".local") || lower.endsWith(".internal")) {
@@ -60,18 +62,44 @@ async function assertPublicDestination(rawUrl) {
     if (addresses.length === 0 || addresses.some(entry => isPrivateAddress(entry.address))) {
         throw new Error(`Refusing to fetch ${host}: it resolves to a private address.`);
     }
+    return { url, addresses };
+}
+
+function createPinnedAgent(protocol, addresses) {
+    const AgentClass = protocol === "https:" ? https.Agent : http.Agent;
+    const lookup = (_hostname, options, callback) => {
+        if (typeof options === "function") {
+            callback = options;
+            options = {};
+        }
+        if (options?.all) {
+            return callback(null, addresses);
+        }
+        const chosen = addresses[0];
+        return callback(null, chosen.address, chosen.family);
+    };
+    return new AgentClass({ lookup });
 }
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
-// follows redirects manually so every hop is checked, not just the first URL.
-async function fetchChecked(fetchImpl, rawUrl, options, maxRedirects = 5) {
+// follows redirects manually so every hop is checked, not just the first URL,
+// and pins the validated DNS result to prevent DNS rebinding.
+async function fetchChecked(fetchImpl, rawUrl, options = {}, maxRedirects = 5) {
     let currentUrl = String(rawUrl);
     let currentOptions = { ...options };
 
     for (let redirects = 0; ; redirects++) {
-        await assertPublicDestination(currentUrl);
-        const response = await fetchImpl(currentUrl, { ...currentOptions, redirect: "manual" });
+        const { url, addresses } = await assertPublicDestination(currentUrl);
+        const agent = createPinnedAgent(url.protocol, addresses);
+        const hopOptions = { ...currentOptions, redirect: "manual" };
+        if (!hopOptions.agent) hopOptions.agent = agent;
+        let response;
+        try {
+            response = await fetchImpl(currentUrl, hopOptions);
+        } finally {
+            agent.destroy();
+        }
         if (!REDIRECT_STATUSES.has(response.status)) return response;
 
         const location = response.headers.get("location");
@@ -237,4 +265,4 @@ function formatMarkdownLink(label, url) {
     return /[[\]]/.test(text) ? formatInlineCode(text) : `[${text}](<${url}>)`;
 }
 
-module.exports = { fetch, retry, truncateToParagraphs, assertJsonResponse, formatInlineCode, formatMarkdownLink };
+module.exports = { fetch, retry, truncateToParagraphs, assertJsonResponse, formatInlineCode, formatMarkdownLink, isPrivateAddress, assertPublicDestination, fetchChecked };

@@ -173,7 +173,10 @@ function sanitizeWiki(key, wiki) {
         name: wiki.name.trim().slice(0, 100),
         baseUrl: wiki.baseUrl.trim(),
         apiEndpoint: wiki.apiEndpoint.trim(),
-        articlePath: wiki.articlePath.trim().endsWith("/") ? wiki.articlePath.trim() : `${wiki.articlePath.trim()}/`,
+        articlePath: (() => {
+            const p = wiki.articlePath.trim().replace(/\$1$/, "");
+            return p.endsWith("/") || p.includes("?") || p.endsWith("=") ? p : `${p}/`;
+        })(),
         prefix: typeof wiki.prefix === "string" && wiki.prefix.trim() ? wiki.prefix.trim().slice(0, 31) : key,
         ...(typeof wiki.emoji === "string" && /^\d{17,20}$/.test(wiki.emoji) ? { emoji: wiki.emoji } : {})
     };
@@ -319,6 +322,7 @@ function sanitizeConfig(raw) {
                 .filter(Boolean);
             if (entries.length > 0) distribution[channelId] = entries;
         }
+        if (Object.keys(value).length === 0) return {};
         return Object.keys(distribution).length > 0 ? distribution : null;
     };
 
@@ -338,13 +342,15 @@ function sanitizeConfig(raw) {
 
     if (raw.tracker && typeof raw.tracker === "object" && !Array.isArray(raw.tracker)) {
         const tracker = {};
-        for (const key of ["frequency", "updateBatchWindowMs", "updateMaxBatchAgeMs", "updatePingAfterMs", "intervalMs"]) {
+        const frequency = toNumber(raw.tracker.frequency, 1, Number.MAX_SAFE_INTEGER);
+        if (frequency !== null && Number.isSafeInteger(frequency)) tracker.frequency = frequency;
+        for (const key of ["updateBatchWindowMs", "updateMaxBatchAgeMs", "updatePingAfterMs", "intervalMs"]) {
             const max = key === "updatePingAfterMs" ? MAX_DATE_MS : 30 * 24 * 60 * 60 * 1000;
             const value = toNumber(raw.tracker[key], key === "updatePingAfterMs" ? 0 : 60000, max);
             if (value !== null) tracker[key] = value;
         }
         const distribution = sanitizeDistribution(raw.tracker.distribution);
-        if (distribution) tracker.distribution = distribution;
+        if (distribution !== null) tracker.distribution = distribution;
         // per-aspect routes: an empty list is a real choice (that aspect is off).
         for (const key of ["visitChannels", "updateChannels"]) {
             if (!Array.isArray(raw.tracker[key])) continue;
@@ -372,10 +378,12 @@ function sanitizeConfig(raw) {
         const event = {};
         const visibility = String(raw.eventTracker.visibility || "").toLowerCase();
         if (["public", "private"].includes(visibility)) event.visibility = visibility;
-        for (const key of ["lookaheadDays", "pastEventGraceDays", "maxPages", "fetchRetryAttempts", "requestStaggerMs"]) {
+        for (const key of ["lookaheadDays", "pastEventGraceDays", "maxPages", "fetchRetryAttempts"]) {
             const value = toNumber(raw.eventTracker[key], 0, 3650);
             if (value !== null) event[key] = value;
         }
+        const requestStaggerMs = toNumber(raw.eventTracker.requestStaggerMs, 0, 2 ** 31 - 1);
+        if (requestStaggerMs !== null) event.requestStaggerMs = requestStaggerMs;
         // the editor accepts up to the setTimeout ceiling; keep round trips intact.
         const interval = toNumber(raw.eventTracker.intervalMs, 60000, 2 ** 31 - 1);
         if (interval !== null) event.intervalMs = interval;
@@ -384,7 +392,7 @@ function sanitizeConfig(raw) {
         }
         if (ID_PATTERN.test(String(raw.eventTracker.roleId || ""))) event.roleId = String(raw.eventTracker.roleId);
         const distribution = sanitizeDistribution(raw.eventTracker.distribution);
-        if (distribution) event.distribution = distribution;
+        if (distribution !== null) event.distribution = distribution;
         if (Object.keys(event).length > 0) out.eventTracker = event;
     }
 

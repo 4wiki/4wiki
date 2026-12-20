@@ -204,36 +204,40 @@ async function canManageServerEvents(guild) {
     ));
 }
 
-function getIntervalMs() {
+function getIntervalMs(guildIds = []) {
+    const intervals = guildIds
+        .map(id => Number(getEventTrackerConfig(id).intervalMs))
+        .filter(value => Number.isFinite(value) && value > 0);
+    if (intervals.length > 0) return Math.min(...intervals);
     const value = Number(getEventTrackerConfig().intervalMs);
     return Number.isFinite(value) && value > 0 ? value : 5 * 60 * 1000;
 }
 
-function getMaxPages() {
-    const value = Number(getEventTrackerConfig().maxPages);
+function getMaxPages(config = getEventTrackerConfig()) {
+    const value = Number(config.maxPages);
     return Number.isFinite(value) && value > 0 ? Math.floor(value) : 10;
 }
 
-function getEndsBefore() {
-    if (typeof getEventTrackerConfig().endsBefore === "string" && getEventTrackerConfig().endsBefore) {
-        return getEventTrackerConfig().endsBefore;
+function getEndsBefore(config = getEventTrackerConfig()) {
+    if (typeof config.endsBefore === "string" && config.endsBefore) {
+        return config.endsBefore;
     }
-    const days = Number(getEventTrackerConfig().lookaheadDays);
+    const days = Number(config.lookaheadDays);
     // bounded so an extreme value can't produce an invalid date.
     const lookahead = Number.isFinite(days) && days > 0 ? Math.min(days, 36500) : 365;
     return new Date(Date.now() + lookahead * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 
-function getPastEventGraceDays() {
-    const value = Number(getEventTrackerConfig().pastEventGraceDays);
+function getPastEventGraceDays(config = getEventTrackerConfig()) {
+    const value = Number(config.pastEventGraceDays);
     return Number.isFinite(value) && value >= 0 ? Math.min(value, 36500) : 7;
 }
 
-function getEndsAfter() {
-    if (typeof getEventTrackerConfig().endsAfter === "string" && getEventTrackerConfig().endsAfter) {
-        return getEventTrackerConfig().endsAfter;
+function getEndsAfter(config = getEventTrackerConfig()) {
+    if (typeof config.endsAfter === "string" && config.endsAfter) {
+        return config.endsAfter;
     }
-    return new Date(Date.now() - getPastEventGraceDays() * 24 * 60 * 60 * 1000)
+    return new Date(Date.now() - getPastEventGraceDays(config) * 24 * 60 * 60 * 1000)
         .toISOString().slice(0, 10);
 }
 
@@ -365,38 +369,54 @@ async function deliverPendingAnnouncements(record, destinations) {
 
 // the public v2 endpoint is cursor-paginated (`limit` + `cursor`) and returns
 // past events too, so follow cursors up to a safe cap and de-duplicate by id.
-async function fetchEvents(universeId) {
-    // only request events that could still matter; without endsAfter the API
-    // returns the universe's entire history and burns through pages/rate limit.
-    const params = new URLSearchParams({
-        endsBefore: getEndsBefore(),
-        endsAfter: getEndsAfter(),
-        visibility: getEventTrackerConfig().visibility || "public",
-        limit: "100"
-    });
+async function fetchEvents(universeId, configs = [getEventTrackerConfig()]) {
+    const list = configs.length > 0 ? configs : [getEventTrackerConfig()];
+    const maxPages = Math.max(...list.map(cfg => getMaxPages(cfg)));
+    const maxLookahead = Math.max(...list.map(cfg => {
+        const d = Number(cfg.lookaheadDays);
+        return Number.isFinite(d) && d > 0 ? Math.min(d, 36500) : 365;
+    }));
+    const maxGrace = Math.max(...list.map(cfg => getPastEventGraceDays(cfg)));
+    const queryConfig = {
+        ...getEventTrackerConfig(),
+        lookaheadDays: maxLookahead,
+        pastEventGraceDays: maxGrace
+    };
+    const visibilities = [...new Set(list.map(cfg =>
+        String(cfg.visibility || "public").toLowerCase() === "private" ? "private" : "public"
+    ))];
 
-    const events = [];
-    const seenIds = new Set();
-    let cursor = "";
-    for (let page = 0; page < getMaxPages(); page++) {
-        if (cursor) params.set("cursor", cursor);
-        else params.delete("cursor");
+    const byId = new Map();
+    const visibilityEvents = new Map();
+    for (const visibility of visibilities) {
+        const params = new URLSearchParams({
+            endsBefore: getEndsBefore(queryConfig),
+            endsAfter: getEndsAfter(queryConfig),
+            visibility,
+            limit: "100"
+        });
+        const seenIds = new Set();
+        visibilityEvents.set(visibility, seenIds);
+        let cursor = "";
+        for (let page = 0; page < maxPages; page++) {
+            if (cursor) params.set("cursor", cursor);
+            else params.delete("cursor");
 
-        const url = `https://apis.roblox.com/virtual-events/v2/universes/${encodeURIComponent(universeId)}/experience-events?${params}`;
-        const response = await fetchJson(url);
-        const batch = Array.isArray(response.data) ? response.data : [];
-        for (const event of batch) {
-            if (event?.id && !seenIds.has(event.id)) {
+            const url = `https://apis.roblox.com/virtual-events/v2/universes/${encodeURIComponent(universeId)}/experience-events?${params}`;
+            const response = await fetchJson(url);
+            const batch = Array.isArray(response.data) ? response.data : [];
+            for (const event of batch) {
+                if (!event?.id) continue;
                 seenIds.add(event.id);
-                events.push(event);
+                if (!byId.has(event.id)) byId.set(event.id, event);
             }
-        }
 
-        const next = response.nextPageCursor;
-        if (!next || next === cursor || batch.length === 0) break;
-        cursor = next;
+            const next = response.nextPageCursor;
+            if (!next || next === cursor || batch.length === 0) break;
+            cursor = next;
+        }
     }
-    return events;
+    return { events: [...byId.values()], visibilityEvents };
 }
 
 // create.roblox.com/store/asset/{mediaId} is client-rendered and exposes no
@@ -516,10 +536,10 @@ function quoteLines(value) {
         .join("\n");
 }
 
-function shouldAnnounce(event, endUtc) {
+function shouldAnnounce(event, endUtc, config = getEventTrackerConfig()) {
     const endMs = new Date(endUtc).getTime();
     if (!Number.isFinite(endMs)) return true;
-    return endMs + getPastEventGraceDays() * 24 * 60 * 60 * 1000 >= Date.now();
+    return endMs + getPastEventGraceDays(config) * 24 * 60 * 60 * 1000 >= Date.now();
 }
 
 // an event is "started" once its start time has passed but it hasn't ended.
@@ -558,11 +578,11 @@ function getScheduledEventOptions(event) {
 
 // only upcoming or still-running roblox events can have a discord scheduled
 // event; discord rejects a start time that's already in the past.
-function needsScheduledEvent(event, now) {
+function needsScheduledEvent(event, now, config = getEventTrackerConfig()) {
     const { startUtc, endUtc } = getEventTime(event);
     const start = new Date(startUtc).getTime();
     const end = new Date(endUtc).getTime();
-    const grace = getPastEventGraceDays() * 24 * 60 * 60 * 1000;
+    const grace = getPastEventGraceDays(config) * 24 * 60 * 60 * 1000;
     return (Number.isFinite(start) && start > now - grace) ||
         (Number.isFinite(end) && end > now);
 }
@@ -612,9 +632,10 @@ async function reconcileDiscordEvents(guild, events, mapping) {
         if (location) byLocation.set(location, discordEvent);
     }
 
+    const guildConfig = getEventTrackerConfig(guild.id);
     const now = Date.now();
     for (const event of events) {
-        if (!needsScheduledEvent(event, now)) continue;
+        if (!needsScheduledEvent(event, now, guildConfig)) continue;
 
         const options = getScheduledEventOptions(event);
         const location = options.entityMetadata.location;
@@ -624,6 +645,23 @@ async function reconcileDiscordEvents(guild, events, mapping) {
         if (!discordEvent) {
             // can't recreate an event whose start time has already passed.
             if (options.scheduledStartTime.getTime() <= now) continue;
+            // the cached list can be stale; confirm the miss with a fresh list.
+            try {
+                const fresh = await guild.scheduledEvents.fetch();
+                scheduledEventsCache.set(guild.id, { at: Date.now(), value: fresh });
+                for (const ev of fresh.values()) {
+                    byId.set(ev.id, ev);
+                    const loc = ev.entityMetadata?.location;
+                    if (loc) byLocation.set(loc, ev);
+                }
+                const existingFresh = fresh.get(mapping[event.id]) || [...fresh.values()].find(e => e.entityMetadata?.location === location);
+                if (existingFresh) {
+                    if (mapping[event.id] !== existingFresh.id) mapping[event.id] = existingFresh.id;
+                    continue;
+                }
+            } catch (error) {
+                console.warn(`Could not re-list Discord scheduled events before creating for Roblox event ${event.id}:`, error.message);
+            }
             try {
                 const created = await guild.scheduledEvents.create(options);
                 mapping[event.id] = created.id;
@@ -714,40 +752,35 @@ function buildEventComponents(event, status, imageUrl, pingRoleId, guildId = nul
 }
 
 async function checkEventTracker(client, game, extraGames = []) {
-    const { universeId, channelId, ping = true } = game;
+    const { universeId } = game;
     if (activeChecks.has(universeId)) return;
     activeChecks.add(universeId);
 
     try {
-        const events = await fetchEvents(universeId);
-        const record = state[universeId] || {};
-        const previousEvents = record.events && typeof record.events === "object" ? record.events : {};
-        const seedBaseline = record.seeded !== true;
-
-        let channel = channelCache.get(channelId);
-        if (!channel) {
-            try {
-                channel = await client.channels.fetch(channelId);
-                channelCache.set(channelId, channel);
-            } catch (error) {
-                if (!warnedChannels.has(channelId)) {
-                    warnedChannels.add(channelId);
-                    console.warn(`Event tracker: cannot access channel ${channelId} (${error.message}); continuing without announcements.`);
+        const allGames = [game, ...extraGames];
+        const destinations = [];
+        for (const entry of allGames) {
+            let destChannel = channelCache.get(entry.channelId);
+            if (!destChannel) {
+                try {
+                    destChannel = await client.channels.fetch(entry.channelId);
+                    channelCache.set(entry.channelId, destChannel);
+                } catch (error) {
+                    if (!warnedChannels.has(entry.channelId)) {
+                        warnedChannels.add(entry.channelId);
+                        console.warn(`Event tracker: cannot access channel ${entry.channelId} (${error.message}); skipping it.`);
+                    }
+                    destChannel = null;
                 }
-                // calendar reconciliation and other destinations don't need
-                // this channel, so keep going.
-                channel = null;
             }
+            if (destChannel && !ownsRoute(entry.channelId, destChannel, "Event tracker")) destChannel = null;
+            if (destChannel) destinations.push({ channel: destChannel, ping: entry.ping !== false });
         }
-
-        // a route saved in another server can't steer this channel's feed, but
-        // it must not stop calendar reconciliation or other destinations.
-        if (channel && !ownsRoute(channelId, channel, "Event tracker")) channel = null;
 
         // a guild's calendar may only mirror universes it has a route for;
         // operator routes (no owner) are available to every guild.
         const routeOwners = new Set();
-        for (const routeGame of [game, ...extraGames]) {
+        for (const routeGame of allGames) {
             const owner = getEventTrackerRoutes().get(routeGame.channelId)?.ownerGuildId
                 || getTrackerRoutes().get(routeGame.channelId)?.ownerGuildId
                 || null;
@@ -778,6 +811,16 @@ async function checkEventTracker(client, game, extraGames = []) {
         } catch (error) {
             console.warn("Could not list guilds for event sync:", error.message);
         }
+
+        const participatingGuildIds = new Set([
+            ...destinations.map(d => d.channel.guildId).filter(Boolean),
+            ...enabledGuilds.map(g => g.id)
+        ]);
+        const guildConfigs = [...participatingGuildIds].map(id => getEventTrackerConfig(id));
+        const { events, visibilityEvents } = await fetchEvents(universeId, guildConfigs);
+        const record = state[universeId] || {};
+        const previousEvents = record.events && typeof record.events === "object" ? record.events : {};
+        const seedBaseline = record.seeded !== true;
 
         const snapshot = {};
         const announcements = [];
@@ -815,9 +858,9 @@ async function checkEventTracker(client, game, extraGames = []) {
                     : datesChanged
                         ? "Event updated"
                         : null;
-            if (!status || !shouldAnnounce(event, endUtc)) continue;
+            if (!status) continue;
 
-            announcements.push({ event, status, mediaId });
+            announcements.push({ event, status, mediaId, endUtc });
         }
 
         record.events = snapshot;
@@ -827,35 +870,24 @@ async function checkEventTracker(client, game, extraGames = []) {
         // reconcile on every poll (including launch/baseline), in every enabled
         // server, so an announced event with no calendar entry gets one.
         for (const guild of enabledGuilds) {
-            await reconcileDiscordEvents(guild, events, getGuildEventMap(record, guild.id));
+            const guildConfig = getEventTrackerConfig(guild.id);
+            const vis = String(guildConfig.visibility || "public").toLowerCase() === "private" ? "private" : "public";
+            const visibleSet = visibilityEvents.get(vis);
+            const guildEvents = visibleSet ? events.filter(e => visibleSet.has(e.id)) : events;
+            await reconcileDiscordEvents(guild, guildEvents, getGuildEventMap(record, guild.id));
         }
 
-        // announce to every destination channel, not just the first one.
-        const destinations = channel ? [channel] : [];
-        for (const extra of extraGames) {
-            let extraChannel = channelCache.get(extra.channelId);
-            if (!extraChannel) {
-                try {
-                    extraChannel = await client.channels.fetch(extra.channelId);
-                    channelCache.set(extra.channelId, extraChannel);
-                } catch (error) {
-                    if (!warnedChannels.has(extra.channelId)) {
-                        warnedChannels.add(extra.channelId);
-                        console.warn(`Event tracker: cannot access channel ${extra.channelId} (${error.message}); skipping it.`);
-                    }
-                }
-            }
-            // every destination is checked against its own guild's ownership.
-            if (extraChannel && !ownsRoute(extra.channelId, extraChannel, "Event tracker")) extraChannel = null;
-            if (extraChannel) destinations.push(extraChannel);
-        }
-
-        // queue each announcement per destination, then persist the queue
-        // before sending so a failed send is retried on a later poll.
-        for (const destination of destinations) {
-            if (!getServerFeature(destination.guildId, 'eventTracker')) continue;
-            for (const { event, status, mediaId } of announcements) {
-                queueAnnouncement(record, destination.id, announcementEntry(event, status, mediaId, ping, universeId));
+        // queue each announcement per destination using that destination's own
+        // ping preference and guild-scoped event filters.
+        for (const dest of destinations) {
+            if (!getServerFeature(dest.channel.guildId, 'eventTracker')) continue;
+            const destConfig = getEventTrackerConfig(dest.channel.guildId);
+            const destVis = String(destConfig.visibility || "public").toLowerCase() === "private" ? "private" : "public";
+            const visibleSet = visibilityEvents.get(destVis);
+            for (const { event, status, mediaId, endUtc } of announcements) {
+                if (visibleSet && !visibleSet.has(event.id)) continue;
+                if (!shouldAnnounce(event, endUtc, destConfig)) continue;
+                queueAnnouncement(record, dest.channel.id, announcementEntry(event, status, mediaId, dest.ping, universeId));
             }
         }
         try {
@@ -866,7 +898,7 @@ async function checkEventTracker(client, game, extraGames = []) {
             console.warn("Event tracker: could not save state before sending:", error.message);
         }
 
-        await deliverPendingAnnouncements(record, destinations);
+        await deliverPendingAnnouncements(record, destinations.map(d => d.channel));
 
         console.log(`Events for ${universeId}: ${events.length} checked, ${announcements.length} announced`);
     } catch (error) {
@@ -931,7 +963,12 @@ function startEventTracker(client) {
         // reschedules itself so /admin interval changes apply without a restart.
         const loop = async () => {
             await runCycle();
-            const delay = Math.min(2 ** 31 - 1, Math.max(60 * 1000, Number(getIntervalMs()) || 5 * 60 * 1000));
+            const trackerGuilds = [
+                getTrackerConfig().guildId,
+                UPLOAD?.guildId,
+                ...getConfiguredGuildIds()
+            ].filter(Boolean);
+            const delay = Math.min(2 ** 31 - 1, Math.max(60 * 1000, Number(getIntervalMs(trackerGuilds)) || 5 * 60 * 1000));
             setTimeout(loop, delay);
         };
 

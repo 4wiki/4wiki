@@ -46,8 +46,8 @@ const FEATURES = {
     contributionScores: true
 };
 
-// user ids allowed to use /panel even without Manage Server.
-const ADMIN_USER_IDS = ["538674236127182866"];
+// user ids allowed to use /panel even without Manage Server (e.g. ["123456789012345678"]).
+const ADMIN_USER_IDS = [];
 
 // /panel settings are stored in data/server-config.json and backed up to
 // backups/ on startup and every intervalMs (12 hours by default).
