@@ -19,8 +19,7 @@ const {
     StringSelectMenuBuilder,
     TextDisplayBuilder,
     TextInputBuilder,
-    TextInputStyle,
-    UserSelectMenuBuilder
+    TextInputStyle
 } = require("discord.js");
 const crypto = require("crypto");
 const { WIKIS, COMMANDS, FEATURES } = require("../config.js");
@@ -45,8 +44,9 @@ const {
     getTwitterWatchConfig,
     getTalkWikis,
     getDeletionWiki,
+    getDeletionCategory,
+    getDeletionRoleId,
     getInterwikiRoles,
-    getInterwikiUsers,
     getUserLookupConfig,
     setCustomWiki,
     removeWiki,
@@ -148,7 +148,7 @@ const EXPORT_SECTIONS = {
     profile: { label: "Profile & permissions", description: "Nickname, bio, images, user lookup and interwiki access", keys: ["name", "bio", "pfp", "banner", "excludeImplicitGroups", "hiddenGroups", "interwikiRoles", "interwikiUsers"] },
     upload: { label: "Upload", description: "Upload limits and expiry", keys: ["upload"] },
     tracker: { label: "Tracker", description: "Tracker settings and event tracker", keys: ["tracker", "eventTracker", "trackerRoleId", "visitPingRoleId"] },
-    watchers: { label: "Watchers", description: "Deletion, talk page, and Twitter channels", keys: ["deletionChannelId", "talkChannelId", "deletionCheckIntervalMs", "talkCheckIntervalMs", "talkWikis", "deletionWiki", "twitterWatch"] },
+    watchers: { label: "Watchers", description: "Deletion, talk page, and Twitter channels", keys: ["deletionChannelId", "deletionWiki", "deletionCategory", "deletionRoleId", "talkChannelId", "deletionCheckIntervalMs", "talkCheckIntervalMs", "talkWikis", "twitterWatch"] },
     cosmetic: { label: "Cosmetic & contribs", description: "Cosmetic wiki and contribs score emoji", keys: ["cosmeticWiki", "contribsEmoji"] },
     appearance: { label: "Appearance", description: "Accent color for the bot's cards", keys: ["containerColor"] }
 };
@@ -334,7 +334,7 @@ function buildPanel(guild, note = null) {
         configOptions.push({ label: "Talk watcher", value: "talkwatcher", description: "Configure main namespace talk page watcher for the DOORS Wiki", emoji: "💬" });
     }
     if (getServerFeature(guild.id, "deletionWatch")) {
-        configOptions.push({ label: "Deletion watcher", value: "deletionwatcher", description: "Configure candidates for deletion watcher for the DOORS Wiki", emoji: "🗑️" });
+        configOptions.push({ label: "Deletion watcher", value: "deletionwatcher", description: "Configure the candidates for deletion watcher", emoji: "🗑️" });
     }
     if (getServerFeature(guild.id, "twitterWatch")) {
         configOptions.push({ label: "Twitter watcher", value: "twitterwatcher", description: "Configure Twitter/X accounts, channels, and filters", emoji: "🐦" });
@@ -1228,12 +1228,28 @@ function buildModal(type, guild, { origin = "component" } = {}) {
         }
         modal.setTitle("Talk watcher").addLabelComponents(talkLabels);
     } else if (type === "deletionwatcher") {
+        const deletionRoleId = String(getDeletionRoleId(guild.id) || "").match(/\d+/)?.[0] || "";
         const deletionLabels = [
             new LabelBuilder().setLabel("Deletion watcher channel ID").setDescription("A channel, forum post or thread ID").setTextInputComponent(
                 textInput({ id: "deletionChannelId", value: getWatcherChannel(guild.id, "deletion") || "" })
             ),
             new LabelBuilder().setLabel("Deletion check interval (minutes)").setTextInputComponent(
                 textInput({ id: "deletionIntervalMinutes", value: minutesValue(getWatcherInterval(guild.id, "deletion")) })
+            ),
+            new LabelBuilder().setLabel("Deletion category").setDescription("Empty = Category:Candidates_for_deletion").setTextInputComponent(
+                textInput({
+                    id: "deletionCategory",
+                    value: getServerConfig(guild.id).deletionCategory || "",
+                    placeholder: getDeletionCategory(guild.id)
+                })
+            ),
+            new LabelBuilder().setLabel("Ping role").setDescription("Mentioned silently in deletion notices").setRoleSelectMenuComponent(
+                new RoleSelectMenuBuilder()
+                    .setCustomId("deletionRole")
+                    .setMinValues(0)
+                    .setMaxValues(1)
+                    .setRequired(false)
+                    .setDefaultRoles(...(deletionRoleId ? [deletionRoleId] : []))
             )
         ];
         if (Object.keys(catalogue).length > 0) {
@@ -1520,10 +1536,9 @@ function buildModal(type, guild, { origin = "component" } = {}) {
         modal.setTitle("User lookup").addLabelComponents(labels);
     } else if (type === "permissions") {
         const roles = getInterwikiRoles(guild.id);
-        const users = getInterwikiUsers(guild.id);
         modal.setTitle("Permissions").addComponents(
             new TextDisplayBuilder().setContent(
-                "Choose who can use interwiki links such as `[[mh:meta:Main Page]]` or `[[fandom:test:Page]]`. Leave both empty to allow @everyone."
+                "Choose who can use interwiki links such as `[[mh:meta:Main Page]]` or `[[fandom:test:Page]]`. Leave it empty to allow @everyone."
             )
         ).addLabelComponents(
             new LabelBuilder().setLabel("Roles that can use interwiki").setDescription("Empty = @everyone").setRoleSelectMenuComponent(
@@ -1533,14 +1548,6 @@ function buildModal(type, guild, { origin = "component" } = {}) {
                     .setMaxValues(25)
                     .setRequired(false)
                     .setDefaultRoles(...roles)
-            ),
-            new LabelBuilder().setLabel("Users that can use interwiki").setDescription("In addition to the roles").setUserSelectMenuComponent(
-                new UserSelectMenuBuilder()
-                    .setCustomId("interwikiUsers")
-                    .setMinValues(0)
-                    .setMaxValues(25)
-                    .setRequired(false)
-                    .setDefaultUsers(...users)
             )
         );
     } else if (type === "import") {
@@ -2095,18 +2102,38 @@ async function handleAdminModal(interaction) {
     } else if (type === "deletionwatcher") {
         const deletionChannelId = interaction.fields.getTextInputValue("deletionChannelId").trim();
         const deletionInterval = Number(interaction.fields.getTextInputValue("deletionIntervalMinutes"));
-        const deletionWiki = interaction.fields.getStringSelectValues("deletionWiki")[0] || null;
+        let deletionWiki = null;
+        try {
+            deletionWiki = interaction.fields.getStringSelectValues("deletionWiki")[0] || null;
+        } catch {
+            // the wiki select is only shown when the server has wikis.
+        }
+        const deletionCategory = interaction.fields.getTextInputValue("deletionCategory").trim();
+        const selectedRoles = interaction.fields.getSelectedRoles("deletionRole", false);
+        const deletionRoleId = selectedRoles?.first?.()?.id || null;
         if (deletionChannelId && !/^\d{17,20}$/.test(deletionChannelId)) {
             errorMessage = "The channel ID must be a numeric Discord ID (channel, forum post or thread).";
         } else if (!(deletionInterval > 0)) {
             errorMessage = "The check interval must be a positive number of minutes.";
         } else if (deletionInterval > MAX_INTERVAL_MINUTES) {
             errorMessage = `The check interval must be at most ${MAX_INTERVAL_MINUTES} minutes.`;
+        } else if (deletionCategory.length > 255) {
+            errorMessage = "The deletion category must be at most 255 characters.";
         } else {
+            if (deletionRoleId) {
+                // pinging a non-mentionable role needs Mention Everyone.
+                const role = interaction.guild?.roles?.cache?.get?.(deletionRoleId);
+                if (!role?.mentionable) {
+                    const missing = await getMissingBotPermissions(interaction, [PermissionFlagsBits.MentionEveryone]);
+                    if (missing.length > 0) return denyAction(interaction, missing);
+                }
+            }
             saveOk = setServerOverrides(guildId, {
                 deletionChannelId: deletionChannelId || null,
                 deletionCheckIntervalMs: deletionInterval * 60000,
-                deletionWiki: deletionWiki || null
+                deletionWiki: deletionWiki || null,
+                deletionCategory: deletionCategory || null,
+                deletionRoleId
             });
         }
     } else if (type === "twitterwatcher") {
@@ -2637,13 +2664,11 @@ async function handleAdminModal(interaction) {
         }
     } else if (type === "permissions") {
         const roles = [...(interaction.fields.getSelectedRoles("interwikiRoles", false)?.keys?.() || [])];
-        const users = [...(interaction.fields.getSelectedUsers("interwikiUsers", false)?.keys?.() || [])];
         // @everyone (the guild ID) or an empty selection means everyone; store
         // explicit empty lists so the decision can be exported.
         const everyone = roles.includes(String(guildId));
         saveOk = setServerOverrides(guildId, {
-            interwikiRoles: everyone ? [] : roles,
-            interwikiUsers: everyone ? [] : users
+            interwikiRoles: everyone ? [] : roles
         });
     } else if (type === "import") {
         try {

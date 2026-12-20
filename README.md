@@ -63,8 +63,8 @@
 | `EVENT_TRACKER` | Configures the Roblox experience-event tracker: `enabled`, `visibility`, `lookaheadDays`, `pastEventGraceDays`, `intervalMs`, `maxPages`, `fetchRetryAttempts`, `requestStaggerMs`. |
 | `DELETION_CHANNEL_ID` | Channel the deletion-candidate watcher posts to. Empty disables it. |
 | `DELETION_CHECK_INTERVAL_MS` | How often the deletion watcher checks. |
-| `DELETION_ROLE_PING` | Optional role pinged (silently) in deletion notices. |
 | `DELETION_WIKI` | Wiki key the deletion watcher reads. |
+| `DELETION_CATEGORY` | Category the deletion watcher reads. Defaults to `Category:Candidates_for_deletion`. |
 | `TALK_CHANNEL_ID` | Channel the talk-page watcher posts to. Empty disables it. |
 | `TALK_CHECK_INTERVAL_MS` | How often the talk-page watcher checks. |
 | `TALK_WIKI` | Wiki key the talk-page watcher reads. |
@@ -92,13 +92,13 @@ The panel shows the server’s current nickname, bio, profile picture, banner, e
 - **Commands** — checkbox group with one checkbox per command.
 - **Customise features** — checkbox group with one checkbox per background feature (`inlineText`, `robloxGame`, `visitTracker`, `eventTracker`, `discordEvents`, `deletionWatch`, `talkWatch`, `uploads`).
 - **Speedrun presets** — checkbox group for `CONECORP` and `untitled tag game`.
-- **Watcher** — the deletion-watcher and talk-watcher channel IDs (empty falls back to `config.js`).
+- **Watcher** — the deletion-watcher channel, wiki, category and ping role, the talk-watcher channel and the intervals. The deletion watcher runs in every server that enables it; `config.js` values are the defaults for the primary (upload) server.
 - **Upload** — upload limits and expiry (`UPLOAD` equivalent), shown in the upload server.
 - **Tracker** — Roblox visit/update tracker: multi-channel and ping-role selects, milestone interval, ping-after and batch window.
 - **Event tracker** — visibility radio group, grace period, ping role, a multi-channel select and an advanced layout for interval, look-ahead, distribution, Discord events, retry attempts, stagger and max pages.
 - **Wiki configuration** — one modal combining: the default wiki select, the multiline wiki map (`ID: wiki-key,` per line, quotes/commas optional), adding one or more wikis as JSON (indented fragments and unquoted keys accepted; `prefix`/`emoji` optional), and a comma-separated list of wiki keys to remove. Invalid syntax or unknown wiki keys are rejected with an ephemeral error. To make a newly added wiki the default, save it first, reopen the editor, then select it as the default wiki.
 
-Server-locked features only show their buttons and checkbox options in the server where they can run: upload and the watchers in `UPLOAD.guildId`, the trackers and Discord events in `TRACKER.guildId`, and `/cosmetic` plus the untitled tag game preset in `COSMETIC.guildId`.
+Server-locked features only show their buttons and checkbox options in the server where they can run: upload and the talk-page watcher in `UPLOAD.guildId`, the trackers and Discord events in `TRACKER.guildId`, and `/cosmetic` plus the untitled tag game preset in `COSMETIC.guildId`. The deletion watcher is available in every server.
 
 Every panel action is acknowledged immediately, so Discord never shows “Bot didn’t respond in time” while a save, profile update or command re-registration is running.
 
@@ -117,7 +117,7 @@ A newly added server is not set up yet: only `/panel` is registered there. Run `
 
 Commands are registered per server rather than globally: a command, wiki preset or speedrun preset that is disabled for a server is simply not registered there. The global registration only holds DM/private-channel copies. Registration is refreshed when the panel changes commands, wiki presets or speedrun presets, and when the bot joins a new server.
 
-Server-exclusive features stay exclusive even when a server enables them: `/upload` and the fih watchers run only in `UPLOAD.guildId` (`1018420500839530536`), `/cosmetic` only in `COSMETIC.guildId` (`996487363624710356`), and Discord scheduled events only in `TRACKER.guildId`. The Roblox `visitTracker` and `eventTracker` are configurable per server but default to `false`.
+Server-exclusive features stay exclusive even when a server enables them: `/upload` and the talk-page watcher run only in `UPLOAD.guildId` (`1018420500839530536`), `/cosmetic` only in `COSMETIC.guildId` (`996487363624710356`), and Discord scheduled events only in `TRACKER.guildId`. The Roblox `visitTracker`, `eventTracker` and `deletionWatch` are configurable per server but default to `false`.
 
 ## Web server and Instatus
 

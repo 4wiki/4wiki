@@ -3,7 +3,7 @@ const test = require("node:test");
 
 const { migrateSavedConfig } = require("../functions/serverConfig.js");
 const { exportConfig, importConfig } = require("../functions/configTransfer.js");
-const { normalizeGame } = require("../functions/tracker.js");
+const { normalizeGame, getVisitMilestone, formatVisitMilestone } = require("../functions/tracker.js");
 const { formatInlineCode, formatMarkdownLink } = require("../functions/utils.js");
 const {
     foldLegacyTrackerRoutes,
@@ -194,4 +194,32 @@ test("an untouched universe field is never applied back", () => {
     assert.equal(trackerUniversesEdited(shown.slice(0, 4000), distribution, "visit"), false);
     // a real edit is applied.
     assert.equal(trackerUniversesEdited(shown.replace("visitPing", "visitPing "), distribution, "visit"), true);
+});
+
+test("visit milestones report the latest crossed milestone", () => {
+    // the Fisch report: with a 10M interval, 5.3088B is still the 5.3B milestone.
+    const milestone = getVisitMilestone(5_290_000_000, 5_308_819_560, 10_000_000);
+    assert.deepEqual(milestone, { reached: 5_300_000_000, first: 5_300_000_000, count: 1 });
+    assert.equal(formatVisitMilestone("Fisch", milestone, 10_000_000), "**Fisch** has reached **5,300,000,000** visits!");
+
+    // with a finer interval every crossed milestone is listed, none is skipped.
+    const finer = getVisitMilestone(5_299_000_000, 5_308_819_560, 1_000_000);
+    assert.equal(finer.reached, 5_308_000_000);
+    assert.equal(finer.count, 9);
+    assert.match(formatVisitMilestone("Fisch", finer, 1_000_000), /5,308,000,000.*passed 9 milestones/);
+});
+
+test("visit milestones survive frequency changes and ignore stale counts", () => {
+    // a lower interval does not re-announce old milestones but catches the gap.
+    const lowered = getVisitMilestone(5_300_000_000, 5_308_819_560, 1_000_000);
+    assert.equal(lowered.first, 5_301_000_000);
+    assert.equal(lowered.count, 8);
+
+    // a cached/older count below the checkpoint announces nothing.
+    assert.equal(getVisitMilestone(5_300_000_000, 5_299_000_000, 1_000_000), null);
+    // the same milestone is never announced twice.
+    assert.equal(getVisitMilestone(5_300_000_000, 5_309_000_000, 10_000_000), null);
+    // invalid input is ignored instead of poisoning the checkpoint.
+    assert.equal(getVisitMilestone(0, 5_000, 0), null);
+    assert.equal(getVisitMilestone(Number.NaN, 5_000, 1000), null);
 });

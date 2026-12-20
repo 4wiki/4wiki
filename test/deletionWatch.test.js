@@ -1,0 +1,36 @@
+const assert = require("node:assert/strict");
+const test = require("node:test");
+
+const {
+    isSameSource,
+    stateSource,
+    normalizeRolePing,
+    buildHeader
+} = require("../bot/deletionWatch.js");
+
+const WIKI = { apiEndpoint: "https://example.com/w/api.php" };
+
+test("legacy deletion state only matches the category it was collected from", () => {
+    const legacy = { wikiKey: WIKI.apiEndpoint, members: ["File:A.png"] };
+
+    // old files stored just the api endpoint, when the category was fixed.
+    assert.equal(isSameSource(legacy, stateSource(WIKI, "Category:Candidates_for_deletion")), true);
+    assert.equal(isSameSource(legacy, stateSource(WIKI, "Category:Files for deletion")), false);
+    assert.equal(isSameSource(legacy, stateSource({ apiEndpoint: "https://other.example/w/api.php" }, "Category:Candidates_for_deletion")), false);
+
+    // new files store wiki and category together.
+    const source = stateSource(WIKI, "Category:Files for deletion");
+    assert.equal(isSameSource({ wikiKey: source }, source), true);
+    assert.equal(isSameSource({ wikiKey: source }, stateSource(WIKI, "Category:Candidates_for_deletion")), false);
+    assert.equal(isSameSource(null, source), false);
+});
+
+test("the deletion ping accepts ids, mentions and nothing", () => {
+    assert.equal(normalizeRolePing("1570491422321148044"), "<@&1570491422321148044>");
+    assert.equal(normalizeRolePing("<@&1570491422321148044>"), "<@&1570491422321148044>");
+    assert.equal(normalizeRolePing(""), null);
+    assert.equal(normalizeRolePing(null), null);
+
+    assert.equal(buildHeader(null), "## New pages for deletion");
+    assert.equal(buildHeader("<@&1>"), "## New pages for deletion\n-# <@&1>");
+});
