@@ -140,6 +140,9 @@ function isPublicHostname(host) {
     return true;
 }
 
+const articlePathCache = new Map();
+const ARTICLE_PATH_CACHE_MS = 6 * 60 * 60 * 1000;
+
 // dms (and private channels) take a wiki URL instead of a preset key.
 function wikiFromUrl(rawUrl) {
     const cleaned = String(rawUrl || "").trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
@@ -157,13 +160,55 @@ function wikiFromUrl(rawUrl) {
     });
     if (match) return match;
 
+    const cached = articlePathCache.get(host);
+    const cachedArticlePath = cached && Date.now() < cached.expiresAt ? cached.articlePath : null;
+    const cachedApiEndpoint = cached && Date.now() < cached.expiresAt ? cached.apiEndpoint : null;
+
     return {
         name: host,
         baseUrl: `https://${host}`,
-        apiEndpoint: `https://${host}/w/api.php`,
-        articlePath: `https://${host}/`,
-        prefix: host.split(".")[0].slice(0, 16)
+        apiEndpoint: cachedApiEndpoint || `https://${host}/w/api.php`,
+        articlePath: cachedArticlePath || `https://${host}/`,
+        prefix: host.split(".")[0].slice(0, 16),
+        _fromUrlHost: cachedArticlePath ? null : host
     };
+}
+
+async function resolveWikiArticlePath(wikiConfig) {
+    if (!wikiConfig?._fromUrlHost) return wikiConfig;
+    const host = wikiConfig._fromUrlHost;
+    const cached = articlePathCache.get(host);
+    if (cached && Date.now() < cached.expiresAt) {
+        return { ...wikiConfig, articlePath: cached.articlePath, apiEndpoint: cached.apiEndpoint };
+    }
+
+    for (const apiPath of ["/w/api.php", "/api.php"]) {
+        const apiEndpoint = `https://${host}${apiPath}`;
+        try {
+            const res = await fetch(`${apiEndpoint}?action=query&meta=siteinfo&siprop=general&format=json&formatversion=2`, {
+                headers: { "User-Agent": getBotUserAgent() },
+                signal: AbortSignal.timeout(3000),
+                validateDestination: true,
+                logLabel: "resolveWikiArticlePath"
+            });
+            if (!res.ok) continue;
+            const general = (await res.json()).query?.general;
+            if (!general) continue;
+            const server = String(general.server || `https://${host}`).replace(/\/+$/, "");
+            let articlePath = String(general.articlepath || "/").replace(/\$1$/, "");
+            if (!articlePath.startsWith("/")) articlePath = `/${articlePath}`;
+            if (!articlePath.endsWith("/") && !articlePath.includes("?") && !articlePath.endsWith("=")) {
+                articlePath += "/";
+            }
+            const resolved = `${server}${articlePath}`;
+            articlePathCache.set(host, { articlePath: resolved, apiEndpoint, expiresAt: Date.now() + ARTICLE_PATH_CACHE_MS });
+            pruneMap(articlePathCache, 500);
+            return { ...wikiConfig, articlePath: resolved, apiEndpoint };
+        } catch {
+            // try next path
+        }
+    }
+    return wikiConfig;
 }
 
 function resolveWikiConfig(interaction, allowRandom = false) {
@@ -171,6 +216,10 @@ function resolveWikiConfig(interaction, allowRandom = false) {
     if (url) return wikiFromUrl(url);
     const key = getInteractionWikiKey(interaction, allowRandom);
     return getServerWiki(interaction.guildId, key);
+}
+
+async function resolveWikiConfigAsync(interaction, allowRandom = false) {
+    return resolveWikiArticlePath(resolveWikiConfig(interaction, allowRandom));
 }
 
 // /cosmetic reads the wiki configured for this server (defaults to the UTG wiki).
@@ -205,7 +254,9 @@ async function fetchWikiChoices(wikiConfig, params, listKey, isFileSearch) {
     try {
         const res = await fetch(`${wikiConfig.apiEndpoint}?${params.toString()}`, {
             headers: { "User-Agent": getBotUserAgent() },
-            signal: AbortSignal.timeout(3000)
+            signal: AbortSignal.timeout(3000),
+            validateDestination: true,
+            logLabel: "fetchWikiChoices"
         });
         if (!res.ok) {
             console.warn(`Wiki API returned ${res.status} for ${listKey} (${wikiConfig.apiEndpoint})`);
@@ -552,8 +603,9 @@ function buildPageEmbed(title, content, imageUrl, wikiConfig, gallery = null, bu
 }
 
 function getPageUrl(title, wikiConfig) {
+    const utmJoin = wikiConfig.articlePath.includes("?") ? "&" : "?";
     if (title === "Special:ContributionScores") {
-        return `${wikiConfig.articlePath}Special:ContributionScores?utm_source=${encodeURIComponent(getBotName())}`;
+        return `${wikiConfig.articlePath}Special:ContributionScores${utmJoin}utm_source=${encodeURIComponent(getBotName())}`;
     }
 
     const titleStr = String(title);
@@ -563,7 +615,7 @@ function getPageUrl(title, wikiConfig) {
     const fragment = index === -1 ? undefined : titleStr.slice(index + separator.length);
     const parts = pageOnly.split(':').map(part => encodeURIComponent(part.replace(/ /g, "_")));
     const anchor = fragment ? `#${encodeURIComponent(fragment.replace(/ /g, '_'))}` : '';
-    return `${wikiConfig.articlePath}${parts.join(':')}?utm_source=${encodeURIComponent(getBotName())}${anchor}`;
+    return `${wikiConfig.articlePath}${parts.join(':')}${utmJoin}utm_source=${encodeURIComponent(getBotName())}${anchor}`;
 }
 
 function buildPageButtons(pageRequests) {
@@ -1172,7 +1224,7 @@ async function handleInteraction(interaction) {
 
         // /random category autocomplete lists categories that have members.
         if (focused.name === 'category') {
-            const wikiConfig = resolveWikiConfig(interaction, true);
+            const wikiConfig = await resolveWikiConfigAsync(interaction, true);
             if (!wikiConfig) return interaction.respond([]).catch(() => {});
             return interaction.respond(await getCategoryChoices(wikiConfig, focused.value)).catch(() => {});
         }
@@ -1186,7 +1238,7 @@ async function handleInteraction(interaction) {
 
         if (interaction.commandName === 'parse' || interaction.commandName === 'wiki' || interaction.commandName === 'user') {
             const focusedOption = interaction.options.getFocused(true);
-            const wikiConfig = resolveWikiConfig(interaction);
+            const wikiConfig = await resolveWikiConfigAsync(interaction);
 
             if (!wikiConfig) {
                 return interaction.respond([]).catch(() => {});
@@ -1232,7 +1284,7 @@ async function handleInteraction(interaction) {
     if (interaction.commandName === 'contribs') {
         try {
             const category = interaction.options.getString('category') || '7';
-            await handleContribScoresRequest(interaction, { toggleContribScore: isContribScoreEnabled(interaction.guildId), emoji: getContribsEmoji(interaction.guildId), WIKIS: getServerWikis(interaction.guildId), buildPageEmbed, botToAuthorMap, pruneMap, MessageFlags, category, wikiConfig: resolveWikiConfig(interaction) });
+            await handleContribScoresRequest(interaction, { toggleContribScore: isContribScoreEnabled(interaction.guildId), emoji: getContribsEmoji(interaction.guildId), WIKIS: getServerWikis(interaction.guildId), buildPageEmbed, botToAuthorMap, pruneMap, MessageFlags, category, wikiConfig: await resolveWikiConfigAsync(interaction) });
             return;
         } catch (err) {
             return sendInteractionError(interaction, err, 'contribs');
@@ -1381,7 +1433,7 @@ async function handleInteraction(interaction) {
             return sendInteractionError(interaction, err, 'game');
         }
     } else if (interaction.commandName === 'wiki') {
-        const wikiConfig = resolveWikiConfig(interaction);
+        const wikiConfig = await resolveWikiConfigAsync(interaction);
 
         if (!wikiConfig) {
             await interaction.reply({ content: 'Unknown wiki selection.', ephemeral: true }).catch(() => {});
@@ -1412,7 +1464,7 @@ async function handleInteraction(interaction) {
             }
         }
     } else if (interaction.commandName === 'user' || interaction.commandName === 'random') {
-        const wikiConfig = resolveWikiConfig(interaction, true);
+        const wikiConfig = await resolveWikiConfigAsync(interaction, true);
         if (!wikiConfig) {
             await interaction.reply({ content: 'Unknown wiki selection.', ephemeral: true }).catch(() => {});
             return;
@@ -1436,7 +1488,7 @@ async function handleInteraction(interaction) {
         }
     } else if (interaction.commandName === 'parse') {
         const subCommand = interaction.options.getSubcommand();
-        const wikiConfig = resolveWikiConfig(interaction);
+        const wikiConfig = await resolveWikiConfigAsync(interaction);
 
         if (!wikiConfig) {
             await interaction.reply({ content: 'Unknown wiki selection.', ephemeral: true }).catch(() => {});
