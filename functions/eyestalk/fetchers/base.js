@@ -2,6 +2,18 @@
 
 export class FetchError extends Error {}
 
+// A temporary backend failure (HTTP 429/5xx): the request may succeed later,
+// so the chain parks that backend instead of counting it as a broken one.
+export class RetryableError extends FetchError {
+  constructor(message, { retryAfterMs = null, status = null } = {}) {
+    super(message);
+    this.retryAfterMs = retryAfterMs;
+    this.status = status;
+  }
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 export function compareTweetIds(a, b) {
   const idA = BigInt(/^\d+$/.test(String(a ?? "")) ? String(a) : "0");
   const idB = BigInt(/^\d+$/.test(String(b ?? "")) ? String(b) : "0");
@@ -18,10 +30,22 @@ export function selectRecentTweets(tweets, { sinceId = null, limit = 20 } = {}) 
 }
 
 export class FetcherChain {
-  constructor(fetchers, { stickyFailThreshold = 3, cooldownMs = 600_000 } = {}) {
+  constructor(
+    fetchers,
+    {
+      stickyFailThreshold = 3,
+      cooldownMs = 600_000,
+      rateLimitCooldownMs = 60_000,
+      transientCooldownMs = 5_000,
+      maxRetryWaitMs = 30_000,
+    } = {},
+  ) {
     this.fetchers = fetchers;
     this.threshold = stickyFailThreshold;
     this.cooldownMs = cooldownMs;
+    this.rateLimitCooldownMs = rateLimitCooldownMs;
+    this.transientCooldownMs = transientCooldownMs;
+    this.maxRetryWaitMs = maxRetryWaitMs;
     this.sticky = null;
     this.fails = new Map();
     this.openUntil = new Map();
@@ -64,6 +88,35 @@ export class FetcherChain {
     }
   }
 
+  // A retryable failure is temporary: park the backend until its Retry-After
+  // (or a short backoff) instead of counting it toward the sticky-fail breaker.
+  recordRetryable(name, e) {
+    const fallbackMs =
+      e.status === 429 ? this.rateLimitCooldownMs : this.transientCooldownMs;
+    const waitMs = Math.max(0, e.retryAfterMs ?? fallbackMs);
+    this.fails.set(name, 0);
+    this.openUntil.set(name, performance.now() + waitMs);
+    console.warn(
+      `Fetcher[${name}] temporary failure` +
+        (e.status ? ` (HTTP ${e.status})` : "") +
+        `, cooling down for ${Math.ceil(waitMs / 1000)}s`,
+    );
+    return waitMs;
+  }
+
+  // Records a backend error; returns the retry wait (or null otherwise).
+  recordError(name, e, errors, label) {
+    errors.push(`${name}: ${e.message}`);
+    if (e instanceof RetryableError) {
+      return this.recordRetryable(name, e);
+    }
+    this.recordResult(name, false);
+    console.warn(
+      `Fetcher[${name}] ${label} failed, trying next backend: ${e.message}`,
+    );
+    return null;
+  }
+
   async start() {
     for (const f of this.fetchers) {
       try {
@@ -87,23 +140,37 @@ export class FetcherChain {
 
   async fetchUserTimeline({ targetHandle, sinceId = null, limit = 20 }) {
     const errors = [];
-    for (const f of this.available()) {
-      if (!f.supportsTimeline) continue;
-      try {
-        const tweets = await f.fetchUserTimeline({
-          targetHandle,
-          sinceId,
-          limit,
-        });
-        this.recordResult(f.name, true);
-        return tweets;
-      } catch (e) {
-        this.recordResult(f.name, false);
-        errors.push(`${f.name}: ${e.message}`);
-        console.warn(
-          `Fetcher[${f.name}] timeline failed, trying next backend: ${e.message}`,
-        );
+    let retryAfterMs = null;
+    let retried = false;
+    for (;;) {
+      for (const f of this.available()) {
+        if (!f.supportsTimeline) continue;
+        try {
+          const tweets = await f.fetchUserTimeline({
+            targetHandle,
+            sinceId,
+            limit,
+          });
+          this.recordResult(f.name, true);
+          return tweets;
+        } catch (e) {
+          const waitMs = this.recordError(f.name, e, errors, "timeline");
+          if (waitMs !== null) {
+            retryAfterMs = Math.min(retryAfterMs ?? waitMs, waitMs);
+          }
+        }
       }
+      // one bounded in-call retry when a backend said it will be back soon;
+      // longer waits are left to the next poll round.
+      if (retried || retryAfterMs === null || retryAfterMs > this.maxRetryWaitMs) {
+        break;
+      }
+      retried = true;
+      console.warn(
+        `All timeline backends temporarily unavailable, retrying in ${Math.ceil(retryAfterMs / 1000)}s`,
+      );
+      await sleep(retryAfterMs);
+      retryAfterMs = null;
     }
     throw new FetchError(
       errors.length
@@ -114,21 +181,33 @@ export class FetcherChain {
 
   async fetchTweet(tweetId) {
     const errors = [];
-    for (const f of this.available()) {
-      try {
-        const tweet = await f.fetchTweet(tweetId);
-        if (tweet) {
-          this.recordResult(f.name, true);
-          return tweet;
+    let retryAfterMs = null;
+    let retried = false;
+    for (;;) {
+      for (const f of this.available()) {
+        try {
+          const tweet = await f.fetchTweet(tweetId);
+          if (tweet) {
+            this.recordResult(f.name, true);
+            return tweet;
+          }
+          // Not found on this backend; try the next one
+        } catch (e) {
+          const waitMs = this.recordError(f.name, e, errors, "single tweet");
+          if (waitMs !== null) {
+            retryAfterMs = Math.min(retryAfterMs ?? waitMs, waitMs);
+          }
         }
-        // Not found on this backend; try the next one
-      } catch (e) {
-        this.recordResult(f.name, false);
-        errors.push(`${f.name}: ${e.message}`);
-        console.warn(
-          `Fetcher[${f.name}] single tweet failed, trying next backend: ${e.message}`,
-        );
       }
+      if (retried || retryAfterMs === null || retryAfterMs > this.maxRetryWaitMs) {
+        break;
+      }
+      retried = true;
+      console.warn(
+        `All tweet backends temporarily unavailable, retrying in ${Math.ceil(retryAfterMs / 1000)}s`,
+      );
+      await sleep(retryAfterMs);
+      retryAfterMs = null;
     }
     if (errors.length) {
       throw new FetchError(`All available backends failed: ${errors.join("; ")}`);

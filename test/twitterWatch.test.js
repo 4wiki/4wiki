@@ -444,3 +444,98 @@ test("NitterFetcher.fetchUserTimeline keeps the most recent limit tweets and com
         ["2134453629549691186"]
     );
 });
+
+test("NitterFetcher reports HTTP 429 as retryable and keeps its Retry-After", async () => {
+    const { NitterFetcher, RetryableError } = await import("../functions/eyestalk/index.js");
+    const fetcher = new NitterFetcher({ baseUrl: "https://nitter.example" });
+    fetcher.fetch = async () => ({
+        ok: false,
+        status: 429,
+        headers: { get: (name) => (name.toLowerCase() === "retry-after" ? "2" : null) }
+    });
+
+    await assert.rejects(
+        () => fetcher.fetchUserTimeline({ targetHandle: "doorswiki" }),
+        (err) => err instanceof RetryableError && err.status === 429 && err.retryAfterMs === 2000
+    );
+});
+
+test("NitterFetcher reports HTTP 502 as retryable", async () => {
+    const { NitterFetcher, RetryableError } = await import("../functions/eyestalk/index.js");
+    const fetcher = new NitterFetcher({ baseUrl: "https://nitter.example" });
+    fetcher.fetch = async () => ({
+        ok: false,
+        status: 502,
+        headers: { get: () => null }
+    });
+
+    await assert.rejects(
+        () => fetcher.fetchUserTimeline({ targetHandle: "doorswiki" }),
+        (err) => err instanceof RetryableError && err.status === 502
+    );
+});
+
+test("FetcherChain retries a rate-limited backend after its Retry-After", async () => {
+    const { FetcherChain, RetryableError } = await import("../functions/eyestalk/index.js");
+    let calls = 0;
+    const fetcher = {
+        name: "flaky",
+        supportsTimeline: true,
+        async fetchUserTimeline() {
+            calls += 1;
+            if (calls === 1) throw new RetryableError("HTTP 429", { retryAfterMs: 5, status: 429 });
+            return [{ tweet_id: "1" }];
+        }
+    };
+
+    const chain = new FetcherChain([fetcher]);
+    const tweets = await chain.fetchUserTimeline({ targetHandle: "doorswiki" });
+
+    assert.deepEqual(tweets, [{ tweet_id: "1" }]);
+    assert.equal(calls, 2);
+});
+
+test("FetcherChain retries a backend that failed with a transient 5xx", async () => {
+    const { FetcherChain, RetryableError } = await import("../functions/eyestalk/index.js");
+    let calls = 0;
+    const fetcher = {
+        name: "flaky",
+        supportsTimeline: true,
+        async fetchUserTimeline() {
+            calls += 1;
+            if (calls === 1) throw new RetryableError("HTTP 502", { status: 502 });
+            return [{ tweet_id: "2" }];
+        }
+    };
+
+    const chain = new FetcherChain([fetcher], { transientCooldownMs: 5 });
+    const tweets = await chain.fetchUserTimeline({ targetHandle: "doorswiki" });
+
+    assert.deepEqual(tweets, [{ tweet_id: "2" }]);
+    assert.equal(calls, 2);
+});
+
+test("FetcherChain parks a rate-limited backend instead of waiting out a long Retry-After", async () => {
+    const { FetcherChain, RetryableError } = await import("../functions/eyestalk/index.js");
+    const fetcher = {
+        name: "flaky",
+        supportsTimeline: true,
+        async fetchUserTimeline() {
+            throw new RetryableError("HTTP 429", { retryAfterMs: 10 * 60 * 1000, status: 429 });
+        }
+    };
+
+    const chain = new FetcherChain([fetcher], { maxRetryWaitMs: 1000 });
+    const startedAt = Date.now();
+    await assert.rejects(
+        () => chain.fetchUserTimeline({ targetHandle: "doorswiki" }),
+        /All available backends failed/
+    );
+    assert.ok(Date.now() - startedAt < 1000, "should not wait out the long Retry-After");
+
+    // parked until the Retry-After elapses, so the next call skips it
+    await assert.rejects(
+        () => chain.fetchUserTimeline({ targetHandle: "doorswiki" }),
+        /No available backend/
+    );
+});

@@ -4,8 +4,8 @@
 // the profile HTML (React Flight style `id:"VHdlZXRSZXN1bHRzOj..."` object
 // literals), so no transaction signing, guest token or official API is needed.
 // Downside: a page only holds the most recent few tweets, with no pagination.
-import { createFetch } from "../http.js";
-import { FetchError, compareTweetIds, selectRecentTweets } from "./base.js";
+import { createFetch, parseRetryAfter } from "../http.js";
+import { FetchError, RetryableError, compareTweetIds, selectRecentTweets } from "./base.js";
 
 const MEDIA_LINK_PAT = /^https?:\/\/pic\.twitter\.com\/|\/status\/\d+\/photo/;
 const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -199,14 +199,31 @@ export class XSsrFetcher {
         signal: AbortSignal.timeout(this.timeoutMs),
         redirect: "follow",
       });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      if (!resp.ok) {
+        if (resp.status === 429 || resp.status >= 500) {
+          throw new RetryableError(
+            `x_ssr HTTP ${resp.status} for @${targetHandle}`,
+            {
+              retryAfterMs: parseRetryAfter(resp.headers?.get?.("retry-after")),
+              status: resp.status,
+            },
+          );
+        }
+        throw new Error(`HTTP ${resp.status}`);
+      }
       html = await resp.text();
     } catch (e) {
+      if (e instanceof RetryableError) throw e;
       throw new FetchError(
         `x_ssr failed to fetch @${targetHandle} page: ${e.name}: ${e.message}`,
       );
     }
 
+    if (html.includes('"isSsrDisabled":true')) {
+      throw new FetchError(
+        `x_ssr cannot read @${targetHandle}: x.com served a client-only page (SSR disabled)`,
+      );
+    }
     const tweets = extractTweetsFromHtml(html, targetHandle);
     if (!tweets.length) {
       throw new FetchError(
@@ -225,9 +242,21 @@ export class XSsrFetcher {
         signal: AbortSignal.timeout(this.timeoutMs),
         redirect: "follow",
       });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      if (!resp.ok) {
+        if (resp.status === 429 || resp.status >= 500) {
+          throw new RetryableError(
+            `x_ssr HTTP ${resp.status} for tweet ${tweetId}`,
+            {
+              retryAfterMs: parseRetryAfter(resp.headers?.get?.("retry-after")),
+              status: resp.status,
+            },
+          );
+        }
+        throw new Error(`HTTP ${resp.status}`);
+      }
       html = await resp.text();
     } catch (e) {
+      if (e instanceof RetryableError) throw e;
       throw new FetchError(
         `x_ssr failed to fetch tweet ${tweetId} page: ${e.name}: ${e.message}`,
       );

@@ -1,6 +1,6 @@
 // Nitter RSS backend: reads {base_url}/{handle}/rss (no login, no official API).
-import { createFetch } from "../http.js";
-import { FetchError, selectRecentTweets } from "./base.js";
+import { createFetch, parseRetryAfter } from "../http.js";
+import { FetchError, RetryableError, selectRecentTweets } from "./base.js";
 
 export const DEFAULT_NITTER_BASE = "https://nitter.net";
 
@@ -114,9 +114,21 @@ export class NitterFetcher {
         signal: AbortSignal.timeout(this.timeoutMs),
         redirect: "follow",
       });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      if (!resp.ok) {
+        if (resp.status === 429 || resp.status >= 500) {
+          throw new RetryableError(
+            `nitter HTTP ${resp.status} for @${handle} RSS`,
+            {
+              retryAfterMs: parseRetryAfter(resp.headers?.get?.("retry-after")),
+              status: resp.status,
+            },
+          );
+        }
+        throw new Error(`HTTP ${resp.status}`);
+      }
       xml = await resp.text();
     } catch (e) {
+      if (e instanceof RetryableError) throw e;
       throw new FetchError(
         `nitter failed to fetch @${handle} RSS: ${e.name}: ${e.message}`,
       );
