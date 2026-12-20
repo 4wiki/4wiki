@@ -80,9 +80,45 @@ function buildEyestalkConfig(watchConfig = config.TWITTER_WATCH || {}) {
 }
 
 function compareTweetIds(a, b) {
-    const idA = BigInt(String(a || "0"));
-    const idB = BigInt(String(b || "0"));
+    const idA = BigInt(/^\d+$/.test(String(a ?? "")) ? String(a) : "0");
+    const idB = BigInt(/^\d+$/.test(String(b ?? "")) ? String(b) : "0");
     return idA < idB ? -1 : idA > idB ? 1 : 0;
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+const DEFAULT_MAX_TWEET_AGE_DAYS = 30;
+const DEFAULT_CATCH_UP_MAX_AGE_HOURS = 24;
+
+function tweetDate(tweet) {
+    const value = tweet?.created_at;
+    const date = value instanceof Date ? value : new Date(value ?? NaN);
+    return Number.isNaN(date.getTime()) ? null : date;
+}
+
+// a tweet with no usable timestamp is treated as fresh rather than dropped.
+function isStaleTweet(tweet, maxAgeDays, now = Date.now()) {
+    if (!maxAgeDays || maxAgeDays <= 0) return false;
+    const created = tweetDate(tweet);
+    if (!created) return false;
+    return now - created.getTime() > maxAgeDays * DAY_MS;
+}
+
+// On a watermark-less first round only the last few hours are relayed, so a
+// tweet that landed while the bot was restarting is not swallowed, while the
+// account's older timeline is left alone. No timestamp means no catch-up.
+function isWithinCatchUp(tweet, cutoffMs) {
+    if (cutoffMs === null) return true;
+    const created = tweetDate(tweet);
+    return created !== null && created.getTime() >= cutoffMs;
+}
+
+// the watermark only ever moves forward: a stale/rotated timeline page must
+// not drag it back and make already-seen posts look fresh again.
+function advanceWatermark(store, key, tweetId) {
+    const current = store.getMeta(key);
+    if (current && compareTweetIds(tweetId, current) <= 0) return;
+    store.setMeta(key, tweetId);
 }
 
 function readWatermark(store, handle, accountCount, watermarkKeyFor, watermarkKey) {
@@ -211,6 +247,8 @@ async function runTwitterWatchRound(client, options = {}) {
     const store = new StateStore(dbPath);
     const fetchChain = options.chain || buildFetcherChain(cfg);
     const filters = buildFilterChain(cfg);
+    const maxAgeDays = watchConfig.maxTweetAgeDays ?? DEFAULT_MAX_TWEET_AGE_DAYS;
+    const catchUpHours = watchConfig.catchUpMaxAgeHours ?? DEFAULT_CATCH_UP_MAX_AGE_HOURS;
 
     const stats = { fetched: 0, published: 0, filtered: 0, failed: 0, deferred: 0 };
 
@@ -230,6 +268,10 @@ async function runTwitterWatchRound(client, options = {}) {
                 continue;
             }
             if (!tweet) continue;
+            if (isStaleTweet(tweet, maxAgeDays)) {
+                store.mark(row.tweet_id, TweetStatus.FILTERED, { reason: "older than maxTweetAgeDays" });
+                continue;
+            }
             const outcome = await processTweet({
                 tweet,
                 store,
@@ -269,16 +311,32 @@ async function runTwitterWatchRound(client, options = {}) {
             fresh.sort((a, b) => compareTweetIds(a.tweet_id, b.tweet_id));
             stats.fetched += fresh.length;
 
-            if (sinceId === null) {
-                const newest = tweets.reduce(
+            // no watermark yet (fresh state, new account or lost db): relay
+            // only the recent window so a tweet posted during a restart is not
+            // swallowed, then jump the watermark to the newest tweet so the
+            // rest of the old timeline is never replayed.
+            const baseline = sinceId === null;
+            const newest = baseline
+                ? tweets.reduce(
                     (max, t) => (compareTweetIds(t.tweet_id, max) > 0 ? t.tweet_id : max),
                     "0"
-                );
-                store.setMeta(wmKey, newest);
-                continue;
-            }
+                )
+                : null;
+            const catchUpCutoff = baseline && catchUpHours > 0
+                ? Date.now() - catchUpHours * HOUR_MS
+                : null;
 
             for (const tweet of fresh) {
+                if (baseline && !isWithinCatchUp(tweet, catchUpCutoff)) continue;
+                if (isStaleTweet(tweet, maxAgeDays)) {
+                    const row = store.get(tweet.tweet_id);
+                    if (!row || (row.status !== TweetStatus.PUBLISHED && row.status !== TweetStatus.FILTERED)) {
+                        store.mark(tweet.tweet_id, TweetStatus.FILTERED, { reason: "older than maxTweetAgeDays" });
+                    }
+                    advanceWatermark(store, wmKey, tweet.tweet_id);
+                    stats.filtered += 1;
+                    continue;
+                }
                 const outcome = await processTweet({
                     tweet,
                     store,
@@ -286,7 +344,7 @@ async function runTwitterWatchRound(client, options = {}) {
                     channels,
                     eyestalk
                 });
-                store.setMeta(wmKey, tweet.tweet_id);
+                advanceWatermark(store, wmKey, tweet.tweet_id);
                 if (outcome.skipped) continue;
                 if (outcome.status === TweetStatus.PUBLISHED) {
                     stats.published += 1;
@@ -304,6 +362,12 @@ async function runTwitterWatchRound(client, options = {}) {
                     stopRound = true;
                     break;
                 }
+            }
+
+            // only skip ahead when the catch-up was not cut short by the
+            // per-round publish limit; otherwise the next round continues.
+            if (baseline && !stopRound) {
+                advanceWatermark(store, wmKey, newest);
             }
         }
 

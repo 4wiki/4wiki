@@ -233,6 +233,148 @@ test("getTwitterWatchConfig returns defaults when guild has no overrides", () =>
     assert.deepEqual(cfg.channelIds, []);
 });
 
+test("runTwitterWatchRound catches up recent posts on the first round without replaying old ones", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "wikiguy-tw-catchup-"));
+    try {
+        const dbPath = path.join(tmpDir, "state.db");
+        const sent = [];
+        const channel = { async send(payload) { sent.push(payload); } };
+        const oldDate = new Date("2025-01-15T00:00:00Z");
+        const recentDate = new Date(Date.now() - 60 * 60 * 1000);
+        const timeline = [
+            {
+                tweet_id: "500",
+                author_handle: "doorswiki",
+                text: "old 2025 post",
+                url: "https://x.com/doorswiki/status/500",
+                created_at: oldDate,
+                media: []
+            },
+            {
+                tweet_id: "501",
+                author_handle: "doorswiki",
+                text: "posted while restarting",
+                url: "https://x.com/doorswiki/status/501",
+                created_at: recentDate,
+                media: []
+            }
+        ];
+
+        const mockChain = {
+            async start() {},
+            async close() {},
+            async fetchTweet() {
+                return null;
+            },
+            async fetchUserTimeline() {
+                return timeline;
+            }
+        };
+        const watchConfig = {
+            enabled: true,
+            channelId: "123456789",
+            handles: ["doorswiki"],
+            publishGapSeconds: 0
+        };
+        const roundOptions = {
+            watchConfig,
+            channel,
+            chain: mockChain,
+            dbPath,
+            tmpDir: path.join(tmpDir, "tmp"),
+            skipPublishDelay: true
+        };
+
+        const round1 = await runTwitterWatchRound(null, roundOptions);
+        assert.equal(round1.published, 1);
+        assert.equal(sent.length, 1);
+        assert.match(sent[0].content, /status\/501/);
+
+        const round2 = await runTwitterWatchRound(null, roundOptions);
+        assert.equal(round2.published, 0);
+        assert.equal(sent.length, 1);
+    } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+});
+
+test("runTwitterWatchRound skips posts older than maxTweetAgeDays", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "wikiguy-tw-age-"));
+    try {
+        const dbPath = path.join(tmpDir, "state.db");
+        const sent = [];
+        const channel = { async send(payload) { sent.push(payload); } };
+        const oldDate = new Date("2025-01-15T00:00:00Z");
+        const newDate = new Date();
+
+        let timelineCalls = 0;
+        const mockChain = {
+            async start() {},
+            async close() {},
+            async fetchTweet() {
+                return null;
+            },
+            async fetchUserTimeline() {
+                timelineCalls += 1;
+                if (timelineCalls === 1) {
+                    return [{
+                        tweet_id: "1000",
+                        author_handle: "doorswiki",
+                        text: "baseline",
+                        url: "https://x.com/doorswiki/status/1000",
+                        created_at: oldDate,
+                        media: []
+                    }];
+                }
+                return [
+                    {
+                        tweet_id: "1001",
+                        author_handle: "doorswiki",
+                        text: "old 2025 post",
+                        url: "https://x.com/doorswiki/status/1001",
+                        created_at: oldDate,
+                        media: []
+                    },
+                    {
+                        tweet_id: "1002",
+                        author_handle: "doorswiki",
+                        text: "new post",
+                        url: "https://x.com/doorswiki/status/1002",
+                        created_at: newDate,
+                        media: []
+                    }
+                ];
+            }
+        };
+
+        const watchConfig = {
+            enabled: true,
+            channelId: "123456789",
+            handles: ["doorswiki"],
+            maxTweetAgeDays: 30,
+            publishGapSeconds: 0
+        };
+        const roundOptions = {
+            watchConfig,
+            channel,
+            chain: mockChain,
+            dbPath,
+            tmpDir: path.join(tmpDir, "tmp"),
+            skipPublishDelay: true
+        };
+
+        await runTwitterWatchRound(null, roundOptions);
+        const round2 = await runTwitterWatchRound(null, roundOptions);
+
+        assert.equal(round2.filtered, 1);
+        assert.equal(round2.published, 1);
+        assert.equal(sent.length, 1);
+        assert.match(sent[0].content, /status\/1002/);
+    } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+});
+
 test("NitterFetcher.fetchUserTimeline keeps the most recent limit tweets and compares 64-bit IDs accurately", async () => {
     const { NitterFetcher } = await import("../functions/eyestalk/index.js");
     const rssXml = `<?xml version="1.0" encoding="UTF-8"?>

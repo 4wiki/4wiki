@@ -233,6 +233,8 @@ export class XSsrFetcher {
       );
     }
     const tweets = extractTweetsFromHtml(html);
-    return tweets.find((t) => t.tweet_id === tweetId) ?? tweets[0] ?? null;
+    // never fall back to another tweet: relaying the wrong status is worse than
+    // leaving the row pending for the next round.
+    return tweets.find((t) => t.tweet_id === tweetId) ?? null;
   }
 }
