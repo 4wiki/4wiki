@@ -53,7 +53,6 @@ const SHORT_KEYS = {
     excludeImplicitGroups: "ei",
     hiddenGroups: "hg",
     interwikiRoles: "ir",
-    interwikiUsers: "iu",
     containerColor: "cc",
     visitPingRoleId: "vp"
 };
@@ -65,7 +64,7 @@ function checksum(body) {
 
 // empty arrays that are a real choice (e.g. no games selected) must survive.
 const MEANINGFUL_EMPTY_ARRAYS = new Set([
-    "speedrunGames", "speedrunPresets", "hiddenGroups", "interwikiRoles", "interwikiUsers", "talkWikis", "removedWikis"
+    "speedrunGames", "speedrunPresets", "hiddenGroups", "interwikiRoles", "talkWikis", "removedWikis"
 ]);
 // an empty profile field is a real choice too: it clears the value on Discord.
 const MEANINGFUL_EMPTY_STRINGS = new Set(["name", "bio", "pfp", "banner"]);
@@ -75,7 +74,7 @@ function compactConfig(config) {
     for (const [key, short] of Object.entries(SHORT_KEYS)) {
         // older saves stored null for "everyone"; export it as an explicit list.
         let value = config?.[key];
-        if (value === null && ["interwikiRoles", "interwikiUsers"].includes(key)) value = [];
+        if (value === null && key === "interwikiRoles") value = [];
         if (value === undefined || value === null) continue;
         if (value === "" && !MEANINGFUL_EMPTY_STRINGS.has(key)) continue;
         if (Array.isArray(value) && value.length === 0 && !MEANINGFUL_EMPTY_ARRAYS.has(key)) continue;
@@ -271,16 +270,16 @@ function sanitizeConfig(raw) {
     if (Array.isArray(raw.interwikiPermissions)) {
         out.interwikiPermissions = [...new Set(raw.interwikiPermissions.filter(id => typeof id === "string" && ID_PATTERN.test(id)))].slice(0, 25);
     }
-    for (const key of ["interwikiRoles", "interwikiUsers"]) {
-        const value = raw[key];
-        if (value === undefined) continue;
-        if (!Array.isArray(value)) throw new Error(`${key} must be a list of Discord IDs.`);
+    // interwikiUsers is gone: old codes may still carry it, but it is dropped.
+    const interwikiRoles = raw.interwikiRoles;
+    if (interwikiRoles !== undefined) {
+        if (!Array.isArray(interwikiRoles)) throw new Error("interwikiRoles must be a list of Discord IDs.");
         // require strings: numbers lose precision before this point.
-        const ids = [...new Set(value)];
+        const ids = [...new Set(interwikiRoles)];
         const invalid = ids.find(id => typeof id !== "string" || !ID_PATTERN.test(id));
-        if (invalid !== undefined) throw new Error(`${key} contains an invalid ID: \`${String(invalid).slice(0, 40)}\`.`);
+        if (invalid !== undefined) throw new Error(`interwikiRoles contains an invalid ID: \`${String(invalid).slice(0, 40)}\`.`);
         // an explicitly empty list is a valid policy.
-        out[key] = ids.slice(0, 25);
+        out.interwikiRoles = ids.slice(0, 25);
     }
 
     const sanitizeDistribution = value => {

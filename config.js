@@ -91,7 +91,6 @@ const CONFIG_BACKUP = {
 //   excludeImplicitGroups  - hide implicit MediaWiki groups from /user
 //   hiddenGroups           - MediaWiki groups not shown in /user
 //   interwikiRoles         - role IDs allowed to use interwiki links
-//   interwikiUsers         - legacy user IDs allowed to use interwiki links (kept working, no longer edited in /panel)
 //   containerColor         - accent color for the bot's cards ("#rrggbb" or an RGB integer)
 const editMe = {
     default: {

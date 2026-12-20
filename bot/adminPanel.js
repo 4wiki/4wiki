@@ -145,7 +145,7 @@ const EXPORT_SECTIONS = {
     commands: { label: "Commands", description: "Per-command toggles", keys: ["commands"] },
     features: { label: "Features", description: "Background feature toggles", keys: ["features"] },
     speedrun: { label: "Speedrun", description: "Games and button emoji", keys: ["speedrunGames", "speedrunEmoji"] },
-    profile: { label: "Profile & permissions", description: "Nickname, bio, images, user lookup and interwiki access", keys: ["name", "bio", "pfp", "banner", "excludeImplicitGroups", "hiddenGroups", "interwikiRoles", "interwikiUsers"] },
+    profile: { label: "Profile & permissions", description: "Nickname, bio, images, user lookup and interwiki access", keys: ["name", "bio", "pfp", "banner", "excludeImplicitGroups", "hiddenGroups", "interwikiRoles"] },
     upload: { label: "Upload", description: "Upload limits and expiry", keys: ["upload"] },
     tracker: { label: "Tracker", description: "Tracker settings and event tracker", keys: ["tracker", "eventTracker", "trackerRoleId", "visitPingRoleId"] },
     watchers: { label: "Watchers", description: "Deletion, talk page, and Twitter channels", keys: ["deletionChannelId", "deletionWiki", "deletionCategory", "deletionRoleId", "talkChannelId", "deletionCheckIntervalMs", "talkCheckIntervalMs", "talkWikis", "twitterWatch"] },
