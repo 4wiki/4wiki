@@ -25,6 +25,15 @@ test("legacy deletion state only matches the category it was collected from", ()
     assert.equal(isSameSource(null, source), false);
 });
 
+test("deletion state matches the same category written with spaces or underscores", () => {
+    const spaced = stateSource(WIKI, "Category:Files for deletion");
+    const underscored = stateSource(WIKI, "Category:Files_for_deletion");
+
+    assert.equal(isSameSource({ wikiKey: spaced }, underscored), true);
+    assert.equal(isSameSource({ wikiKey: underscored }, spaced), true);
+    assert.equal(isSameSource({ wikiKey: spaced }, stateSource(WIKI, "Category:Candidates for deletion")), false);
+});
+
 test("the deletion ping accepts ids, mentions and nothing", () => {
     assert.equal(normalizeRolePing("1570491422321148044"), "<@&1570491422321148044>");
     assert.equal(normalizeRolePing("<@&1570491422321148044>"), "<@&1570491422321148044>");

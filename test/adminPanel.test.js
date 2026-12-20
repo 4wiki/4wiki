@@ -1,9 +1,10 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 
-const { buildModal } = require("../bot/adminPanel.js");
+const { buildModal, resolveDeletionChannelSelection } = require("../bot/adminPanel.js");
 const { normalizeCategoryTitle } = require("../functions/serverConfig.js");
 const { exportConfig, importConfig } = require("../functions/configTransfer.js");
+const { ChannelType } = require("discord.js");
 
 // an unknown server: only the config.js defaults apply.
 const GUILD = { id: "000000000000000000" };
@@ -45,20 +46,68 @@ test("visit and update tracker channel selects allow more than five channels", (
     }
 });
 
-test("the deletion watcher is configurable per server: channel, interval, category, ping role and wiki", () => {
+test("the deletion watcher is configurable per server: wiki, category, ping role, channel and interval", () => {
     const components = labels("deletionwatcher");
     assert.equal(components.length, 5);
+    // the modal lists the fields in this order.
+    assert.deepEqual(components.map(label => label.label), [
+        "Wiki to watch",
+        "Deletion category",
+        "Ping role",
+        "Deletion watcher channel",
+        "Deletion check interval (minutes)"
+    ]);
 
-    const category = components.find(label => label.label === "Deletion category").component;
+    const categoryLabel = components.find(label => label.label === "Deletion category");
+    const category = categoryLabel.component;
     assert.equal(category.type, 4); // text input
-    // the placeholder shows the effective default without forcing a value.
+    // the placeholder shows the friendly default without forcing a value.
     assert.equal(category.value, undefined);
-    assert.equal(category.placeholder, "Category:Candidates_for_deletion");
+    assert.equal(category.placeholder, "Candidates for deletion");
+    assert.doesNotMatch(categoryLabel.description ?? "", /Category:/);
 
     const role = components.find(label => label.label === "Ping role").component;
     assert.equal(role.type, 6); // role select
 
-    assert.equal(components.some(label => label.label === "Wiki to watch"), true);
+    const channel = components.find(label => label.label === "Deletion watcher channel").component;
+    assert.equal(channel.type, 8); // channel select
+});
+
+test("legacy deletion channels survive the channel select when it cannot show them", () => {
+    const guild = {
+        channels: {
+            cache: new Map([
+                ["111111111111111111", { id: "111111111111111111", type: ChannelType.GuildText }],
+                ["222222222222222222", { id: "222222222222222222", type: ChannelType.GuildVoice }]
+            ])
+        }
+    };
+
+    // a pick always wins.
+    assert.equal(resolveDeletionChannelSelection({
+        selectedChannelId: "333333333333333333",
+        storedChannelId: "111111111111111111",
+        guild
+    }), "333333333333333333");
+
+    // the stored channel was offered, so an empty select clears it.
+    assert.equal(resolveDeletionChannelSelection({ storedChannelId: "111111111111111111", guild }), null);
+
+    // a forum post, thread or deleted channel the select can't offer is kept.
+    assert.equal(resolveDeletionChannelSelection({ storedChannelId: "444444444444444444", guild }), "444444444444444444");
+    assert.equal(resolveDeletionChannelSelection({ storedChannelId: "222222222222222222", guild }), "222222222222222222");
+
+    assert.equal(resolveDeletionChannelSelection({}), null);
+});
+
+test("deletion category titles accept the prefix and spaces or underscores, and store the wiki form", () => {
+    assert.equal(normalizeCategoryTitle("Candidates for deletion"), "Category:Candidates_for_deletion");
+    assert.equal(normalizeCategoryTitle("Category:Candidates_for_deletion"), "Category:Candidates_for_deletion");
+    assert.equal(normalizeCategoryTitle("Candidates_for_deletion"), "Category:Candidates_for_deletion");
+    assert.equal(normalizeCategoryTitle("category: Files for deletion"), "Category:Files_for_deletion");
+    assert.equal(normalizeCategoryTitle("Files__for   deletion"), "Category:Files_for_deletion");
+    assert.equal(normalizeCategoryTitle(""), "Category:Candidates_for_deletion");
+    assert.equal(normalizeCategoryTitle(null, "Category:Fallback"), "Category:Fallback");
 });
 
 test("the permissions modal has no user select anymore", () => {
@@ -68,14 +117,6 @@ test("the permissions modal has no user select anymore", () => {
     assert.equal(labelsOnly[0].label, "Roles that can use interwiki");
     assert.equal(labelsOnly[0].component.type, 6); // role select
     assert.equal(components.some(component => component.component?.type === 5), false); // user select
-});
-
-test("deletion category titles are normalized to the Category namespace", () => {
-    assert.equal(normalizeCategoryTitle("Candidates for deletion"), "Category:Candidates for deletion");
-    assert.equal(normalizeCategoryTitle("Category:Candidates_for_deletion"), "Category:Candidates for deletion");
-    assert.equal(normalizeCategoryTitle("category: Files for deletion"), "Category:Files for deletion");
-    assert.equal(normalizeCategoryTitle(""), "Category:Candidates_for_deletion");
-    assert.equal(normalizeCategoryTitle(null, "Category:Fallback"), "Category:Fallback");
 });
 
 test("export and import keep the deletion category and ping role", () => {

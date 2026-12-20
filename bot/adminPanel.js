@@ -45,6 +45,8 @@ const {
     getTalkWikis,
     getDeletionWiki,
     getDeletionCategory,
+    formatCategoryName,
+    normalizeCategoryTitle,
     getDeletionRoleId,
     getInterwikiRoles,
     getUserLookupConfig,
@@ -137,6 +139,17 @@ const MAX_DATE_MS = 8.64e15;
 
 // discord caps a channel select at 25 values; every relay honours that cap.
 const MAX_CHANNEL_SELECT_VALUES = 25;
+
+// where the deletion watcher may post: text-like channels, forums (it opens its
+// own post there) and threads, including forum posts.
+const DELETION_CHANNEL_TYPES = [
+    ChannelType.GuildText,
+    ChannelType.GuildAnnouncement,
+    ChannelType.GuildForum,
+    ChannelType.AnnouncementThread,
+    ChannelType.PublicThread,
+    ChannelType.PrivateThread
+];
 
 // sections offered by the export config modal.
 const EXPORT_SECTIONS = {
@@ -1126,6 +1139,24 @@ function checkboxGroup({ id, options }) {
         );
 }
 
+// a saved deletion channel may be a forum post or thread that the select can
+// no longer offer (or one that was deleted): only default it when the server's
+// cache still has it as one of the selectable types.
+function isSelectableDeletionChannel(guild, channelId) {
+    if (!channelId) return false;
+    const channel = guild?.channels?.cache?.get?.(channelId);
+    return Boolean(channel && DELETION_CHANNEL_TYPES.includes(channel.type));
+}
+
+// the channel to save after the modal: a picked channel wins, an emptied select
+// clears a channel that was offered, and a stored channel the select couldn't
+// show is kept so legacy forum posts and threads are never lost.
+function resolveDeletionChannelSelection({ selectedChannelId = null, storedChannelId = null, guild = null } = {}) {
+    if (selectedChannelId) return selectedChannelId;
+    if (storedChannelId && !isSelectableDeletionChannel(guild, storedChannelId)) return storedChannelId;
+    return null;
+}
+
 function buildModal(type, guild, { origin = "component" } = {}) {
     const profile = getServerProfile(guild.id);
     const member = guild.members?.me;
@@ -1229,29 +1260,8 @@ function buildModal(type, guild, { origin = "component" } = {}) {
         modal.setTitle("Talk watcher").addLabelComponents(talkLabels);
     } else if (type === "deletionwatcher") {
         const deletionRoleId = String(getDeletionRoleId(guild.id) || "").match(/\d+/)?.[0] || "";
-        const deletionLabels = [
-            new LabelBuilder().setLabel("Deletion watcher channel ID").setDescription("A channel, forum post or thread ID").setTextInputComponent(
-                textInput({ id: "deletionChannelId", value: getWatcherChannel(guild.id, "deletion") || "" })
-            ),
-            new LabelBuilder().setLabel("Deletion check interval (minutes)").setTextInputComponent(
-                textInput({ id: "deletionIntervalMinutes", value: minutesValue(getWatcherInterval(guild.id, "deletion")) })
-            ),
-            new LabelBuilder().setLabel("Deletion category").setDescription("Empty = Category:Candidates_for_deletion").setTextInputComponent(
-                textInput({
-                    id: "deletionCategory",
-                    value: getServerConfig(guild.id).deletionCategory || "",
-                    placeholder: getDeletionCategory(guild.id)
-                })
-            ),
-            new LabelBuilder().setLabel("Ping role").setDescription("Mentioned silently in deletion notices").setRoleSelectMenuComponent(
-                new RoleSelectMenuBuilder()
-                    .setCustomId("deletionRole")
-                    .setMinValues(0)
-                    .setMaxValues(1)
-                    .setRequired(false)
-                    .setDefaultRoles(...(deletionRoleId ? [deletionRoleId] : []))
-            )
-        ];
+        const deletionChannelId = getWatcherChannel(guild.id, "deletion") || "";
+        const deletionLabels = [];
         if (Object.keys(catalogue).length > 0) {
             const currentDeletionWiki = resolveWikiKey(guild.id, getDeletionWiki(guild.id));
             deletionLabels.push(
@@ -1270,6 +1280,35 @@ function buildModal(type, guild, { origin = "component" } = {}) {
                 )
             );
         }
+        deletionLabels.push(
+            new LabelBuilder().setLabel("Deletion category").setDescription("Empty = Candidates for deletion · prefix and underscores optional").setTextInputComponent(
+                textInput({
+                    id: "deletionCategory",
+                    value: getServerConfig(guild.id).deletionCategory || "",
+                    placeholder: formatCategoryName(getDeletionCategory(guild.id))
+                })
+            ),
+            new LabelBuilder().setLabel("Ping role").setDescription("Mentioned silently in deletion notices").setRoleSelectMenuComponent(
+                new RoleSelectMenuBuilder()
+                    .setCustomId("deletionRole")
+                    .setMinValues(0)
+                    .setMaxValues(1)
+                    .setRequired(false)
+                    .setDefaultRoles(...(deletionRoleId ? [deletionRoleId] : []))
+            ),
+            new LabelBuilder().setLabel("Deletion watcher channel").setDescription("Where deletion notices are posted").setChannelSelectMenuComponent(
+                new ChannelSelectMenuBuilder()
+                    .setCustomId("deletionChannelId")
+                    .setChannelTypes(...DELETION_CHANNEL_TYPES)
+                    .setMinValues(0)
+                    .setMaxValues(1)
+                    .setRequired(false)
+                    .setDefaultChannels(...(isSelectableDeletionChannel(guild, deletionChannelId) ? [deletionChannelId] : []))
+            ),
+            new LabelBuilder().setLabel("Deletion check interval (minutes)").setTextInputComponent(
+                textInput({ id: "deletionIntervalMinutes", value: minutesValue(getWatcherInterval(guild.id, "deletion")) })
+            )
+        );
         modal.setTitle("Deletion watcher").addLabelComponents(deletionLabels);
     } else if (type === "twitterwatcher") {
         const tw = getTwitterWatchConfig(guild.id);
@@ -2100,7 +2139,16 @@ async function handleAdminModal(interaction) {
             });
         }
     } else if (type === "deletionwatcher") {
-        const deletionChannelId = interaction.fields.getTextInputValue("deletionChannelId").trim();
+        const selectedDeletionChannelId = interaction.fields.getSelectedChannels("deletionChannelId", false)?.first?.()?.id || null;
+        // a channel select can't offer every forum post or thread: when the
+        // stored channel wasn't shown and nothing else was picked, keep it
+        // instead of losing it. when it was shown, an empty select clears it.
+        const storedDeletionChannelId = getWatcherChannel(guildId, "deletion") || null;
+        const deletionChannelId = resolveDeletionChannelSelection({
+            selectedChannelId: selectedDeletionChannelId,
+            storedChannelId: storedDeletionChannelId,
+            guild: interaction.guild
+        });
         const deletionInterval = Number(interaction.fields.getTextInputValue("deletionIntervalMinutes"));
         let deletionWiki = null;
         try {
@@ -2108,7 +2156,10 @@ async function handleAdminModal(interaction) {
         } catch {
             // the wiki select is only shown when the server has wikis.
         }
-        const deletionCategory = interaction.fields.getTextInputValue("deletionCategory").trim();
+        const deletionCategoryInput = interaction.fields.getTextInputValue("deletionCategory").trim();
+        // stored canonical: "Category:" prefix and underscores, whichever way
+        // it was typed (the prefix and underscores are both optional).
+        const deletionCategory = deletionCategoryInput ? normalizeCategoryTitle(deletionCategoryInput) : null;
         const selectedRoles = interaction.fields.getSelectedRoles("deletionRole", false);
         const deletionRoleId = selectedRoles?.first?.()?.id || null;
         if (deletionChannelId && !/^\d{17,20}$/.test(deletionChannelId)) {
@@ -2117,7 +2168,7 @@ async function handleAdminModal(interaction) {
             errorMessage = "The check interval must be a positive number of minutes.";
         } else if (deletionInterval > MAX_INTERVAL_MINUTES) {
             errorMessage = `The check interval must be at most ${MAX_INTERVAL_MINUTES} minutes.`;
-        } else if (deletionCategory.length > 255) {
+        } else if (deletionCategory && deletionCategory.length > 255) {
             errorMessage = "The deletion category must be at most 255 characters.";
         } else {
             if (deletionRoleId) {
@@ -2898,6 +2949,7 @@ module.exports = {
     handleAdminInteraction,
     buildPanel,
     buildModal,
+    resolveDeletionChannelSelection,
     foldLegacyTrackerRoutes,
     formatTrackerAspect,
     mergeAspectChannels,

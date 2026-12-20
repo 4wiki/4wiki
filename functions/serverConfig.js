@@ -859,15 +859,25 @@ function getDeletionWiki(guildId) {
     return getDefaultWikiKey(guildId) || DELETION_WIKI;
 }
 
-// normalizes a category setting to a "Category:Name" title. accepts the full
-// title, just the name, and underscores instead of spaces, since every wiki
-// names its deletion category differently.
+// normalizes a category setting to a "Category:Name" title. the "Category:"
+// prefix is optional, and spaces and underscores are interchangeable (mediawiki
+// treats them the same), so every wiki's way of naming its deletion category
+// works. the result uses underscores, the canonical wiki form.
 function normalizeCategoryTitle(value, fallback = DELETION_CATEGORY || "Category:Candidates_for_deletion") {
-    const raw = String(value || "").trim().replace(/_/g, " ");
-    if (!raw) return fallback;
-    const match = raw.match(/^category\s*:\s*(.*)$/i);
-    const name = (match ? match[1] : raw).trim();
-    return name ? `Category:${name}` : fallback;
+    const toTitle = (input) => {
+        const raw = String(input ?? "").trim();
+        if (!raw) return null;
+        const match = raw.match(/^category\s*:\s*(.*)$/i);
+        const name = (match ? match[1] : raw).trim().replace(/[_\s]+/g, "_");
+        return name ? `Category:${name}` : null;
+    };
+    return toTitle(value) || toTitle(fallback) || "Category:Candidates_for_deletion";
+}
+
+// the category name as people write it: no namespace prefix, spaces instead of
+// underscores. used for hints and placeholders, never for queries.
+function formatCategoryName(value) {
+    return String(value ?? "").replace(/^category\s*:\s*/i, "").replace(/_/g, " ").trim();
 }
 
 // category the deletion watcher reads (config.js default, overridable per server).
@@ -1220,6 +1230,7 @@ module.exports = {
     getDeletionCategory,
     getDeletionRoleId,
     normalizeCategoryTitle,
+    formatCategoryName,
     isWikiEnabled,
     getDefaultWikiKey,
     getServerProfile,
