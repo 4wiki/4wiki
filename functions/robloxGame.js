@@ -237,6 +237,10 @@ function buildGameMessage(game, guildId = null) {
     if (description) {
         const chunks = chunkText(description);
         if (String(game.description ?? "").length > COLLAPSIBLE_DESCRIPTION_LENGTH) {
+            // a plain gap (no divider line) sets the collapsible apart from the header.
+            container.addSeparatorComponents(
+                new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Large).setDivider(false)
+            );
             container.components.push(buildCollapsible({
                 label: "Game description",
                 components: chunks.map(content => ({ type: 10, content }))
