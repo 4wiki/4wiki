@@ -1,5 +1,8 @@
 const assert = require("node:assert/strict");
-const { spawnSync } = require("node:child_process");
+const { execFileSync, spawnSync } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 const test = require("node:test");
 
 const { MessageFlags } = require("discord.js");
@@ -113,4 +116,25 @@ test("audio is converted to an opus voice message", { skip: !hasFfmpeg && "ffmpe
     const waveform = Buffer.from(voice.waveform, "base64");
     assert.equal(waveform.length, 256);
     assert.ok(Math.max(...waveform) > 0);
+});
+
+test("ogg/opus audio is kept without re-encoding", { skip: !hasFfmpeg && "ffmpeg is not installed" }, async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wikiguy-voice-test-"));
+    try {
+        const wavPath = path.join(dir, "input.wav");
+        const oggPath = path.join(dir, "input.ogg");
+        fs.writeFileSync(wavPath, makeWav(1));
+        execFileSync(process.env.FFMPEG_PATH || "ffmpeg", [
+            "-hide_banner", "-loglevel", "error", "-y",
+            "-i", wavPath, "-c:a", "libopus", oggPath
+        ]);
+
+        const ogg = fs.readFileSync(oggPath);
+        const voice = await prepareVoiceMessage(ogg, "ogg");
+
+        assert.ok(voice.data.equals(ogg), "the opus bytes should be sent as they are");
+        assert.ok(Math.abs(voice.duration - 1) < 0.2, `duration was ${voice.duration}`);
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
 });

@@ -142,7 +142,8 @@ async function handleAudioFile(interaction, wikiConfig, { url, mime, title }) {
         const audio = await downloadAudio(url);
         voice = await prepareVoiceMessage(audio, audioExtension(url, mime));
     } catch (err) {
-        console.warn(`Could not prepare "${title}" as a voice message:`, err.message);
+        // ffmpeg puts the useful part of a failure on stderr.
+        console.warn(`Could not prepare "${title}" as a voice message:`, err.stderr ? String(err.stderr).trim() : err.message);
     }
 
     if (isInteraction) {

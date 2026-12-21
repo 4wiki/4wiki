@@ -17,8 +17,9 @@ const FFPROBE = process.env.FFPROBE_PATH || "ffprobe";
 const VOICE_FILENAME = "voice-message.ogg";
 // discord draws one bar per waveform byte, and accepts at most 256 of them.
 const WAVEFORM_BARS = 256;
-// discord's default upload limit: don't download and transcode anything bigger.
-const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
+// the source is only transcoded (the upload is the small opus file), so allow
+// big inputs: a few minutes of wav easily passes 25 MB.
+const MAX_AUDIO_BYTES = 100 * 1024 * 1024;
 
 const AUDIO_EXTENSION = /\.(?:mp3|wav|ogg|oga|opus|flac|m4a|aac|wma|aif|aiff|webm)$/i;
 // these say nothing about the content, so the file extension decides instead.
@@ -91,7 +92,7 @@ function buildWaveform(pcm, bars = WAVEFORM_BARS) {
 async function downloadAudio(url) {
     const res = await fetch(url, {
         headers: { "User-Agent": getBotUserAgent() },
-        signal: AbortSignal.timeout(30000),
+        signal: AbortSignal.timeout(120000),
         validateDestination: true
     });
     if (!res.ok) throw new Error(`HTTP ${res.status} while downloading the audio file.`);
@@ -114,6 +115,35 @@ function audioExtension(url, mime) {
     return EXTENSION_BY_MIME[String(mime || "").toLowerCase()] || "bin";
 }
 
+// sample rate used to draw the waveform and measure the duration.
+const PCM_RATE = 8000;
+
+/**
+ * whether a file is already ogg/opus, the exact format discord voice messages
+ * need, so it can be sent without a lossy re-encode.
+ * @param {string} filePath
+ * @returns {Promise<boolean>}
+ */
+async function isOggOpus(filePath) {
+    try {
+        const { stdout } = await execFileAsync(FFPROBE, [
+            "-v", "error",
+            "-select_streams", "a:0",
+            "-show_entries", "stream=codec_name:format=format_name",
+            "-of", "json",
+            filePath
+        ], { timeout: 30000 });
+
+        const info = JSON.parse(stdout);
+        const codec = info.streams?.[0]?.codec_name;
+        const format = String(info.format?.format_name || "");
+        return codec === "opus" && format.split(",").includes("ogg");
+    } catch {
+        // if it can't be probed, let the converter try.
+        return false;
+    }
+}
+
 /**
  * converts audio to the opus/ogg discord needs and reads the metadata a
  * voice message carries (duration and waveform).
@@ -129,35 +159,32 @@ async function prepareVoiceMessage(input, extension = "bin") {
     try {
         await fs.writeFile(inputPath, input);
 
-        // discord only plays opus inside ogg; mp3/wav (and vorbis ogg) must be converted.
-        await execFileAsync(FFMPEG, [
-            "-hide_banner", "-loglevel", "error", "-y",
-            "-i", inputPath,
-            "-vn", "-ac", "1", "-ar", "48000",
-            "-c:a", "libopus", "-b:a", "64k",
-            outputPath
-        ], { timeout: 60000 });
-
-        const [{ stdout: durationText }, { stdout: pcm }] = await Promise.all([
-            execFileAsync(FFPROBE, [
-                "-v", "error",
-                "-show_entries", "format=duration",
-                "-of", "default=noprint_wrappers=1:nokey=1",
+        if (await isOggOpus(inputPath)) {
+            // already the format discord plays: keep the original bytes.
+            await fs.copyFile(inputPath, outputPath);
+        } else {
+            // discord only plays opus inside ogg; mp3/wav (and vorbis ogg) must be converted.
+            await execFileAsync(FFMPEG, [
+                "-hide_banner", "-loglevel", "error", "-y",
+                "-i", inputPath,
+                "-vn", "-ac", "1", "-ar", "48000",
+                "-c:a", "libopus", "-b:a", "64k",
                 outputPath
-            ], { timeout: 30000 }),
-            // a low sample rate is plenty to draw 256 bars and keeps memory small.
-            execFileAsync(FFMPEG, [
-                "-hide_banner", "-loglevel", "error",
-                "-i", outputPath,
-                "-f", "s16le", "-ac", "1", "-ar", "8000",
-                "pipe:1"
-            ], { encoding: "buffer", maxBuffer: 64 * 1024 * 1024, timeout: 60000 })
-        ]);
-
-        const duration = Number.parseFloat(String(durationText).trim());
-        if (!Number.isFinite(duration) || duration <= 0) {
-            throw new Error("could not read the audio duration.");
+            ], { timeout: 120000 });
         }
+
+        // a low sample rate is plenty to draw 256 bars and keeps memory small.
+        const { stdout: pcm } = await execFileAsync(FFMPEG, [
+            "-hide_banner", "-loglevel", "error",
+            "-i", outputPath,
+            "-f", "s16le", "-ac", "1", "-ar", String(PCM_RATE),
+            "pipe:1"
+        ], { encoding: "buffer", maxBuffer: 128 * 1024 * 1024, timeout: 120000 });
+
+        // measure from the decoded samples instead of trusting container metadata.
+        const sampleCount = Math.floor(pcm.length / 2);
+        if (sampleCount === 0) throw new Error("the converted audio has no samples.");
+        const duration = sampleCount / PCM_RATE;
 
         const waveform = buildWaveform(pcm);
         if (waveform.length === 0) throw new Error("could not build the audio waveform.");
