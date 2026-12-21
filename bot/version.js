@@ -1,26 +1,33 @@
-const { execSync } = require("child_process");
+const { execFileSync } = require("child_process");
 
 const REPOSITORY_URL = "https://github.com/4wiki/4wiki";
 
-let cached = null;
+function git(args) {
+    return execFileSync("git", args, {
+        cwd: __dirname,
+        stdio: ["ignore", "pipe", "ignore"]
+    }).toString().trim();
+}
 
-// commit the running code was checked out from (cached once).
+// commit the code on disk is checked out from. read on every call, not cached:
+// the bot can run for days across a deploy, and a cached value keeps showing
+// the commit it started on instead of the latest one.
 function getVersion() {
-    if (cached) return cached;
     try {
-        const full = execSync("git rev-parse HEAD", {
-            cwd: __dirname,
-            stdio: ["ignore", "pipe", "ignore"]
-        }).toString().trim();
+        const full = git(["rev-parse", "HEAD"]);
         if (/^[0-9a-f]{40}$/.test(full)) {
-            cached = { short: full.slice(0, 7), full, url: `${REPOSITORY_URL}/commit/${full}` };
-            return cached;
+            // tracked edits mean the code is not exactly that commit.
+            const dirty = git(["status", "--porcelain", "--untracked-files=no"]) !== "";
+            return {
+                short: `${full.slice(0, 7)}${dirty ? "-dirty" : ""}`,
+                full,
+                url: `${REPOSITORY_URL}/commit/${full}`
+            };
         }
     } catch {
         // not a git checkout: fall through.
     }
-    cached = { short: "unknown", full: null, url: null };
-    return cached;
+    return { short: "unknown", full: null, url: null };
 }
 
 module.exports = { getVersion, REPOSITORY_URL };
