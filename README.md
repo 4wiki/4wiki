@@ -79,7 +79,7 @@ Messages can also use interwiki links configured by the channel’s wiki, such a
 
 `{{Name}}` expands to the page `Template:Name`, like a template transclusion. `{{:Name}}` embeds the main-namespace page `Name`, and `{{:Help:Name}}` embeds `Help:Name`. `{{Help:Name}}` also embeds `Help:Name`. Likewise, `[[User:Name]]` shows the user’s profile, while `[[User:Name/subpage]]` embeds the user subpage.
 
-`[[game:263761432]]` or `[[game:https://www.roblox.com/games/263761432/Horrific-Housing]]` posts the same Roblox game card as `/game`. Named shortcuts can be configured in `GAME_SHORTCUTS` (config.js) or with **Game shortcuts** in `/panel`, so `[[game:crossroads]]` and `/game crossroads` stand in for the shortcut’s place ID. The `robloxGame` feature turns both the command and the inline syntax off.
+`[[game:263761432]]` or `[[game:https://www.roblox.com/games/263761432/Horrific-Housing]]` posts the same Roblox game card as `/game`. Named shortcuts can be configured in `GAME_SHORTCUTS` (config.js) or with **Game shortcuts** in `/panel`, so `[[game:crossroads]]` and `/game crossroads` stand in for the shortcut’s place ID. While the `robloxGame` feature is on, `[[game:...]]` takes precedence over a wiki page embed of the same name (an unknown name answers with the game error). The feature turns both the command and the inline syntax off.
 
 When adding a wiki, add its configuration to `WIKIS` and update `WIKI_MAP` or the relevant status messages as needed. Discord channel, category, and emoji IDs can be copied using Discord’s Developer Mode. Emoji values are optional; unset values are omitted from buttons and contribution score lists.
 

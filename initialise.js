@@ -11,7 +11,7 @@ const {
     pruneMap
 } = require("./bot/interactions.js");
 const { findSyntaxMatches } = require("./bot/messageParser.js");
-const { parsePlaceId, resolveGameInput, fetchRobloxGame, buildGameMessage } = require("./functions/robloxGame.js");
+const { resolveGameInput, fetchRobloxGame, buildGameMessage } = require("./functions/robloxGame.js");
 const { startDeletionWatch } = require("./bot/deletionWatch.js");
 const { startTalkWatch } = require("./bot/talkWatch.js");
 const { startTwitterWatch } = require("./bot/twitterWatch.js");
@@ -226,11 +226,11 @@ const GAME_PREFIX = "game";
 const MAX_INLINE_GAMES = 3;
 
 // splits the inline syntax of a message into wiki page requests and game
-// embeds. [[game:<place id, roblox link or shortcut>]] behaves like /game;
-// anything else stays a page request, including [[game:SomePage]] on a wiki
-// whose prefix is "game" (a game embed needs a place id, a Roblox link or a
-// configured shortcut). with the robloxGame feature off, [[game:...]] is an
-// ordinary page link again.
+// embeds. [[game:<place id, roblox link or shortcut>]] behaves like /game and
+// takes precedence over a page embed of the same name: while the robloxGame
+// feature is on, the game: prefix is reserved for game cards (an unknown name
+// answers with the game error instead of searching a page). with the feature
+// off, [[game:...]] is an ordinary page link again.
 function getInlineRequests(messageContent, channel) {
     const pageRequests = [];
     const gameInputs = [];
@@ -247,10 +247,8 @@ function getInlineRequests(messageContent, channel) {
 
         if (robloxGameEnabled && !isTemplate && prefix && prefix.toLowerCase() === GAME_PREFIX) {
             const resolved = resolveGameInput(body, gameShortcuts);
-            if (parsePlaceId(resolved)) {
-                if (!gameInputs.includes(resolved)) gameInputs.push(resolved);
-                continue;
-            }
+            if (!gameInputs.includes(resolved)) gameInputs.push(resolved);
+            continue;
         }
 
         const request = getWikiAndPageFromMatch(match, channel);
