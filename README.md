@@ -13,6 +13,7 @@
 ### Requirements
 
 - Node.js 17.3 or newer
+- FFmpeg and ffprobe on the PATH (or pointed at with `FFMPEG_PATH` / `FFPROBE_PATH`) so audio files can be sent as Discord voice messages
 - A Discord application and bot token from the [Discord Developer Portal](https://discord.com/developers/applications)
 
 ### Installation
@@ -78,6 +79,8 @@
 Messages can also use interwiki links configured by the channel’s wiki, such as `[[wikipedia:Chicken]]` or `[[commons:Main page]]`. The bot reads the source wiki’s MediaWiki interwiki map, verifies that the destination page exists through its API, and then creates the usual extract embed with a link to the destination wiki. Prefixes configured in `config.js` take precedence over interwiki prefixes.
 
 `{{Name}}` expands to the page `Template:Name`, like a template transclusion. `{{:Name}}` embeds the main-namespace page `Name`, and `{{:Help:Name}}` embeds `Help:Name`. `{{Help:Name}}` also embeds `Help:Name`. Likewise, `[[User:Name]]` shows the user’s profile, while `[[User:Name/subpage]]` embeds the user subpage.
+
+`[[File:Song.mp3]]` sends audio files (mp3, wav, ogg, and other audio types) as a Discord voice message, the playable waveform player, and posts the file button in a separate message, since a voice message cannot carry components. A message link gets the voice message first and the button after it; a slash command replies with the button first, then sends the voice message. The audio is converted to opus with ffmpeg; when that is unavailable, the usual file card is posted instead.
 
 `[[game:263761432]]` or `[[game:https://www.roblox.com/games/263761432/Horrific-Housing]]` posts the same Roblox game card as `/game`. Named shortcuts can be configured in `GAME_SHORTCUTS` (config.js) or with **Game shortcuts** in `/panel`, so `[[game:crossroads]]` and `/game crossroads` stand in for the shortcut’s place ID. While the `robloxGame` feature is on, `[[game:...]]` takes precedence over a wiki page embed of the same name (an unknown name answers with the game error). The feature turns both the command and the inline syntax off.
 
