@@ -2,6 +2,13 @@ const { fetch, assertJsonResponse } = require("./utils.js");
 const { getBotUserAgent } = require("../bot/name.js");
 const { newContainer } = require("./container.js");
 const {
+    isAudioFile,
+    audioExtension,
+    downloadAudio,
+    prepareVoiceMessage,
+    sendVoiceMessage
+} = require("./voiceMessage.js");
+const {
     AttachmentBuilder,
     MediaGalleryBuilder,
     MediaGalleryItemBuilder,
@@ -70,7 +77,18 @@ function buildFileContainer(url, mime, title, wikiConfig, guildId = null) {
         );
     }
 
-    // action row with button
+    container.addActionRowComponents(buildFileButtonRow(title, wikiConfig));
+
+    return container;
+}
+
+/**
+ * builds the link button that points at a file's mediawiki page.
+ * @param {string} title - the mediawiki page title (e.g. "File:foo.png").
+ * @param {object} wikiConfig - the wiki configuration.
+ * @returns {ActionRowBuilder}
+ */
+function buildFileButtonRow(title, wikiConfig) {
     const parts = title.split(':').map(s => encodeURIComponent(s.replace(/ /g, "_")));
     const pageUrl = `${wikiConfig.articlePath}${parts.join(':')}`;
 
@@ -88,9 +106,115 @@ function buildFileContainer(url, mime, title, wikiConfig, guildId = null) {
         }
     }
     row.addComponents(btn);
-    container.addActionRowComponents(row);
+    return row;
+}
 
-    return container;
+/**
+ * sends an audio file as a voice message and the file button as a separate
+ * message. discord does not allow components (or content) in a voice message,
+ * so the two can never share one message.
+ * @param {object} interaction - a message or interaction that asked for the file.
+ * @param {object} wikiConfig - the wiki configuration.
+ * @param {{url: string, mime: string, title: string}} file
+ * @returns {Promise<object|null>} the sent button message, or null when the
+ *   channel could not be reached and the normal file card should be used.
+ */
+async function handleAudioFile(interaction, wikiConfig, { url, mime, title }) {
+    const channel = interaction.channel
+        ?? (interaction.channelId && interaction.client?.channels
+            ? await interaction.client.channels.fetch(interaction.channelId).catch(() => null)
+            : null);
+    if (!channel || typeof channel.send !== "function") return null;
+
+    const isInteraction = typeof interaction.deferReply === "function";
+
+    // acknowledge a slash command before the slow download and conversion.
+    if (isInteraction && !interaction.deferred && !interaction.replied) {
+        try {
+            await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        } catch (err) {
+            console.warn("Could not defer the file interaction:", err.message);
+        }
+    }
+
+    let voice = null;
+    try {
+        const audio = await downloadAudio(url);
+        voice = await prepareVoiceMessage(audio, audioExtension(url, mime));
+    } catch (err) {
+        console.warn(`Could not prepare "${title}" as a voice message:`, err.message);
+    }
+
+    if (isInteraction) {
+        // a slash command replies with the button first: a voice message can't
+        // be an interaction response, so it follows in the channel.
+        const buttonMessage = voice
+            ? await respondToInteraction(interaction, {
+                components: [buildFileButtonRow(title, wikiConfig)],
+                allowedMentions: NO_MENTIONS
+            })
+            : await respondToInteraction(interaction, {
+                content: "",
+                components: [buildFileContainer(url, mime, title, wikiConfig, interaction.guildId)],
+                flags: MessageFlags.IsComponentsV2,
+                allowedMentions: NO_MENTIONS
+            });
+
+        if (voice) {
+            try {
+                await sendVoiceMessage(interaction.client, channel.id, voice);
+            } catch (err) {
+                console.warn(`Could not send "${title}" as a voice message:`, err.message);
+            }
+        }
+        return buttonMessage;
+    }
+
+    // messages: the voice message replies to the user, then the button follows
+    // as its own message (never a reply).
+    if (!voice) {
+        return await channel.send({
+            content: "",
+            components: [buildFileContainer(url, mime, title, wikiConfig, interaction.guildId)],
+            flags: MessageFlags.IsComponentsV2,
+            allowedMentions: NO_MENTIONS
+        });
+    }
+
+    let voiceMessage;
+    try {
+        try {
+            voiceMessage = await sendVoiceMessage(interaction.client, channel.id, voice, interaction.id);
+        } catch (err) {
+            // the reply reference is a nicety: retry plainly before giving up.
+            voiceMessage = await sendVoiceMessage(interaction.client, channel.id, voice);
+        }
+    } catch (err) {
+        console.warn(`Could not send "${title}" as a voice message:`, err.message);
+        return await channel.send({
+            content: "",
+            components: [buildFileContainer(url, mime, title, wikiConfig, interaction.guildId)],
+            flags: MessageFlags.IsComponentsV2,
+            allowedMentions: NO_MENTIONS
+        });
+    }
+
+    try {
+        return await channel.send({
+            components: [buildFileButtonRow(title, wikiConfig)],
+            allowedMentions: NO_MENTIONS
+        });
+    } catch (err) {
+        console.warn(`Could not send the button for "${title}":`, err.message);
+        return voiceMessage;
+    }
+}
+
+// answers an interaction in whatever state it is in.
+async function respondToInteraction(interaction, payload) {
+    if (interaction.replied) return interaction.followUp(payload);
+    if (interaction.deferred) return interaction.editReply(payload);
+    return interaction.reply(payload);
 }
 
 /**
@@ -152,6 +276,12 @@ async function handleFileRequest(wikiConfig, fileName, interaction) {
         const mime = info.mime || "";
         const title = page.title;
 
+        // audio goes out as a voice message, with the button in a second message.
+        if (isAudioFile(mime, url)) {
+            const audioReply = await handleAudioFile(interaction, wikiConfig, { url, mime, title });
+            if (audioReply) return audioReply;
+        }
+
         const container = newContainer(interaction.guildId);
         const files = [];
 
@@ -188,25 +318,7 @@ async function handleFileRequest(wikiConfig, fileName, interaction) {
             );
         }
 
-        // action row with button
-        const parts = title.split(':').map(s => encodeURIComponent(s.replace(/ /g, "_")));
-        const pageUrl = `${wikiConfig.articlePath}${parts.join(':')}`;
-
-        const row = new ActionRowBuilder();
-        const btn = new ButtonBuilder()
-            .setLabel(title.slice(0, 80))
-            .setStyle(ButtonStyle.Link)
-            .setURL(pageUrl);
-
-        if (wikiConfig.emoji) {
-            try {
-                btn.setEmoji(wikiConfig.emoji);
-            } catch (err) {
-                console.warn("Failed to set emoji on button:", err.message);
-            }
-        }
-        row.addComponents(btn);
-        container.addActionRowComponents(row);
+        container.addActionRowComponents(buildFileButtonRow(title, wikiConfig));
 
         const reply = interaction.deferred || interaction.replied ? interaction.editReply : interaction.reply;
         return await reply.call(interaction, {
