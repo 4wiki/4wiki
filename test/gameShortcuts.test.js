@@ -4,7 +4,7 @@ const test = require("node:test");
 const { resolveGameInput } = require("../functions/robloxGame.js");
 const { getGameShortcuts } = require("../functions/serverConfig.js");
 const { exportConfig, importConfig, sanitizeConfig } = require("../functions/configTransfer.js");
-const { buildModal, parseGameShortcuts, buildGameShortcutsRetryModal } = require("../bot/adminPanel.js");
+const { buildModal, parseGameShortcuts, replyGameShortcutsError } = require("../bot/adminPanel.js");
 
 const GUILD = { id: "000000000000000000" };
 
@@ -89,10 +89,32 @@ test("game shortcut parsing reports duplicates and bad ids", () => {
     assert.match(parseGameShortcuts('"crossroads": hello').error, /place ID or game link/);
 });
 
-test("the retry modal keeps the submitted shortcuts text", () => {
+test("the shortcut error reply keeps the submitted text", async () => {
+    const calls = [];
+    const interaction = {
+        deferred: true,
+        followUp: async payload => { calls.push(payload); return payload; }
+    };
     const raw = '"crossroads": 1818,\nbroken';
-    const modal = buildGameShortcutsRetryModal("123456789012345678", raw, "line 2 could not be read.").toJSON();
-    const input = modal.components.find(component => component.component?.custom_id === "gameShortcuts");
-    assert.equal(input.component.value, raw);
-    assert.match(modal.components[0].content, /line 2/);
+    await replyGameShortcutsError(interaction, raw, "line 2 could not be read.");
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].content, /line 2 could not be read/);
+    assert.match(calls[0].content, /broken/);
+    assert.ok(calls[0].content.length <= 2000);
+    // short text fits in the message, so nothing is attached.
+    assert.equal(calls[0].files, undefined);
+});
+
+test("long shortcut text is attached in full", async () => {
+    const calls = [];
+    const interaction = {
+        deferred: true,
+        followUp: async payload => { calls.push(payload); return payload; }
+    };
+    const raw = Array.from({ length: 300 }, (_, index) => `"game${index}": ${1000 + index}`).join(",\n");
+    await replyGameShortcutsError(interaction, raw, "Could not read the shortcuts JSON.");
+    assert.ok(calls[0].content.length <= 2000);
+    assert.match(calls[0].content, /truncated/);
+    assert.equal(calls[0].files.length, 1);
+    assert.equal(calls[0].files[0].attachment.toString("utf8"), raw);
 });

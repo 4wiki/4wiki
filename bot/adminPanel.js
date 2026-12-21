@@ -921,27 +921,6 @@ function parseGameShortcuts(text) {
     return { error: parts.join("\n") };
 }
 
-// reopens the shortcuts editor with exactly what was submitted, so a typo
-// never loses the list.
-function buildGameShortcutsRetryModal(guildId, raw, note, origin = "component") {
-    return new ModalBuilder()
-        .setCustomId(createModalId("gameshortcuts", guildId, origin))
-        .setTitle("Game shortcuts")
-        .addComponents(new TextDisplayBuilder().setContent(String(note || "Fix the shortcuts and submit again.")))
-        .addLabelComponents(
-            new LabelBuilder()
-                .setLabel("Shortcuts")
-                .setDescription("One per line: name: place ID or game link.")
-                .setTextInputComponent(
-                    textInput({
-                        id: "gameShortcuts",
-                        value: String(raw ?? "").slice(0, 4000),
-                        style: TextInputStyle.Paragraph
-                    })
-                )
-        );
-}
-
 function parseWikiMap(value) {
     const map = {};
     for (const rawLine of String(value || "").split(/\r?\n/)) {
@@ -1782,6 +1761,28 @@ function replyError(interaction, content) {
         : interaction.reply(payload)).catch(() => { });
 }
 
+// shows the submitted shortcuts back when they could not be read, so a typo
+// never loses the list. text too long for one message is attached in full.
+function replyGameShortcutsError(interaction, raw, note) {
+    const text = String(raw ?? "");
+    // a fence longer than any run of backticks inside the text keeps it intact.
+    const fence = text.includes("```") ? "````" : "```";
+    const header = `${note}\nNothing was saved. Your shortcuts:\n`;
+    const budget = Math.max(0, 2000 - header.length - fence.length - "json\n".length - fence.length - 60);
+    const shown = text.length <= budget ? text : `${text.slice(0, budget)}\n… (truncated)`;
+    const payload = {
+        content: `${header}${fence}json\n${shown}\n${fence}`,
+        flags: MessageFlags.Ephemeral
+    };
+    if (shown !== text) {
+        payload.files = [{ attachment: Buffer.from(text, "utf8"), name: "game-shortcuts.txt" }];
+        payload.content += "\nThe full text is attached.";
+    }
+    return (interaction.deferred || interaction.replied
+        ? interaction.followUp(payload)
+        : interaction.reply(payload)).catch(() => { });
+}
+
 function replySaveError(interaction) {
     return replyError(interaction, "Could not save your settings. Please try again later.");
 }
@@ -2229,9 +2230,7 @@ async function handleAdminModal(interaction) {
 
     // acknowledge immediately so discord never shows "Bot didn't respond in time".
     // Command modals reply directly instead (there is no message to update).
-    // Game shortcuts can answer with a fresh modal that keeps the submitted
-    // text, so it only defers once its json is readable.
-    if (!fromCommand && type !== "gameshortcuts") await interaction.deferUpdate().catch(() => { });
+    if (!fromCommand) await interaction.deferUpdate().catch(() => { });
 
     const guildId = interaction.guildId;
     const wasConfigured = isServerConfigured(guildId);
@@ -2684,18 +2683,14 @@ async function handleAdminModal(interaction) {
         }
         const raw = interaction.fields.getTextInputValue("gameShortcuts").trim();
         if (!raw) {
-            await interaction.deferUpdate().catch(() => { });
             saveOk = setServerOverrides(guildId, { gameShortcuts: {} });
             if (saveOk) successNote = "Game shortcuts cleared.";
         } else {
             const result = parseGameShortcuts(raw);
             if (result.error) {
-                // keep the submitted text: reopen the editor instead of throwing it away.
-                return interaction.showModal(
-                    buildGameShortcutsRetryModal(guildId, raw, result.error, issued?.origin || "component")
-                ).catch(() => replyError(interaction, result.error));
+                // show the text back: a typo must never lose the list.
+                return replyGameShortcutsError(interaction, raw, result.error);
             }
-            await interaction.deferUpdate().catch(() => { });
             saveOk = setServerOverrides(guildId, { gameShortcuts: result.shortcuts });
             if (saveOk) {
                 const count = Object.keys(result.shortcuts).length;
@@ -3227,7 +3222,7 @@ module.exports = {
     buildPanel,
     buildModal,
     parseGameShortcuts,
-    buildGameShortcutsRetryModal,
+    replyGameShortcutsError,
     resolveDeletionChannelSelection,
     foldLegacyTrackerRoutes,
     formatTrackerAspect,
