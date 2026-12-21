@@ -173,7 +173,8 @@ async function handleAudioFile(interaction, wikiConfig, { url, mime, title }) {
     // messages: the voice message replies to the user, then the button follows
     // as its own message (never a reply).
     if (!voice) {
-        return await channel.send({
+        // the usual file card replies to the user, like any other file request.
+        return await interaction.reply({
             content: "",
             components: [buildFileContainer(url, mime, title, wikiConfig, interaction.guildId)],
             flags: MessageFlags.IsComponentsV2,
@@ -191,7 +192,7 @@ async function handleAudioFile(interaction, wikiConfig, { url, mime, title }) {
         }
     } catch (err) {
         console.warn(`Could not send "${title}" as a voice message:`, err.message);
-        return await channel.send({
+        return await interaction.reply({
             content: "",
             components: [buildFileContainer(url, mime, title, wikiConfig, interaction.guildId)],
             flags: MessageFlags.IsComponentsV2,
