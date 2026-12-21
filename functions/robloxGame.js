@@ -167,6 +167,21 @@ function chunkText(text, maxLength = 3800) {
 
 const MAX_SELECT_OPTIONS = 25;
 
+// a game description longer than this goes behind a Collapsible.
+const COLLAPSIBLE_DESCRIPTION_LENGTH = 300;
+
+// discord.js has no builder for the Collapsible component (type 24) yet, so it
+// is plain JSON. ContainerBuilder only calls toJSON() on its children, which
+// this object provides, so it can sit inside the card's container.
+function buildCollapsible({ label, components, expanded = false }) {
+    return {
+        toJSON: () => ({
+            type: 24,
+            items: [{ label, expanded, components }]
+        })
+    };
+}
+
 // the select lists subplaces only; a string select holds at most 25 options.
 // the root place is excluded by its flag and by its id.
 function getSubplaceOptions(places, rootPlaceId = null) {
@@ -217,10 +232,19 @@ function buildGameMessage(game, guildId = null) {
     if (mediaCount > 0) container.addMediaGalleryComponents(gallery);
 
     // the full description as a quote, split into as many text displays as it needs.
+    // a long description is folded into a Collapsible so the card stays short.
     const description = toQuote(game.description);
     if (description) {
-        for (const chunk of chunkText(description)) {
-            container.addTextDisplayComponents(new TextDisplayBuilder().setContent(chunk));
+        const chunks = chunkText(description);
+        if (String(game.description ?? "").length > COLLAPSIBLE_DESCRIPTION_LENGTH) {
+            container.components.push(buildCollapsible({
+                label: "Game description",
+                components: chunks.map(content => ({ type: 10, content }))
+            }));
+        } else {
+            for (const chunk of chunks) {
+                container.addTextDisplayComponents(new TextDisplayBuilder().setContent(chunk));
+            }
         }
     }
 
