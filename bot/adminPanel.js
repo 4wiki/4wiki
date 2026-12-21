@@ -50,6 +50,7 @@ const {
     getDeletionRoleId,
     getInterwikiRoles,
     getUserLookupConfig,
+    getGameShortcuts,
     setCustomWiki,
     removeWiki,
     getRemovedWikiKeys,
@@ -72,6 +73,7 @@ const { getVersion } = require("./version.js");
 const { getBotUserAgent } = require("./name.js");
 const { getWikiUserGroups } = require("../functions/user.js");
 const { fetch: safeFetch } = require("../functions/utils.js");
+const { parsePlaceId } = require("../functions/robloxGame.js");
 
 const EDIT_PREFIX = "admin:edit:";
 const MODAL_PREFIX = "admin:modal:";
@@ -158,6 +160,7 @@ const EXPORT_SECTIONS = {
     customWikis: { label: "Custom wikis", description: "Presets added or removed with /admin", keys: ["customWikis", "removedWikis"] },
     commands: { label: "Commands", description: "Per-command toggles", keys: ["commands"] },
     features: { label: "Features", description: "Background feature toggles", keys: ["features"] },
+    games: { label: "Game shortcuts", description: "Named shortcuts for /game", keys: ["gameShortcuts"] },
     speedrun: { label: "Speedrun", description: "Games and button emoji", keys: ["speedrunGames", "speedrunEmoji"] },
     profile: { label: "Profile & permissions", description: "Nickname, bio, images, user lookup and interwiki access", keys: ["name", "bio", "pfp", "banner", "excludeImplicitGroups", "hiddenGroups", "interwikiRoles"] },
     upload: { label: "Upload", description: "Upload limits and expiry", keys: ["upload"] },
@@ -328,6 +331,9 @@ function buildPanel(guild, note = null) {
     }
     if (getServerCommandEnabled(guild.id, "cosmetic")) {
         configOptions.push({ label: "Cosmetic", value: "cosmetic", description: "Configure outfit lookups; for the untitled tag game wiki", emoji: "👕" });
+    }
+    if (getServerFeature(guild.id, "robloxGame")) {
+        configOptions.push({ label: "Game shortcuts", value: "gameshortcuts", description: "Named shortcuts for /game and [[game:...]]", emoji: "🕹️" });
     }
     if (getServerFeature(guild.id, "visitTracker")) {
         configOptions.push({ label: "Visit tracker", value: "tracker", description: "Visit milestones, frequency and universes", emoji: "🎮" });
@@ -1482,6 +1488,21 @@ function buildModal(type, guild, { origin = "component" } = {}) {
                 textInput({ id: "cosmeticWiki", value: getServerConfig(guild.id).cosmeticWiki || "untitled-tag-game" })
             )
         );
+    } else if (type === "gameshortcuts") {
+        const shortcuts = getGameShortcuts(guild.id);
+        modal.setTitle("Game shortcuts").addLabelComponents(
+            new LabelBuilder()
+                .setLabel("Shortcuts")
+                .setDescription("One per line: name: place ID or game link. Used by /game and [[game:...]].")
+                .setTextInputComponent(
+                    textInput({
+                        id: "gameShortcuts",
+                        value: Object.keys(shortcuts).length > 0 ? stripOuterBraces(JSON.stringify(shortcuts, null, 2)) : "",
+                        style: TextInputStyle.Paragraph,
+                        placeholder: '"crossroads": 1818,\n"test": 10101010'
+                    })
+                )
+        );
     } else if (type === "wikiconfig") {
         const defaultWikiOptions = (enabledWikis.length ? enabledWikis : Object.keys(catalogue)).slice(0, 25).map(key => {
             const wikiUrl = String(catalogue[key]?.baseUrl || "")
@@ -2550,6 +2571,51 @@ async function handleAdminModal(interaction) {
             errorMessage = `Unknown wiki key \`${key}\`.`;
         } else {
             saveOk = setServerOverrides(guildId, { cosmeticWiki: key });
+        }
+    } else if (type === "gameshortcuts") {
+        const raw = interaction.fields.getTextInputValue("gameShortcuts").trim();
+        if (!raw) {
+            saveOk = setServerOverrides(guildId, { gameShortcuts: {} });
+            if (saveOk) successNote = "Game shortcuts cleared.";
+        } else {
+            const parsedResult = parseJsonFragment(raw);
+            const parsed = parsedResult.value;
+            if (parsedResult.error) {
+                errorMessage = parsedResult.error;
+            } else if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+                errorMessage = "The shortcuts must be a JSON object of name: place ID.";
+            } else {
+                const shortcuts = {};
+                const seen = new Set();
+                for (const [name, value] of Object.entries(parsed)) {
+                    const key = String(name).trim();
+                    const lower = key.toLowerCase();
+                    const id = typeof value === "number" || typeof value === "string" ? String(value).trim() : "";
+                    if (!/^[A-Za-z][A-Za-z0-9 _-]{0,31}$/.test(key)) {
+                        errorMessage = `Invalid shortcut name \`${name}\`: start with a letter; up to 32 letters, numbers, spaces, dashes or underscores.`;
+                        break;
+                    }
+                    if (seen.has(lower)) {
+                        errorMessage = `The shortcut \`${key}\` is listed twice (names ignore case).`;
+                        break;
+                    }
+                    if (!parsePlaceId(id)) {
+                        errorMessage = `\`${key}\` needs a Roblox place ID or game link.`;
+                        break;
+                    }
+                    seen.add(lower);
+                    shortcuts[key] = id;
+                }
+                if (!errorMessage) {
+                    saveOk = setServerOverrides(guildId, { gameShortcuts: shortcuts });
+                    if (saveOk) {
+                        const count = Object.keys(shortcuts).length;
+                        successNote = count > 0
+                            ? `Saved ${count} game shortcut${count === 1 ? "" : "s"}.`
+                            : "Game shortcuts cleared.";
+                    }
+                }
+            }
         }
     } else if (type === "userlookup") {
         // validate the selections against the options this modal actually showed.

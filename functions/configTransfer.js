@@ -46,6 +46,7 @@ const SHORT_KEYS = {
     deletionRoleId: "dr",
     speedrunEmoji: "se",
     speedrunGames: "sg",
+    gameShortcuts: "gs",
     removedWikis: "rw",
     deletionCheckIntervalMs: "di",
     talkCheckIntervalMs: "ti",
@@ -226,6 +227,17 @@ function sanitizeConfig(raw) {
     }
     if (Array.isArray(raw.speedrunGames)) {
         out.speedrunGames = [...new Set(raw.speedrunGames.filter(name => typeof name === "string" && SETTING_PATTERN.test(name)))].slice(0, 20);
+    }
+
+    if (raw.gameShortcuts && typeof raw.gameShortcuts === "object" && !Array.isArray(raw.gameShortcuts)) {
+        const gameShortcuts = {};
+        for (const [name, value] of Object.entries(raw.gameShortcuts).slice(0, 50)) {
+            if (!/^[A-Za-z][A-Za-z0-9 _-]{0,31}$/.test(name)) continue;
+            const id = typeof value === "number" || typeof value === "string" ? String(value).trim() : "";
+            if (!/^\d+$/.test(id) && !/roblox\.com\/games\/\d+/i.test(id)) continue;
+            gameShortcuts[name] = id;
+        }
+        if (Object.keys(gameShortcuts).length > 0) out.gameShortcuts = gameShortcuts;
     }
 
     for (const key of ["trackerRoleId", "deletionChannelId", "deletionRoleId", "talkChannelId", "speedrunEmoji", "contribsEmoji", "visitPingRoleId"]) {

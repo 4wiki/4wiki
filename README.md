@@ -55,8 +55,9 @@
 | `WIKI_MAP` | Optional map of Discord channel or category IDs to wiki keys. Without a channel/category match, the wiki marked `default: true` is used. If none is marked, the first wiki is used. A server can replace its map with the **Wiki configuration** editor in `/panel`. |
 | `COMMANDS` | Enables or disables slash commands globally. Set a command to `false` to prevent registration. Available commands are `speedrun`, `contribs`, `wiki`, `game`, `parse`, `user`, `random`, `cosmetic`, `admin`, and `upload`. `/upload` is registered only in `UPLOAD.guildId` and `/cosmetic` only in `COSMETIC.guildId`. |
 | `FEATURES` | Defaults for background features: `inlineText`, `robloxGame`, `visitTracker`, `eventTracker`, `discordEvents`, `deletionWatch`, `talkWatch`, and `uploads`. Servers override them with `editMe` or `/panel`. The Roblox trackers default to `false`. |
+| `GAME_SHORTCUTS` | Named shortcuts for `/game` and `[[game:...]]`, mapping a name to a Roblox place ID or game link (e.g. `{ "crossroads": 1818 }`). Add entries to grow the list; servers can override it with **Game shortcuts** in `/panel`. |
 | `ADMIN_USER_IDS` | User IDs allowed to use `/panel` even without the **Manage Server** permission. |
-| `editMe` | Per-server configuration keyed by server ID (`default` applies everywhere): `name`, `pfp`, `bio`, `banner`, `defaultWiki`, `wikis`, `commands`, `features`, `speedrunGames`, `trackerRoleId`. Anything saved with `/panel` overrides it. |
+| `editMe` | Per-server configuration keyed by server ID (`default` applies everywhere): `name`, `pfp`, `bio`, `banner`, `defaultWiki`, `wikis`, `commands`, `features`, `speedrunGames`, `gameShortcuts`, `trackerRoleId`. Anything saved with `/panel` overrides it. |
 | `UPLOAD` | Configures `/upload` (`guildId`, approval expiry, per-file and total size limits, MediaWiki session reuse). |
 | `COSMETIC` | Configures `/cosmetic` (`guildId`). |
 | `TRACKER` | Configures the Roblox visit/update tracker: `guildId`, `roleId`, `distribution` (Discord channel → Roblox universe IDs; entries may set `ping: false` or their own `frequency`), `frequency`, `updateBatchWindowMs`, `updateMaxBatchAgeMs`, `updatePingAfterMs`, `intervalMs`. |
@@ -78,7 +79,7 @@ Messages can also use interwiki links configured by the channel’s wiki, such a
 
 `{{Name}}` expands to the page `Template:Name`, like a template transclusion. `{{:Name}}` embeds the main-namespace page `Name`, and `{{:Help:Name}}` embeds `Help:Name`. `{{Help:Name}}` also embeds `Help:Name`. Likewise, `[[User:Name]]` shows the user’s profile, while `[[User:Name/subpage]]` embeds the user subpage.
 
-`[[game:263761432]]` or `[[game:https://www.roblox.com/games/263761432/Horrific-Housing]]` posts the same Roblox game card as `/game`. The `robloxGame` feature turns both the command and the inline syntax off.
+`[[game:263761432]]` or `[[game:https://www.roblox.com/games/263761432/Horrific-Housing]]` posts the same Roblox game card as `/game`. Named shortcuts can be configured in `GAME_SHORTCUTS` (config.js) or with **Game shortcuts** in `/panel`, so `[[game:crossroads]]` and `/game crossroads` stand in for the shortcut’s place ID. The `robloxGame` feature turns both the command and the inline syntax off.
 
 When adding a wiki, add its configuration to `WIKIS` and update `WIKI_MAP` or the relevant status messages as needed. Discord channel, category, and emoji IDs can be copied using Discord’s Developer Mode. Emoji values are optional; unset values are omitted from buttons and contribution score lists.
 
@@ -97,6 +98,7 @@ The panel shows the server’s current nickname, bio, profile picture, banner, e
 - **Tracker** — Roblox visit/update tracker: multi-channel and ping-role selects, milestone interval, ping-after and batch window.
 - **Event tracker** — visibility radio group, grace period, ping role, a multi-channel select and an advanced layout for interval, look-ahead, distribution, Discord events, and max pages (with operator-owned deployment defaults for retry attempts and stagger).
 - **Wiki configuration** — one modal combining: the default wiki select, the multiline wiki map (`ID: wiki-key,` per line, quotes/commas optional), adding one or more wikis as JSON (indented fragments and unquoted keys accepted; `prefix`/`emoji` optional), and a comma-separated list of wiki keys to remove. Invalid syntax or unknown wiki keys are rejected with an ephemeral error. To make a newly added wiki the default, save it first, reopen the editor, then select it as the default wiki.
+- **Game shortcuts** — one JSON field mapping shortcut names to Roblox place IDs or game links (for example `{ "crossroads": 1818 }`). `/game` autocompletes the names, and `[[game:name]]` works inline too. Shown while the `robloxGame` feature is enabled.
 
 Server-locked features only show their buttons and checkbox options in the server where they can run: upload and the talk-page watcher in `UPLOAD.guildId`, the trackers and Discord events in `TRACKER.guildId`, and `/cosmetic` plus the untitled tag game preset in `COSMETIC.guildId`. The deletion watcher is available in every server.
 

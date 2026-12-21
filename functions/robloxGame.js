@@ -27,6 +27,18 @@ function parsePlaceId(input) {
     return null;
 }
 
+// a named shortcut from the server config ("crossroads") stands in for its
+// place id or link. an input that already is a place id or link is kept as-is,
+// and a literal "game:" prefix is accepted too (/game game:crossroads).
+function resolveGameInput(input, shortcuts = {}) {
+    let value = String(input ?? "").trim();
+    if (parsePlaceId(value)) return value;
+    const prefixed = value.match(/^game:(.+)$/i);
+    if (prefixed) value = prefixed[1].trim();
+    const match = Object.entries(shortcuts || {}).find(([name]) => String(name).toLowerCase() === value.toLowerCase());
+    return match ? String(match[1]).trim() : value;
+}
+
 async function fetchJson(url) {
     const response = await fetch(url, { signal: AbortSignal.timeout(10000) });
     if (!response.ok) throw new Error(`Roblox API returned HTTP ${response.status} (${url})`);
@@ -329,4 +341,4 @@ function buildPlaceDetailsMessage({ universeId, placeId, place, places, iconUrl 
     };
 }
 
-module.exports = { parsePlaceId, fetchRobloxGame, buildGameMessage, fetchUniversePlaces, fetchPlaceIcon, buildPlaceDetailsMessage };
+module.exports = { parsePlaceId, resolveGameInput, fetchRobloxGame, buildGameMessage, fetchUniversePlaces, fetchPlaceIcon, buildPlaceDetailsMessage };

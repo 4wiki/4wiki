@@ -11,7 +11,7 @@ const {
     pruneMap
 } = require("./bot/interactions.js");
 const { findSyntaxMatches } = require("./bot/messageParser.js");
-const { parsePlaceId, fetchRobloxGame, buildGameMessage } = require("./functions/robloxGame.js");
+const { parsePlaceId, resolveGameInput, fetchRobloxGame, buildGameMessage } = require("./functions/robloxGame.js");
 const { startDeletionWatch } = require("./bot/deletionWatch.js");
 const { startTalkWatch } = require("./bot/talkWatch.js");
 const { startTwitterWatch } = require("./bot/twitterWatch.js");
@@ -23,6 +23,7 @@ const {
     getDefaultWikiKey,
     getServerWikis,
     getServerWikiMap,
+    getGameShortcuts,
     isWikiEnabled,
     applyServerProfile,
     captureServerProfile,
@@ -225,16 +226,18 @@ const GAME_PREFIX = "game";
 const MAX_INLINE_GAMES = 3;
 
 // splits the inline syntax of a message into wiki page requests and game
-// embeds. [[game:<place id or roblox link>]] behaves like /game; anything else
-// stays a page request, including [[game:SomePage]] on a wiki whose prefix is
-// "game" (a game embed needs a place id or a Roblox link). with the robloxGame
-// feature off, [[game:...]] is an ordinary page link again.
+// embeds. [[game:<place id, roblox link or shortcut>]] behaves like /game;
+// anything else stays a page request, including [[game:SomePage]] on a wiki
+// whose prefix is "game" (a game embed needs a place id, a Roblox link or a
+// configured shortcut). with the robloxGame feature off, [[game:...]] is an
+// ordinary page link again.
 function getInlineRequests(messageContent, channel) {
     const pageRequests = [];
     const gameInputs = [];
     if (typeof messageContent !== "string") return { pageRequests, gameInputs };
 
     const robloxGameEnabled = getServerFeature(channel?.guildId, "robloxGame");
+    const gameShortcuts = getGameShortcuts(channel?.guildId);
 
     for (const match of findSyntaxMatches(messageContent)) {
         // {{...}} matches carry the prefix in group 1, [[...]] in group 3.
@@ -242,9 +245,12 @@ function getInlineRequests(messageContent, channel) {
         const prefix = isTemplate ? match[1] : match[3];
         const body = (isTemplate ? match[2] : match[4]).trim();
 
-        if (robloxGameEnabled && !isTemplate && prefix && prefix.toLowerCase() === GAME_PREFIX && parsePlaceId(body)) {
-            if (!gameInputs.includes(body)) gameInputs.push(body);
-            continue;
+        if (robloxGameEnabled && !isTemplate && prefix && prefix.toLowerCase() === GAME_PREFIX) {
+            const resolved = resolveGameInput(body, gameShortcuts);
+            if (parsePlaceId(resolved)) {
+                if (!gameInputs.includes(resolved)) gameInputs.push(resolved);
+                continue;
+            }
         }
 
         const request = getWikiAndPageFromMatch(match, channel);

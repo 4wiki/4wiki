@@ -52,6 +52,13 @@ const FEATURES = {
     contributionScores: true
 };
 
+// named shortcuts for /game and [[game:...]]: add entries here to grow the
+// list. a value is a roblox place id or a game link. servers can override the
+// whole list with Game shortcuts in /panel.
+const GAME_SHORTCUTS = {
+    "crossroads": 1818
+};
+
 // user ids allowed to use /panel even without Manage Server.
 const ADMIN_USER_IDS = ["538674236127182866"];
 
@@ -81,6 +88,7 @@ const CONFIG_BACKUP = {
 //   features               - { featureName: true/false }
 //   speedrunGames          - ["sb64", "sr", "abj"] games shown in /speedrun
 //   speedrunEmoji          - custom emoji ID for /speedrun buttons
+//   gameShortcuts          - { name: place ID } shortcuts for /game and [[game:name]]
 //   contribsEmoji          - custom emoji ID for /contribs score lists
 //   trackerRoleId          - role pinged by the Roblox tracker in this server
 //   deletionChannelId      - deletion watcher channel (falls back to config.js)
@@ -241,6 +249,7 @@ module.exports = {
     WIKI_MAP: typeof WIKI_MAP !== "undefined" ? WIKI_MAP : undefined,
     COMMANDS,
     FEATURES,
+    GAME_SHORTCUTS,
     ADMIN_USER_IDS,
     CONFIG_BACKUP,
     editMe,

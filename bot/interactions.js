@@ -20,7 +20,7 @@ const {
     UTG_VARIABLES
 } = require("../functions/speedrun.js");
 const { findOutfit, getOutfitChoices, buildOutfitResponse } = require("../functions/cosmetic.js");
-const { parsePlaceId, fetchRobloxGame, buildGameMessage, fetchUniversePlaces, fetchPlaceIcon, buildPlaceDetailsMessage } = require("../functions/robloxGame.js");
+const { parsePlaceId, resolveGameInput, fetchRobloxGame, buildGameMessage, fetchUniversePlaces, fetchPlaceIcon, buildPlaceDetailsMessage } = require("../functions/robloxGame.js");
 const { handleAdminInteraction, buildModal } = require("./adminPanel.js");
 const { handleUploadInteraction } = require("./uploadfile.js");
 const { getWikiChoicesFor } = require("./commands.js");
@@ -34,6 +34,7 @@ const {
     getServerConfig,
     getSavedConfig,
     getContribsEmoji,
+    getGameShortcuts,
     getUserLookupConfig,
     getInterwikiRoles,
     getServerFeature,
@@ -1222,6 +1223,20 @@ async function handleInteraction(interaction) {
             return interaction.respond(choices).catch(() => {});
         }
 
+        // /game autocompletes the shortcut names configured for this server.
+        if (interaction.commandName === 'game' && focused.name === 'game') {
+            const prefix = String(focused.value || '').trim().toLowerCase().replace(/^game:/, '');
+            const choices = Object.entries(getGameShortcuts(interaction.guildId))
+                .filter(([name]) => name.toLowerCase().includes(prefix))
+                .slice(0, 25)
+                .map(([name, value]) => ({
+                    name: name.slice(0, 100),
+                    value: name.slice(0, 100),
+                    description: `Game shortcut for ${value}`.slice(0, 100)
+                }));
+            return interaction.respond(choices).catch(() => {});
+        }
+
         // /random category autocomplete lists categories that have members.
         if (focused.name === 'category') {
             const wikiConfig = await resolveWikiConfigAsync(interaction, true);
@@ -1414,9 +1429,9 @@ async function handleInteraction(interaction) {
         if (!getServerFeature(interaction.guildId, 'robloxGame')) {
             return interaction.reply({ content: 'Roblox game cards are disabled in this server.', flags: MessageFlags.Ephemeral }).catch(() => {});
         }
-        const input = interaction.options.getString('game');
+        const input = resolveGameInput(interaction.options.getString('game'), getGameShortcuts(interaction.guildId));
         if (!parsePlaceId(input)) {
-            return interaction.reply({ content: 'Give me a Roblox game link or a place ID, e.g. `16732694052`.', flags: MessageFlags.Ephemeral }).catch(() => {});
+            return interaction.reply({ content: 'Give me a Roblox game link, a place ID (e.g. `16732694052`) or a configured shortcut.', flags: MessageFlags.Ephemeral }).catch(() => {});
         }
         try {
             if (!interaction.deferred && !interaction.replied) await interaction.deferReply();

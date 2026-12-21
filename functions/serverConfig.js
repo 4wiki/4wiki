@@ -4,6 +4,7 @@ const {
     editMe,
     COMMANDS,
     FEATURES,
+    GAME_SHORTCUTS,
     WIKIS,
     WIKI_MAP,
     ADMIN_USER_IDS,
@@ -293,9 +294,9 @@ function deepMerge(base, override) {
     }
     const result = { ...base };
     for (const [key, value] of Object.entries(override)) {
-        // distribution maps are complete snapshots: replace them so channels
-        // removed in /admin actually disappear.
-        if (key === "distribution") {
+        // distribution maps and game shortcuts are complete snapshots: replace
+        // them so entries removed in /admin actually disappear.
+        if (key === "distribution" || key === "gameShortcuts") {
             result[key] = value;
             continue;
         }
@@ -965,6 +966,21 @@ function getContribsEmoji(guildId) {
     return config.contribsEmoji || EMOJIS?.contribs || null;
 }
 
+// named shortcuts for /game and [[game:...]], e.g. { crossroads: "1818" }.
+// GAME_SHORTCUTS from config.js is the deployment list; a server's saved list
+// (from /panel) replaces it. names match case-insensitively.
+function getGameShortcuts(guildId) {
+    const raw = getServerConfig(guildId).gameShortcuts ?? GAME_SHORTCUTS;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+    const shortcuts = {};
+    for (const [name, value] of Object.entries(raw)) {
+        const key = String(name).trim();
+        if (!key || value === null || value === undefined || value === "") continue;
+        shortcuts[key] = String(value).trim();
+    }
+    return shortcuts;
+}
+
 // accent color for the bot's container cards, as an RGB integer, or null when
 // none is set. accepts "#rrggbb" from config.js and an integer from /panel.
 function getContainerColor(guildId) {
@@ -1252,6 +1268,7 @@ module.exports = {
     getTrackerRoleId,
     getSpeedrunEmoji,
     getContribsEmoji,
+    getGameShortcuts,
     getContainerColor,
     isAdminUser,
     applyServerProfile,
