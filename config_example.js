@@ -46,6 +46,13 @@ const FEATURES = {
     contributionScores: true
 };
 
+// named shortcuts for /game and [[game:...]]: add entries here to grow the
+// list. a value is a roblox place id or a game link. servers can override the
+// whole list with Game shortcuts in /panel.
+const GAME_SHORTCUTS = {
+    "crossroads": 1818
+};
+
 // user ids allowed to use /panel even without Manage Server (e.g. ["123456789012345678"]).
 const ADMIN_USER_IDS = [];
 
@@ -178,6 +185,7 @@ module.exports = {
     WIKI_MAP: typeof WIKI_MAP !== "undefined" ? WIKI_MAP : undefined,
     COMMANDS,
     FEATURES,
+    GAME_SHORTCUTS,
     ADMIN_USER_IDS,
     CONFIG_BACKUP,
     editMe,
