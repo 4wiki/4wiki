@@ -880,36 +880,76 @@ function validateGameShortcuts(entries) {
     return { shortcuts };
 }
 
+// splits one line into its name: value entries, so a forgotten comma between
+// entries on the same line still reads. quoted and bare names are accepted.
+function splitShortcutEntries(line) {
+    const text = String(line).trim()
+        .replace(/^[{[]\s*/, "")
+        .replace(/\s*[}\]]\s*,?\s*$/, "");
+    if (!text) return [];
+
+    const keyPattern = /(?:^|[\s,])(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9 _-]*?))\s*:/g;
+    const keys = [];
+    for (let match; (match = keyPattern.exec(text)) !== null;) {
+        const name = (match[1] ?? match[2] ?? "").trim();
+        // a url's scheme is a value, not the next key.
+        if (!match[1] && /^(https?|ftp)$/i.test(name)) continue;
+        keys.push({ name, start: match.index, end: keyPattern.lastIndex });
+    }
+
+    return keys.map((key, index) => {
+        const end = index + 1 < keys.length ? keys[index + 1].start : text.length;
+        const value = text.slice(key.end, end).trim().replace(/,\s*$/, "");
+        return `${key.name}: ${value}`;
+    });
+}
+
 // reads the shortcuts field as a whole first, then line by line so one broken
 // line doesn't hide the entries around it. returns { shortcuts } or
 // { error } with the first unreadable line and the entries that still read.
 function parseGameShortcuts(text) {
     const raw = String(text || "");
     const whole = parseJsonFragment(raw);
-    if (!whole.error && whole.value && typeof whole.value === "object" && !Array.isArray(whole.value)) {
-        return validateGameShortcuts(whole.value);
-    }
+    const wholeResult = !whole.error && whole.value && typeof whole.value === "object" && !Array.isArray(whole.value)
+        ? validateGameShortcuts(whole.value)
+        : null;
+    if (wholeResult && !wholeResult.error) return wholeResult;
 
     const readable = {};
     const problems = [];
     raw.split(/\r?\n/).forEach((line, index) => {
-        const cleaned = line.trim().replace(/,\s*$/, "");
-        if (!cleaned || cleaned === "{" || cleaned === "}") return;
-        const parsed = parseJsonFragment(cleaned);
-        if (parsed.error || !parsed.value || typeof parsed.value !== "object" || Array.isArray(parsed.value)) {
-            problems.push({ line: index + 1, text: line.trim() });
+        const trimmed = line.trim();
+        if (!trimmed || trimmed === "{" || trimmed === "}") return;
+        // a line may hold several entries: read them one by one so one
+        // forgotten comma doesn't discard the rest of the line.
+        const entries = splitShortcutEntries(trimmed);
+        if (entries.length === 0) {
+            problems.push({ line: index + 1, text: trimmed });
             return;
         }
-        Object.assign(readable, parsed.value);
+        for (const entry of entries) {
+            const parsed = parseJsonFragment(entry);
+            if (parsed.error || !parsed.value || typeof parsed.value !== "object" || Array.isArray(parsed.value)) {
+                problems.push({ line: index + 1, text: entry });
+                break;
+            }
+            Object.assign(readable, parsed.value);
+        }
     });
 
     const firstProblem = problems[0];
     const readableNames = Object.keys(readable);
-    // every line parsed on its own: the only problem was punctuation between
-    // them (a missing comma), so keep the entries instead of failing.
+
     if (!firstProblem && readableNames.length > 0) {
-        return validateGameShortcuts(readable);
+        const salvaged = validateGameShortcuts(readable);
+        // a line-by-line reading that validates wins over a mangled whole parse.
+        if (!salvaged.error) return salvaged;
+        return wholeResult || salvaged;
     }
+
+    // structurally valid JSON with invalid entries: its error is clearer.
+    if (wholeResult) return wholeResult;
+
     const parts = [
         `Could not read the shortcuts JSON${firstProblem ? ` (line ${firstProblem.line})` : ""}: ${describeJsonError(whole.error)}.`,
         firstProblem ? `The line \`${firstProblem.text.slice(0, 80)}\` is the first that could not be read.` : null,

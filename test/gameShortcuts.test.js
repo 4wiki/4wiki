@@ -75,6 +75,16 @@ test("a missing comma between shortcut lines is forgiven", () => {
     assert.deepEqual(result.shortcuts, { crossroads: "1818", test: "10101010" });
 });
 
+test("a missing comma on one line is forgiven too", () => {
+    const result = parseGameShortcuts('"a": "1818" "b": "https://www.roblox.com/games/42/Game"');
+    assert.deepEqual(result.shortcuts, {
+        a: "1818",
+        b: "https://www.roblox.com/games/42/Game"
+    });
+    // bare names and values work the same way.
+    assert.deepEqual(parseGameShortcuts("a: 1818 b: 42").shortcuts, { a: "1818", b: "42" });
+});
+
 test("game shortcut parsing keeps readable entries when one line is broken", () => {
     const result = parseGameShortcuts('"crossroads": 1818,\n"test": 10101010\nbroken line');
     assert.match(result.error, /line 3/);
