@@ -469,6 +469,8 @@ function getServerCommandEnabled(guildId, commandName) {
     if (commandName === "panel" || commandName === "setup") return true;
     const lockedGuild = GUILD_LOCKED_COMMANDS[commandName];
     if (lockedGuild && String(guildId) !== String(lockedGuild)) return false;
+    // /game only exists while Roblox game cards are enabled.
+    if (commandName === "game" && !getServerFeature(guildId, "robloxGame")) return false;
     const config = getServerConfig(guildId);
     const value = config.commands?.[commandName];
     // a per-server choice wins over the global default in config.js.
