@@ -5,7 +5,8 @@ const {
     isSameSource,
     stateSource,
     normalizeRolePing,
-    buildHeader
+    buildHeader,
+    strikeDeletedCandidates
 } = require("../bot/deletionWatch.js");
 
 const WIKI = { apiEndpoint: "https://example.com/w/api.php" };
@@ -42,4 +43,38 @@ test("the deletion ping accepts ids, mentions and nothing", () => {
 
     assert.equal(buildHeader(null), "## New pages for deletion");
     assert.equal(buildHeader("<@&1>"), "## New pages for deletion\n-# <@&1>");
+});
+
+test("strike edits never ping mentions left in old messages", async () => {
+    const unitText = "[File:A.png](<https://example.com/wiki/File:A.png>)";
+    const edits = [];
+    const fetched = {
+        // an old notice can still hold mention text, even with no ping role set now.
+        content: `* **${unitText}** [(delete)](<https://example.com/wiki/File:A.png?action=delete>) @everyone`,
+        edit: async options => { edits.push(options); }
+    };
+    const target = {
+        id: "123456789012345678",
+        messages: { fetch: async () => fetched }
+    };
+    const messages = [{
+        id: "223456789012345678",
+        channelId: target.id,
+        units: [{ title: "File:A.png", text: unitText, struck: false }]
+    }];
+
+    const updated = await strikeDeletedCandidates(
+        target,
+        messages,
+        new Set(),
+        null,
+        WIKI,
+        "Category:Candidates_for_deletion"
+    );
+
+    assert.equal(edits.length, 1);
+    assert.deepEqual(edits[0].allowedMentions, { parse: [] });
+    assert.match(edits[0].content, /\|\|~~\[File:A\.png\]/);
+    // fully struck messages are dropped from tracking.
+    assert.deepEqual(updated, []);
 });
