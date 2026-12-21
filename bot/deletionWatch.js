@@ -542,7 +542,10 @@ async function strikeDeletedCandidates(target, messages, currentMemberSet, clien
                 summaryFallback = true;
             }
 
-            if (content !== fetched.content) await fetched.edit(content);
+            // an edit is a new send as far as mentions go: the stored content
+            // can still hold mention text (a former ping role, wiki text like
+            // "@everyone"), so never let it ping again.
+            if (content !== fetched.content) await fetched.edit({ content, allowedMentions: { parse: [] } });
             if (summaryFallback) {
                 units.forEach(unit => { unit.struck = true; });
             } else {
