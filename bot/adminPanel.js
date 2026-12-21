@@ -841,6 +841,107 @@ function parseJsonFragment(raw) {
     return { error: `Invalid JSON: ${lastError.message}` };
 }
 
+// shortens JSON.parse's message to the useful part and adds a hint for the
+// usual mistakes in the shortcuts field.
+function describeJsonError(error) {
+    const message = String(error || "invalid JSON").replace(/^Invalid JSON:\s*/, "");
+    const reason = message.replace(/\s*in JSON at position.*$/i, "").trim();
+    const hints = [
+        [/Expected double-quoted property name/i, "a name is missing its quotes, or a comma is missing before it"],
+        [/Expected ',' or '}'/i, "an entry is missing a comma after it"],
+        [/Expected ':'/i, "a name is missing its colon"],
+        [/Unterminated string/i, "a quote is not closed"],
+        [/Unexpected token/i, "there is an extra character or a missing quote"]
+    ];
+    const hint = hints.find(([pattern]) => pattern.test(reason))?.[1];
+    return `${reason}${hint ? ` - ${hint}` : ""}`;
+}
+
+// checks one shortcut map. returns { shortcuts } or { error }.
+function validateGameShortcuts(entries) {
+    const shortcuts = {};
+    const seen = new Set();
+    for (const [name, value] of Object.entries(entries || {})) {
+        const key = String(name).trim();
+        const lower = key.toLowerCase();
+        const id = typeof value === "number" || typeof value === "string" ? String(value).trim() : "";
+        if (!/^[A-Za-z][A-Za-z0-9 _-]{0,31}$/.test(key)) {
+            return { error: `Invalid shortcut name \`${name}\`: start with a letter; up to 32 letters, numbers, spaces, dashes or underscores.` };
+        }
+        if (seen.has(lower)) {
+            return { error: `The shortcut \`${key}\` is listed twice (names ignore case).` };
+        }
+        if (!parsePlaceId(id)) {
+            return { error: `\`${key}\` needs a Roblox place ID or game link.` };
+        }
+        seen.add(lower);
+        shortcuts[key] = id;
+    }
+    return { shortcuts };
+}
+
+// reads the shortcuts field as a whole first, then line by line so one broken
+// line doesn't hide the entries around it. returns { shortcuts } or
+// { error } with the first unreadable line and the entries that still read.
+function parseGameShortcuts(text) {
+    const raw = String(text || "");
+    const whole = parseJsonFragment(raw);
+    if (!whole.error && whole.value && typeof whole.value === "object" && !Array.isArray(whole.value)) {
+        return validateGameShortcuts(whole.value);
+    }
+
+    const readable = {};
+    const problems = [];
+    raw.split(/\r?\n/).forEach((line, index) => {
+        const cleaned = line.trim().replace(/,\s*$/, "");
+        if (!cleaned || cleaned === "{" || cleaned === "}") return;
+        const parsed = parseJsonFragment(cleaned);
+        if (parsed.error || !parsed.value || typeof parsed.value !== "object" || Array.isArray(parsed.value)) {
+            problems.push({ line: index + 1, text: line.trim() });
+            return;
+        }
+        Object.assign(readable, parsed.value);
+    });
+
+    const firstProblem = problems[0];
+    const readableNames = Object.keys(readable);
+    // every line parsed on its own: the only problem was punctuation between
+    // them (a missing comma), so keep the entries instead of failing.
+    if (!firstProblem && readableNames.length > 0) {
+        return validateGameShortcuts(readable);
+    }
+    const parts = [
+        `Could not read the shortcuts JSON${firstProblem ? ` (line ${firstProblem.line})` : ""}: ${describeJsonError(whole.error)}.`,
+        firstProblem ? `The line \`${firstProblem.text.slice(0, 80)}\` is the first that could not be read.` : null,
+        readableNames.length > 0
+            ? `${readableNames.length} entr${readableNames.length === 1 ? "y" : "ies"} could still be read: ${readableNames.slice(0, 10).map(name => `\`${name}\``).join(", ")}.`
+            : null,
+        "Each line should look like `name: place ID`; commas between entries are optional."
+    ].filter(Boolean);
+    return { error: parts.join("\n") };
+}
+
+// reopens the shortcuts editor with exactly what was submitted, so a typo
+// never loses the list.
+function buildGameShortcutsRetryModal(guildId, raw, note, origin = "component") {
+    return new ModalBuilder()
+        .setCustomId(createModalId("gameshortcuts", guildId, origin))
+        .setTitle("Game shortcuts")
+        .addComponents(new TextDisplayBuilder().setContent(String(note || "Fix the shortcuts and submit again.")))
+        .addLabelComponents(
+            new LabelBuilder()
+                .setLabel("Shortcuts")
+                .setDescription("One per line: name: place ID or game link.")
+                .setTextInputComponent(
+                    textInput({
+                        id: "gameShortcuts",
+                        value: String(raw ?? "").slice(0, 4000),
+                        style: TextInputStyle.Paragraph
+                    })
+                )
+        );
+}
+
 function parseWikiMap(value) {
     const map = {};
     for (const rawLine of String(value || "").split(/\r?\n/)) {
@@ -1489,6 +1590,8 @@ function buildModal(type, guild, { origin = "component" } = {}) {
             )
         );
     } else if (type === "gameshortcuts") {
+        // the whole game card feature owns this editor.
+        if (!getServerFeature(guild.id, "robloxGame")) return null;
         const shortcuts = getGameShortcuts(guild.id);
         modal.setTitle("Game shortcuts").addLabelComponents(
             new LabelBuilder()
@@ -2126,7 +2229,9 @@ async function handleAdminModal(interaction) {
 
     // acknowledge immediately so discord never shows "Bot didn't respond in time".
     // Command modals reply directly instead (there is no message to update).
-    if (!fromCommand) await interaction.deferUpdate().catch(() => { });
+    // Game shortcuts can answer with a fresh modal that keeps the submitted
+    // text, so it only defers once its json is readable.
+    if (!fromCommand && type !== "gameshortcuts") await interaction.deferUpdate().catch(() => { });
 
     const guildId = interaction.guildId;
     const wasConfigured = isServerConfigured(guildId);
@@ -2573,48 +2678,30 @@ async function handleAdminModal(interaction) {
             saveOk = setServerOverrides(guildId, { cosmeticWiki: key });
         }
     } else if (type === "gameshortcuts") {
+        // a form opened before the feature was disabled must not apply.
+        if (!getServerFeature(guildId, "robloxGame")) {
+            return replyError(interaction, "Roblox game cards are disabled in this server.");
+        }
         const raw = interaction.fields.getTextInputValue("gameShortcuts").trim();
         if (!raw) {
+            await interaction.deferUpdate().catch(() => { });
             saveOk = setServerOverrides(guildId, { gameShortcuts: {} });
             if (saveOk) successNote = "Game shortcuts cleared.";
         } else {
-            const parsedResult = parseJsonFragment(raw);
-            const parsed = parsedResult.value;
-            if (parsedResult.error) {
-                errorMessage = parsedResult.error;
-            } else if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-                errorMessage = "The shortcuts must be a JSON object of name: place ID.";
-            } else {
-                const shortcuts = {};
-                const seen = new Set();
-                for (const [name, value] of Object.entries(parsed)) {
-                    const key = String(name).trim();
-                    const lower = key.toLowerCase();
-                    const id = typeof value === "number" || typeof value === "string" ? String(value).trim() : "";
-                    if (!/^[A-Za-z][A-Za-z0-9 _-]{0,31}$/.test(key)) {
-                        errorMessage = `Invalid shortcut name \`${name}\`: start with a letter; up to 32 letters, numbers, spaces, dashes or underscores.`;
-                        break;
-                    }
-                    if (seen.has(lower)) {
-                        errorMessage = `The shortcut \`${key}\` is listed twice (names ignore case).`;
-                        break;
-                    }
-                    if (!parsePlaceId(id)) {
-                        errorMessage = `\`${key}\` needs a Roblox place ID or game link.`;
-                        break;
-                    }
-                    seen.add(lower);
-                    shortcuts[key] = id;
-                }
-                if (!errorMessage) {
-                    saveOk = setServerOverrides(guildId, { gameShortcuts: shortcuts });
-                    if (saveOk) {
-                        const count = Object.keys(shortcuts).length;
-                        successNote = count > 0
-                            ? `Saved ${count} game shortcut${count === 1 ? "" : "s"}.`
-                            : "Game shortcuts cleared.";
-                    }
-                }
+            const result = parseGameShortcuts(raw);
+            if (result.error) {
+                // keep the submitted text: reopen the editor instead of throwing it away.
+                return interaction.showModal(
+                    buildGameShortcutsRetryModal(guildId, raw, result.error, issued?.origin || "component")
+                ).catch(() => replyError(interaction, result.error));
+            }
+            await interaction.deferUpdate().catch(() => { });
+            saveOk = setServerOverrides(guildId, { gameShortcuts: result.shortcuts });
+            if (saveOk) {
+                const count = Object.keys(result.shortcuts).length;
+                successNote = count > 0
+                    ? `Saved ${count} game shortcut${count === 1 ? "" : "s"}.`
+                    : "Game shortcuts cleared.";
             }
         }
     } else if (type === "userlookup") {
@@ -3139,6 +3226,8 @@ module.exports = {
     handleAdminInteraction,
     buildPanel,
     buildModal,
+    parseGameShortcuts,
+    buildGameShortcutsRetryModal,
     resolveDeletionChannelSelection,
     foldLegacyTrackerRoutes,
     formatTrackerAspect,

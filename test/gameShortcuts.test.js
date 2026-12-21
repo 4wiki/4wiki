@@ -4,7 +4,7 @@ const test = require("node:test");
 const { resolveGameInput } = require("../functions/robloxGame.js");
 const { getGameShortcuts } = require("../functions/serverConfig.js");
 const { exportConfig, importConfig, sanitizeConfig } = require("../functions/configTransfer.js");
-const { buildModal } = require("../bot/adminPanel.js");
+const { buildModal, parseGameShortcuts, buildGameShortcutsRetryModal } = require("../bot/adminPanel.js");
 
 const GUILD = { id: "000000000000000000" };
 
@@ -63,4 +63,36 @@ test("the game shortcuts modal is one brace-less json text field", () => {
     // the braces are added back when the field is parsed.
     assert.match(label.component.placeholder, /"crossroads": 1818/);
     assert.doesNotMatch(label.component.placeholder, /[{}]/);
+});
+
+test("game shortcut parsing wraps brace-less entries", () => {
+    const result = parseGameShortcuts('"crossroads": 1818,\n"test": 10101010');
+    assert.deepEqual(result.shortcuts, { crossroads: "1818", test: "10101010" });
+});
+
+test("a missing comma between shortcut lines is forgiven", () => {
+    const result = parseGameShortcuts('"crossroads": 1818\n"test": 10101010');
+    assert.deepEqual(result.shortcuts, { crossroads: "1818", test: "10101010" });
+});
+
+test("game shortcut parsing keeps readable entries when one line is broken", () => {
+    const result = parseGameShortcuts('"crossroads": 1818,\n"test": 10101010\nbroken line');
+    assert.match(result.error, /line 3/);
+    assert.match(result.error, /broken line/);
+    // the entries around the broken line are reported back.
+    assert.match(result.error, /crossroads/);
+    assert.match(result.error, /test/);
+});
+
+test("game shortcut parsing reports duplicates and bad ids", () => {
+    assert.match(parseGameShortcuts('"Crossroads": 1818,\n"crossroads": 1819').error, /twice/);
+    assert.match(parseGameShortcuts('"crossroads": hello').error, /place ID or game link/);
+});
+
+test("the retry modal keeps the submitted shortcuts text", () => {
+    const raw = '"crossroads": 1818,\nbroken';
+    const modal = buildGameShortcutsRetryModal("123456789012345678", raw, "line 2 could not be read.").toJSON();
+    const input = modal.components.find(component => component.component?.custom_id === "gameShortcuts");
+    assert.equal(input.component.value, raw);
+    assert.match(modal.components[0].content, /line 2/);
 });

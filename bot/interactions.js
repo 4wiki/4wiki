@@ -1225,6 +1225,8 @@ async function handleInteraction(interaction) {
 
         // /game autocompletes the shortcut names configured for this server.
         if (interaction.commandName === 'game' && focused.name === 'game') {
+            // a stale registration may still ask while the feature is off.
+            if (!getServerFeature(interaction.guildId, 'robloxGame')) return interaction.respond([]).catch(() => {});
             const prefix = String(focused.value || '').trim().toLowerCase().replace(/^game:/, '');
             const choices = Object.entries(getGameShortcuts(interaction.guildId))
                 .filter(([name]) => name.toLowerCase().includes(prefix))
