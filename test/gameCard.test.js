@@ -31,8 +31,15 @@ test("a short game description stays a text display", () => {
 
 test("a game description over 300 characters becomes a collapsible", () => {
     const components = cardComponents("x".repeat(301));
-    const collapsible = components.find(component => component.type === 24);
-    assert.ok(collapsible);
+    const collapsibleIndex = components.findIndex(component => component.type === 24);
+    assert.ok(collapsibleIndex >= 0);
+    const collapsible = components[collapsibleIndex];
+
+    // a separator with large spacing and no divider line sits right before it.
+    const separator = components[collapsibleIndex - 1];
+    assert.equal(separator.type, 14);
+    assert.equal(separator.spacing, 2);
+    assert.equal(separator.divider, false);
 
     const item = collapsible.items[0];
     assert.equal(item.label, "Game description");
