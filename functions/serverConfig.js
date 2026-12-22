@@ -968,12 +968,20 @@ function getContribsEmoji(guildId) {
     return config.contribsEmoji || EMOJIS?.contribs || null;
 }
 
+// a saved list only replaces the defaults when it has entries: an empty one
+// means the field was cleared, so the config.js defaults apply again.
+function resolveGameShortcutList(savedList, defaults) {
+    if (savedList && typeof savedList === "object" && !Array.isArray(savedList) && Object.keys(savedList).length > 0) {
+        return savedList;
+    }
+    return defaults && typeof defaults === "object" && !Array.isArray(defaults) ? defaults : {};
+}
+
 // named shortcuts for /game and [[game:...]], e.g. { crossroads: "1818" }.
 // GAME_SHORTCUTS from config.js is the deployment list; a server's saved list
 // (from /panel) replaces it. names match case-insensitively.
 function getGameShortcuts(guildId) {
-    const raw = getServerConfig(guildId).gameShortcuts ?? GAME_SHORTCUTS;
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+    const raw = resolveGameShortcutList(getServerConfig(guildId).gameShortcuts, GAME_SHORTCUTS);
     const shortcuts = {};
     for (const [name, value] of Object.entries(raw)) {
         const key = String(name).trim();
@@ -1271,6 +1279,7 @@ module.exports = {
     getSpeedrunEmoji,
     getContribsEmoji,
     getGameShortcuts,
+    resolveGameShortcutList,
     getContainerColor,
     isAdminUser,
     applyServerProfile,

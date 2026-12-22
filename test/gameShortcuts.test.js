@@ -2,8 +2,16 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 
 const { resolveGameInput } = require("../functions/robloxGame.js");
-const { getGameShortcuts } = require("../functions/serverConfig.js");
+const serverConfig = require("../functions/serverConfig.js");
+const { getGameShortcuts, resolveGameShortcutList } = serverConfig;
 const { exportConfig, importConfig, sanitizeConfig } = require("../functions/configTransfer.js");
+
+// roblox game cards are off by default; turn the feature on for this file
+// before adminPanel captures the function.
+const realGetServerFeature = serverConfig.getServerFeature;
+serverConfig.getServerFeature = (guildId, feature) =>
+    feature === "robloxGame" ? true : realGetServerFeature(guildId, feature);
+
 const { buildModal, parseGameShortcuts, replyGameShortcutsError } = require("../bot/adminPanel.js");
 
 const GUILD = { id: "000000000000000000" };
@@ -56,13 +64,37 @@ test("the game shortcuts modal is one brace-less json text field", () => {
     assert.equal(label.component.type, 4); // text input
     assert.equal(label.component.custom_id, "gameShortcuts");
     assert.equal(label.component.style, 2); // paragraph
-    // the default shortcut is shown without the outer braces.
-    assert.match(label.component.value, /"crossroads": "1818"/);
+    // the default shortcut is shown without the outer braces or value quotes.
+    assert.match(label.component.value, /^"crossroads": 1818/);
     assert.equal(label.component.value.trim().startsWith("{"), false);
     assert.equal(label.component.value.trim().endsWith("}"), false);
+    // no line keeps the json indentation: every entry starts at column 0.
+    for (const line of label.component.value.split("\n")) {
+        assert.equal(line, line.trimStart());
+    }
     // the braces are added back when the field is parsed.
     assert.match(label.component.placeholder, /"crossroads": 1818/);
     assert.doesNotMatch(label.component.placeholder, /[{}]/);
+});
+
+test("every config.js default shortcut is prefilled in the modal", () => {
+    const components = buildModal("gameshortcuts", GUILD).toJSON().components;
+    const lines = components[0].component.value.split("\n");
+    for (const name of Object.keys(getGameShortcuts(null))) {
+        assert.ok(
+            lines.some(line => line.startsWith(`"${name}": `)),
+            `${name} is missing from the prefill`
+        );
+    }
+});
+
+test("an empty saved list falls back to the config.js defaults", () => {
+    const defaults = { crossroads: "1818" };
+    assert.deepEqual(resolveGameShortcutList({}, defaults), defaults);
+    assert.deepEqual(resolveGameShortcutList(null, defaults), defaults);
+    assert.deepEqual(resolveGameShortcutList(undefined, defaults), defaults);
+    // a saved list with entries still wins over the defaults.
+    assert.deepEqual(resolveGameShortcutList({ mine: "42" }, defaults), { mine: "42" });
 });
 
 test("game shortcut parsing wraps brace-less entries", () => {
