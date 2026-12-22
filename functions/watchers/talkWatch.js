@@ -24,27 +24,22 @@
 //      profile avatar can be used as per-message overrides.
 
 const fs = require("fs");
-const path = require("path");
-const cheerio = require("cheerio");
-const { AttachmentBuilder, ChannelType } = require("discord.js");
+const { AttachmentBuilder, ChannelType, LabelBuilder, StringSelectMenuBuilder } = require("discord.js");
 
-const { fetch } = require("../functions/utils.js");
-const { getUserProfile } = require("../functions/user.js");
-const { getBotName } = require("./name.js");
-const {
-    TALK_WIKI,
-    UPLOAD
-} = require("../config.js");
-const { getServerFeature } = require("../functions/serverConfig.js");
-
-const { getServerWiki, getWatcherChannel, getWatcherInterval, getTalkWikis } = require("../functions/serverConfig.js");
-const { resolveStateFile } = require("../functions/monitorState.js");
+const { fetch, encodeWikiTitle } = require("../utils/index.js");
+const { resolveStateFile, writeStateFile } = require("../utils/state.js");
+const { getUserProfile } = require("../user.js");
+const { getBotUserAgent } = require("../../bot/name.js");
+const { registerPanelModal } = require("../../bot/panel/registry.js");
+const { textInput } = require("../../bot/panel/fields.js");
+const { TALK_WIKI, UPLOAD } = require("../../config.js");
+const { getServerFeature, getServerWiki, getServerWikis, getWatcherChannel, getWatcherInterval, getTalkWikis } = require("../serverConfig.js");
+const { resolveForumPost } = require("./watchers.js");
 
 // mediawiki convention: even namespaces are subject pages, odd ones are their
 // talk pages. user talk (3), blog talk and user blog talk are deliberately
 // excluded.
 const EXCLUDED_TALK_NAMESPACES = new Set([3]);
-let pollInProgress = false;
 const EXCLUDED_TALK_NAMESPACE_NAMES = new Set(["blog talk", "user blog talk"]);
 const FALLBACK_TALK_NAMESPACES = [1, 5, 7, 9, 11, 13, 15];
 const NAMESPACE_CACHE_MS = 60 * 60 * 1000;
@@ -63,13 +58,10 @@ const FRESH_DEPLOYMENT_WINDOW_MS = 15 * 60 * 1000;
 const WEBHOOK_NAME = "Talk Page Watcher (Fih bot)";
 const FORUM_POST_TITLE = "Talk page watcher";
 const FORUM_STARTER_MESSAGE = "New topics from the wiki's talk pages will be posted here.";
-
 const MONTHS = [
     "January", "February", "March", "April", "May", "June",
     "July", "August", "September", "October", "November", "December",
 ];
-
-const getBotUserAgent = () => `${getBotName()} Discord bot`;
 
 // the first scan's lower bound is kept across failed retries: recomputing it
 // from Date.now() would slide the window forward and drop topics.
@@ -81,7 +73,12 @@ function getTalkChannelId() {
 
 // --- state file ---
 
-// { webhookId, forumThreadId, processedIds: string[], lastCheck: ISO timestamp }
+// {
+//   webhookId, forumThreadId, lastCheck: ISO timestamp,
+//   processedIds: string[],               // delivered topic ids
+//   processedTimestamps: { [id]: ms },    // when each id was delivered (replay window)
+//   endpoints: { [wikiKey]: apiEndpoint } // where each id set came from
+// }
 // `fresh` is runtime-only (it's not saved): true when there's no usable state
 // file yet, meaning the watcher should limit its first check to a short window.
 function getReplayWindowStartMs(state) {
@@ -143,30 +140,28 @@ function loadState() {
     } catch (err) {
         if (err.code !== "ENOENT") {
             console.warn("talkWatch: failed to read state file, starting fresh:", err.message);
+            // keep the unreadable file for diagnosis instead of overwriting it.
+            try {
+                fs.renameSync(STATE_FILE, `${STATE_FILE}.corrupt-${Date.now()}`);
+            } catch {}
         }
         return { webhookId: null, forumThreadId: null, processedIds: [], processedTimestamps: {}, endpoints: {}, lastCheck: null, fresh: true };
     }
 }
 
 function saveState(state) {
+    const data = {
+        webhookId: state.webhookId || null,
+        forumThreadId: state.forumThreadId || null,
+        processedIds: (state.processedIds || []).slice(-MAX_PROCESSED_IDS),
+        // kept so the replay-window retention still works after a restart.
+        processedTimestamps: state.processedTimestamps || {},
+        endpoints: state.endpoints || {},
+        lastCheck: state.lastCheck || null,
+    };
     try {
-        const data = {
-            webhookId: state.webhookId || null,
-            forumThreadId: state.forumThreadId || null,
-            processedIds: (state.processedIds || []).slice(-MAX_PROCESSED_IDS),
-            // kept so the replay-window retention still works after a restart.
-            processedTimestamps: state.processedTimestamps || {},
-            endpoints: state.endpoints || {},
-            lastCheck: state.lastCheck || null,
-        };
-        const tempPath = `${STATE_FILE}.tmp`;
-        fs.writeFileSync(tempPath, JSON.stringify(data, null, 2));
-        // rename only after the write succeeded, so a failure keeps the last checkpoint.
-        fs.renameSync(tempPath, STATE_FILE);
+        writeStateFile(STATE_FILE, data);
     } catch (err) {
-        try {
-            fs.rmSync(`${STATE_FILE}.tmp`, { force: true });
-        } catch {}
         console.error("talkWatch: failed to write state file:", err.message);
     }
 }
@@ -174,7 +169,8 @@ function saveState(state) {
 // --- wiki api ---
 
 // discovers the wiki's talk namespaces from siteinfo so custom talk namespaces
-// are included automatically. cached for an hour; falls back to the built-ins.
+// are included automatically. cached for an hour. an API failure fails the scan
+// (see the catch); only an empty answer falls back to the built-ins.
 async function getTalkNamespaces(wikiConfig) {
     const cached = talkNamespacesCache.get(wikiConfig.apiEndpoint);
     if (cached?.ids && Date.now() < cached.expiresAt) {
@@ -236,7 +232,7 @@ function sectionNameFromSummary(change) {
     return decodeEntities(match[1]).replace(/\s+/g, " ").trim() || null;
 }
 
-function buildRecentChangesParams(state, namespaces, sinceMs = null) {
+function buildRecentChangesParams(namespaces, sinceMs = null) {
     const ids = Array.isArray(namespaces) && namespaces.length
         ? namespaces
         : FALLBACK_TALK_NAMESPACES;
@@ -262,7 +258,7 @@ function buildRecentChangesParams(state, namespaces, sinceMs = null) {
 
 async function getNewTopicChanges(wikiConfig, wikiKey, state, sinceMs = null) {
     const namespaces = await getTalkNamespaces(wikiConfig);
-    const baseParams = buildRecentChangesParams(state, namespaces, sinceMs);
+    const baseParams = buildRecentChangesParams(namespaces, sinceMs);
     const processed = new Set(state.processedIds);
     const changes = [];
     let rccontinue = null;
@@ -543,7 +539,6 @@ function findSignatureDate(text) {
             if (!best || match.index > best.index) {
                 best = { index: match.index, value: match[0] };
             }
-            if (match[0].length === 0) pattern.lastIndex += 1;
         }
     }
     return best;
@@ -639,7 +634,16 @@ async function buildAttachments(wikiConfig, images) {
             const res = await fetch(`${wikiConfig.apiEndpoint}?${params.toString()}`, {
                 headers: { "User-Agent": getBotUserAgent() },
             });
-            const page = Object.values((await res.json()).query?.pages || {})[0];
+            if (!res.ok) {
+                console.warn(`talkWatch: could not look up "${fileName}": HTTP ${res.status}`);
+                continue;
+            }
+            const json = await res.json();
+            if (json.error) {
+                console.warn(`talkWatch: could not look up "${fileName}": ${json.error.info || json.error.code}`);
+                continue;
+            }
+            const page = Object.values(json.query?.pages || {})[0];
             const info = page?.imageinfo?.[0];
             const url = info?.thumburl || info?.url;
             if (!url) continue;
@@ -690,62 +694,6 @@ async function buildAttachments(wikiConfig, images) {
 
 // --- discord target ---
 
-async function ensureOpen(thread) {
-    try {
-        if (thread.locked) await thread.setLocked(false);
-        if (thread.archived) await thread.setArchived(false);
-    } catch (err) {
-        console.error("talkWatch: failed to unlock/open forum post:", err.message);
-    }
-}
-
-async function resolveForumPost(client, forumChannel, preferredId) {
-    if (preferredId) {
-        try {
-            const thread = await client.channels.fetch(preferredId);
-            if (thread && thread.parentId === forumChannel.id) {
-                await ensureOpen(thread);
-                return thread;
-            }
-        } catch (err) {
-            console.warn("talkWatch: stored forum post not found, searching for it:", err.message);
-        }
-    }
-
-    const findIn = result => {
-        const collection = result?.threads ?? result;
-        return collection?.find?.(thread => thread.name === FORUM_POST_TITLE) || null;
-    };
-
-    let found = null;
-    try {
-        found = findIn(await forumChannel.threads.fetchActive());
-    } catch (err) {
-        console.warn("talkWatch: failed to fetch active forum posts:", err.message);
-    }
-    if (!found) {
-        try {
-            found = findIn(await forumChannel.threads.fetchArchived({ limit: 50 }));
-        } catch (err) {
-            console.warn("talkWatch: failed to fetch archived forum posts:", err.message);
-        }
-    }
-    if (found) {
-        await ensureOpen(found);
-        return found;
-    }
-
-    try {
-        return await forumChannel.threads.create({
-            name: FORUM_POST_TITLE,
-            message: { content: FORUM_STARTER_MESSAGE },
-        });
-    } catch (err) {
-        console.error("talkWatch: failed to create forum post:", err.message);
-        return null;
-    }
-}
-
 async function resolveTarget(client, state) {
     let channel;
     try {
@@ -762,7 +710,12 @@ async function resolveTarget(client, state) {
     }
 
     if (channel?.type === ChannelType.GuildForum) {
-        const post = await resolveForumPost(client, channel, state.forumThreadId);
+        const post = await resolveForumPost(client, channel, {
+            preferredId: state.forumThreadId,
+            title: FORUM_POST_TITLE,
+            starterMessage: FORUM_STARTER_MESSAGE,
+            label: "talkWatch"
+        });
         if (!post) return null;
         // persist the verified post so later runs reuse it.
         state.forumThreadId = post.id;
@@ -859,13 +812,12 @@ function discordUsername(name) {
 }
 
 function sectionUrl(pageTitle, sectionName, wikiConfig) {
-    const page = encodeURI(pageTitle.replace(/ /g, "_"));
     const anchor = encodeURIComponent(sectionName.replace(/ /g, "_"));
-    return `${wikiConfig.articlePath}${page}#${anchor}`;
+    return `${wikiConfig.articlePath}${encodeWikiTitle(pageTitle)}#${anchor}`;
 }
 
 function talkPageUrl(pageTitle, wikiConfig) {
-    return `${wikiConfig.articlePath}${encodeURI(pageTitle.replace(/ /g, "_"))}`;
+    return `${wikiConfig.articlePath}${encodeWikiTitle(pageTitle)}`;
 }
 
 function displayPageName(pageTitle) {
@@ -998,14 +950,11 @@ function startTalkWatch(client) {
     // reschedules itself so /admin changes (channel, interval, enabled) apply
     // without a restart - even when no channel was configured at startup.
     const loop = async () => {
-        if (getTalkChannelId() && getServerFeature(UPLOAD?.guildId, "talkWatch") && !pollInProgress) {
-            pollInProgress = true;
+        if (getTalkChannelId() && getServerFeature(UPLOAD?.guildId, "talkWatch")) {
             try {
                 await checkForNewTopics(client);
             } catch (error) {
                 console.error("talkWatch: check failed:", error.message);
-            } finally {
-                pollInProgress = false;
             }
         }
         const delay = Math.min(2 ** 31 - 1, Math.max(60 * 1000, Number(getWatcherInterval(UPLOAD?.guildId, "talk")) || 5 * 60 * 1000));
@@ -1014,6 +963,39 @@ function startTalkWatch(client) {
     loop();
     console.log("talkWatch: watching talk namespaces (except User talk, Blog talk and User blog talk).");
 }
+
+// the talk watcher settings editor belongs to the watcher.
+registerPanelModal("talkwatcher", (guild, { modal, minutesValue }) => {
+    const catalogue = getServerWikis(guild.id);
+    const talkLabels = [
+        new LabelBuilder().setLabel("Talk page watcher channel ID").setDescription("A channel, forum post or thread ID").setTextInputComponent(
+            textInput({ id: "talkChannelId", value: getWatcherChannel(guild.id, "talk") || "" })
+        ),
+        new LabelBuilder().setLabel("Talk check interval (minutes)").setTextInputComponent(
+            textInput({ id: "talkIntervalMinutes", value: minutesValue(getWatcherInterval(guild.id, "talk")) })
+        )
+    ];
+    // a select needs at least one option.
+    if (Object.keys(catalogue).length > 0) {
+        talkLabels.push(
+            new LabelBuilder().setLabel("Talk pages to watch").setStringSelectMenuComponent(
+                new StringSelectMenuBuilder()
+                    .setCustomId("talkWikis")
+                    .setPlaceholder("Wikis (empty = default wiki)")
+                    .setMinValues(0)
+                    .setMaxValues(Math.min(25, Object.keys(catalogue).length))
+                    .setRequired(false)
+                    .addOptions(Object.entries(catalogue).slice(0, 25).map(([key, wiki]) => ({
+                        label: String(wiki.name).slice(0, 100),
+                        value: key,
+                        default: getTalkWikis(guild.id).includes(key)
+                    })))
+            )
+        );
+    }
+    modal.setTitle("Talk watcher").addLabelComponents(talkLabels);
+    return modal;
+});
 
 module.exports = {
     startTalkWatch,

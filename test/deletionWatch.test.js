@@ -7,7 +7,7 @@ const {
     normalizeRolePing,
     buildHeader,
     strikeDeletedCandidates
-} = require("../bot/deletionWatch.js");
+} = require("../functions/watchers/deletionWatch.js");
 
 const WIKI = { apiEndpoint: "https://example.com/w/api.php" };
 
