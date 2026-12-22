@@ -94,7 +94,7 @@ const GAME_SHORTCUTS = {
 const ADMIN_USER_IDS = ["538674236127182866"];
 
 // settings saved by /panel live in data/server-config.json. a copy is written
-// to backups/ on startup and every `intervalMs`, keeping `retention` files.
+// to data/backups/ on startup and every `intervalMs`, keeping `retention` files.
 // the newest readable backup is restored automatically if the data file is
 // missing or corrupt.
 const CONFIG_BACKUP = {
@@ -277,7 +277,7 @@ const NOT_FOUND_DELETE_MS = 5000;
 module.exports = {
     BOT_NAME,
     WIKIS,
-    WIKI_MAP: typeof WIKI_MAP !== "undefined" ? WIKI_MAP : undefined,
+    WIKI_MAP,
     COMMANDS,
     FEATURES,
     GAME_SHORTCUTS,
