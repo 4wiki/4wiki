@@ -7,11 +7,16 @@ const test = require("node:test");
 const {
     resolveWatchConfig,
     runTwitterWatchRound,
-    startTwitterWatch
-} = require("../bot/twitterWatch.js");
+    startTwitterWatch,
+    getActiveWatchTargets
+} = require("../integrations/twitter/twitterWatch.js");
+const { EMBED_HOST } = require("../integrations/twitter/eyestalk/message.js");
 const { getTwitterWatchConfig, resolveTwitterChannelIds } = require("../functions/serverConfig.js");
 
-test("startTwitterWatch returns null when TWITTER_WATCH is disabled by default", () => {
+test("startTwitterWatch returns null when TWITTER_WATCH is disabled by default", (t) => {
+    // a local data/server-config.json can enable the watcher for a server, so
+    // only assert the default when nothing is configured in this checkout.
+    if (getActiveWatchTargets().length > 0) return t.skip("local server config enables the Twitter watcher");
     const timer = startTwitterWatch({});
     assert.equal(timer, null);
 });
@@ -21,7 +26,7 @@ test("Wikiguy imports eyestalk without starting Eyestalk's bot or creating data/
     const prevCwd = process.cwd();
     try {
         process.chdir(tmpDir);
-        const eyestalk = await import("../functions/eyestalk/index.js");
+        const eyestalk = await import("../integrations/twitter/eyestalk/index.js");
         assert.equal(typeof eyestalk.FetcherChain, "function");
         assert.equal(typeof eyestalk.StateStore, "function");
         assert.equal(typeof eyestalk.buildTweetMessage, "function");
@@ -123,7 +128,7 @@ test("runTwitterWatchRound uses Eyestalk primitives and posts via Wikiguy channe
         assert.equal(round2.filtered, 1);
         assert.equal(round2.published, 1);
         assert.equal(sentMessages.length, 1);
-        assert.match(sentMessages[0].content, /https:\/\/fixupx\.com\/doorswiki\/status\/102/);
+        assert.match(sentMessages[0].content, new RegExp(`https://${EMBED_HOST.replace(/\./g, "\\.")}/doorswiki/status/102`));
         assert.match(sentMessages[0].content, /@doorswiki/);
     } finally {
         fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -376,7 +381,7 @@ test("runTwitterWatchRound skips posts older than maxTweetAgeDays", async () => 
 });
 
 test("NitterFetcher.fetchUserTimeline keeps the most recent limit tweets and compares 64-bit IDs accurately", async () => {
-    const { NitterFetcher } = await import("../functions/eyestalk/index.js");
+    const { NitterFetcher } = await import("../integrations/twitter/eyestalk/index.js");
     const rssXml = `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/">
   <channel>
@@ -446,7 +451,7 @@ test("NitterFetcher.fetchUserTimeline keeps the most recent limit tweets and com
 });
 
 test("NitterFetcher reports HTTP 429 as retryable and keeps its Retry-After", async () => {
-    const { NitterFetcher, RetryableError } = await import("../functions/eyestalk/index.js");
+    const { NitterFetcher, RetryableError } = await import("../integrations/twitter/eyestalk/index.js");
     const fetcher = new NitterFetcher({ baseUrl: "https://nitter.example" });
     fetcher.fetch = async () => ({
         ok: false,
@@ -461,7 +466,7 @@ test("NitterFetcher reports HTTP 429 as retryable and keeps its Retry-After", as
 });
 
 test("NitterFetcher reports HTTP 502 as retryable", async () => {
-    const { NitterFetcher, RetryableError } = await import("../functions/eyestalk/index.js");
+    const { NitterFetcher, RetryableError } = await import("../integrations/twitter/eyestalk/index.js");
     const fetcher = new NitterFetcher({ baseUrl: "https://nitter.example" });
     fetcher.fetch = async () => ({
         ok: false,
@@ -476,7 +481,7 @@ test("NitterFetcher reports HTTP 502 as retryable", async () => {
 });
 
 test("FetcherChain retries a rate-limited backend after its Retry-After", async () => {
-    const { FetcherChain, RetryableError } = await import("../functions/eyestalk/index.js");
+    const { FetcherChain, RetryableError } = await import("../integrations/twitter/eyestalk/index.js");
     let calls = 0;
     const fetcher = {
         name: "flaky",
@@ -496,7 +501,7 @@ test("FetcherChain retries a rate-limited backend after its Retry-After", async 
 });
 
 test("FetcherChain retries a backend that failed with a transient 5xx", async () => {
-    const { FetcherChain, RetryableError } = await import("../functions/eyestalk/index.js");
+    const { FetcherChain, RetryableError } = await import("../integrations/twitter/eyestalk/index.js");
     let calls = 0;
     const fetcher = {
         name: "flaky",
@@ -516,7 +521,7 @@ test("FetcherChain retries a backend that failed with a transient 5xx", async ()
 });
 
 test("FetcherChain parks a rate-limited backend instead of waiting out a long Retry-After", async () => {
-    const { FetcherChain, RetryableError } = await import("../functions/eyestalk/index.js");
+    const { FetcherChain, RetryableError } = await import("../integrations/twitter/eyestalk/index.js");
     const fetcher = {
         name: "flaky",
         supportsTimeline: true,

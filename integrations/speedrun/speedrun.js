@@ -1,8 +1,11 @@
-const { fetch, assertJsonResponse } = require("./utils.js");
-const { SectionBuilder, TextDisplayBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags } = require("discord.js");
-const { newContainer } = require("./container.js");
-const { getServerWiki, getSpeedrunEmoji } = require("./serverConfig.js");const { getBotUserAgent } = require("../bot/name.js");
-const { getPageData } = require("./page.js");
+const { fetch, assertJsonResponse } = require("../../functions/utils/index.js");
+const { SectionBuilder, TextDisplayBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, LabelBuilder } = require("discord.js");
+const { newContainer } = require("../../functions/container.js");
+const { getServerWiki, getSpeedrunEmoji, getServerConfig, isSpeedrunGameEnabled } = require("../../functions/serverConfig.js");
+const { getBotUserAgent } = require("../../bot/name.js");
+const { getPageData } = require("../../functions/page.js");
+const { registerPanelModal } = require("../../bot/panel/registry.js");
+const { textInput, checkboxGroup } = require("../../bot/panel/fields.js");
 
 const SB64_CATEGORY_IDS = {
     ANY_PERCENT: 'z27jz052',
@@ -233,7 +236,7 @@ const GAME_WIKI_MAP = {
     ufg: 'untitled-farming-game'
 };
 
-function formatTime(seconds, forceMinutes = false) {
+function formatTime(seconds) {
     const totalMs = Math.round(seconds * 1000);
     const h = Math.floor(totalMs / 3600000);
     const m = Math.floor((totalMs % 3600000) / 60000);
@@ -304,12 +307,10 @@ async function handleSpeedrunRequest(interaction, gameKey, categoryId, levelId =
         const leaderboard = responseJson.data;
 
         if (!leaderboard.runs || leaderboard.runs.length === 0) {
-            const noRunsMsg = { content: `No runs found for this category.`, ephemeral: true };
+            const noRunsMsg = { content: "No runs found for this category.", flags: MessageFlags.Ephemeral };
             await interaction.deleteReply().catch(e => console.warn("Failed to delete reply:", e.message));
             return await interaction.followUp(noRunsMsg);
         }
-
-        const forceMinutes = leaderboard.runs.some(runItem => runItem.run.times.primary_t >= 60);
 
         const playersMap = new Map();
         leaderboard.players.data.forEach(p => {
@@ -345,7 +346,7 @@ async function handleSpeedrunRequest(interaction, gameKey, categoryId, levelId =
                 if (p.rel === "user") return playersMap.get(p.id) || "Unknown";
                 return p.name || "Guest";
             }).join(" @");
-            const time = formatTime(run.times.primary_t, forceMinutes);
+            const time = formatTime(run.times.primary_t);
             description += `${place}. \`${time}\`   [**@${players}**](${run.weblink})\n`;
         });
 
@@ -386,7 +387,7 @@ async function handleSpeedrunRequest(interaction, gameKey, categoryId, levelId =
     } catch (err) {
         console.error("Error fetching speedrun leaderboard:", err);
         const errorMessage = err.status === 400 ? `Speedrun.com: ${err.message}` : "An error occurred while fetching the leaderboard.";
-        const errorMsg = { content: errorMessage, ephemeral: true };
+        const errorMsg = { content: errorMessage, flags: MessageFlags.Ephemeral };
         if (interaction.deferred || interaction.replied) {
             await interaction.deleteReply().catch(() => {});
             return await interaction.followUp(errorMsg).catch(() => null);
@@ -395,6 +396,27 @@ async function handleSpeedrunRequest(interaction, gameKey, categoryId, levelId =
         }
     }
 }
+
+// the speedrun presets editor belongs to the speedrun integration.
+registerPanelModal("speedrun", (guild, { modal, SPEEDRUN_GAMES }) => {
+    modal.setTitle("Speedrun configuration").addLabelComponents(
+        new LabelBuilder().setLabel("Games shown in /speedrun").setCheckboxGroupComponent(
+            checkboxGroup({
+                id: "speedrunGames",
+                options: SPEEDRUN_GAMES.map(game => ({
+                    label: game.label,
+                    value: game.value,
+                    description: game.description,
+                    default: isSpeedrunGameEnabled(guild.id, game.value)
+                }))
+            })
+        ),
+        new LabelBuilder().setLabel("Button emoji ID (empty = default)").setTextInputComponent(
+            textInput({ id: "speedrunEmoji", value: getServerConfig(guild.id).speedrunEmoji || "" })
+        )
+    );
+    return modal;
+});
 
 module.exports = {
     handleSpeedrunRequest,

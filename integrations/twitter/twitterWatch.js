@@ -3,14 +3,16 @@
 // through Wikiguy's own discord.js client.
 
 const path = require("path");
-const config = require("../config.js");
-const { MONITOR_DIR } = require("../functions/monitorState.js");
-const { getTwitterWatchGuildConfigs, resolveTwitterChannelIds } = require("../functions/serverConfig.js");
+const config = require("../../config.js");
+const { sleep } = require("../../functions/utils/index.js");
+const { MONITOR_DIR } = require("../../functions/utils/state.js");
+const { getTwitterWatchGuildConfigs, getTwitterWatchConfig, resolveTwitterChannelIds } = require("../../functions/serverConfig.js");
+const { ChannelSelectMenuBuilder, ChannelType, LabelBuilder } = require("discord.js");
+const { registerPanelModal } = require("../../bot/panel/registry.js");
+const { textInput, checkboxGroup, MAX_CHANNEL_SELECT_VALUES } = require("../../bot/panel/fields.js");
 
 const DEFAULT_DB_PATH = path.join(MONITOR_DIR, "eyestalk", "state.db");
 const DEFAULT_TMP_DIR = path.join(MONITOR_DIR, "eyestalk", "tmp");
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let pollInProgress = false;
 
@@ -234,11 +236,11 @@ async function processTweet({
 async function runTwitterWatchRound(client, options = {}) {
     const watchConfig = options.watchConfig || resolveWatchConfig(config.TWITTER_WATCH, options.env);
     const channelIds = resolveTwitterChannelIds(watchConfig);
-    if (!watchConfig?.enabled || !channelIds.length) {
+    if (!watchConfig.enabled || !channelIds.length) {
         return { skipped: true, reason: "disabled or missing channelId" };
     }
 
-    const eyestalk = options.eyestalk || await import("../functions/eyestalk/index.js");
+    const eyestalk = options.eyestalk || await import("./eyestalk/index.js");
     const {
         buildFetcherChain,
         buildFilterChain,
@@ -489,7 +491,7 @@ async function getRetainedChain(target) {
         await existing.chain.close().catch(() => {});
         retainedChains.delete(target.id);
     }
-    const eyestalk = await import("../functions/eyestalk/index.js");
+    const eyestalk = await import("./eyestalk/index.js");
     const chain = eyestalk.buildFetcherChain(cfg);
     await chain.start();
     retainedChains.set(target.id, { chain, configKey });
@@ -554,7 +556,7 @@ function startTwitterWatch(client) {
 
     tick();
     activeWatchTimer = setInterval(tick, 60 * 1000);
-    if (typeof activeWatchTimer.unref === "function") activeWatchTimer.unref();
+    activeWatchTimer.unref();
     return activeWatchTimer;
 }
 
@@ -565,6 +567,49 @@ function ensureTwitterWatchStarted(client) {
     }
     return startTwitterWatch(client);
 }
+
+// the twitter relay settings editor belongs to the watcher.
+registerPanelModal("twitterwatcher", (guild, { modal, minutesValue }) => {
+    const tw = getTwitterWatchConfig(guild.id);
+    const channelIds = Array.isArray(tw.channelIds) ? tw.channelIds : [];
+    modal.setTitle("Twitter watcher").addLabelComponents(
+        new LabelBuilder().setLabel("Target Discord channels").setDescription("Where posts are relayed (up to 25)").setChannelSelectMenuComponent(
+            new ChannelSelectMenuBuilder()
+                .setCustomId("twitterChannelIds")
+                .setChannelTypes(
+                    ChannelType.GuildText,
+                    ChannelType.GuildAnnouncement,
+                    ChannelType.AnnouncementThread,
+                    ChannelType.PublicThread,
+                    ChannelType.PrivateThread
+                )
+                .setMinValues(0)
+                .setMaxValues(MAX_CHANNEL_SELECT_VALUES)
+                .setRequired(false)
+                .setDefaultChannels(...channelIds.slice(0, MAX_CHANNEL_SELECT_VALUES))
+        ),
+        new LabelBuilder().setLabel("Twitter/X handles").setDescription("Comma-separated handles without @ (e.g. doorswiki, lsplash)").setTextInputComponent(
+            textInput({ id: "twitterHandles", value: Array.isArray(tw.handles) ? tw.handles.join(", ") : "" })
+        ),
+        new LabelBuilder().setLabel("Check interval (minutes)").setTextInputComponent(
+            textInput({ id: "twitterIntervalMinutes", value: minutesValue(tw.intervalMs || 600000) })
+        ),
+        new LabelBuilder().setLabel("Keyword blacklist").setDescription("Comma-separated words or re:patterns to skip (optional)").setTextInputComponent(
+            textInput({ id: "twitterKeywordBlacklist", value: Array.isArray(tw.keywordBlacklist) ? tw.keywordBlacklist.join(", ") : "" })
+        ),
+        new LabelBuilder().setLabel("Skip post types").setCheckboxGroupComponent(
+            checkboxGroup({
+                id: "twitterSkipFlags",
+                options: [
+                    { label: "Retweets", value: "retweets", description: "Posts that are retweets of another tweet", default: Boolean(tw.skipRetweets) },
+                    { label: "Replies", value: "replies", description: "Posts that reply to another tweet", default: Boolean(tw.skipReplies) },
+                    { label: "Quotes", value: "quotes", description: "Posts that quote another tweet", default: Boolean(tw.skipQuotes) }
+                ]
+            })
+        )
+    );
+    return modal;
+});
 
 module.exports = {
     buildEyestalkConfig,
