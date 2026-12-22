@@ -2,7 +2,7 @@
   <img src="https://files.catbox.moe/bbp2yn.png" width="500" alt="banner">
 </p>
 
-<h3 align="center">the all-in-one bot for <a href="https://conecorp.cc">CONECORP</a> wikis</h3>
+<h3 align="center">the Discord bot 4 cool wikis</h3>
 
 <p align="center">
   <a href="https://discord.com/oauth2/authorize?client_id=1472272697798037524">Add to server</a>
@@ -109,7 +109,7 @@ Every panel action is acknowledged immediately, so Discord never shows “Bot di
 
 Settings are stored in `data/server-config.json` (gitignored). Precedence is: values saved with `/panel` → `editMe[serverId]` → `editMe.default` → global settings in `config.js`.
 
-Writes are atomic (temp file + rename), so a crash can’t leave a half-written file. On startup and every 12 hours (`CONFIG_BACKUP.intervalMs`) the file is copied into `backups/`, keeping the newest `CONFIG_BACKUP.retention` copies (30 by default). If `data/server-config.json` is missing or corrupt, the newest readable backup is restored automatically. If a save fails, `/panel` replies with an ephemeral error asking you to try again later instead of silently dropping the change. When the bot is removed from a server, that server's settings are archived to `data/archive/` and restored automatically if the bot is added back.
+Writes are atomic (temp file + rename), so a crash can’t leave a half-written file. On startup and every 12 hours (`CONFIG_BACKUP.intervalMs`) the file is copied into `data/backups/`, keeping the newest `CONFIG_BACKUP.retention` copies (30 by default). If `data/server-config.json` is missing or corrupt, the newest readable backup is restored automatically. If a save fails, `/panel` replies with an ephemeral error asking you to try again later instead of silently dropping the change. When the bot is removed from a server, that server's settings are archived to `data/archive/` and restored automatically if the bot is added back.
 
 ### Setting up a new server
 
