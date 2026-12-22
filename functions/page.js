@@ -1,6 +1,9 @@
-const { fetch, truncateToParagraphs: truncateContentToParagraphs, assertJsonResponse } = require("./utils.js");  
+const { fetch, assertJsonResponse, encodeWikiTitle, safeEmoji } = require("./utils/index.js");
+const { createCache } = require("./utils/cache.js");
 const { PAGE_CACHE_MS, WIKIS } = require("../config.js");
 const { getBotName, getBotUserAgent } = require("../bot/name.js");
+const { newContainer } = require("./container.js");
+const { ActionRowBuilder, ButtonBuilder, ButtonStyle, MediaGalleryBuilder, MediaGalleryItemBuilder, SectionBuilder, TextDisplayBuilder } = require("discord.js");
 const cheerio = require('cheerio');
 
 // mediawiki serves Special:Badtitle when a requested title is invalid. it is
@@ -11,35 +14,9 @@ function isBadTitle(title) {
 }
 
 // --- caching ---
-const CANONICAL_CACHE = new Map();
-const PAGE_DATA_CACHE = new Map();
-const INTERWIKI_CACHE = new Map();
-const MAX_CACHE_SIZE = 500;
-const CACHE_MS = PAGE_CACHE_MS;
-
-function getCachedValue(map, key) {
-    const entry = map.get(key);
-    if (!entry) return undefined;
-
-    if (Date.now() >= entry.expiresAt) {
-        map.delete(key);
-        return undefined;
-    }
-
-    return entry.value;
-}
-
-function setCachedValue(map, key, value) {
-    map.set(key, { value, expiresAt: Date.now() + CACHE_MS });
-    pruneCache(map);
-}
-
-function pruneCache(map) {
-    while (map.size > MAX_CACHE_SIZE) {
-        const firstKey = map.keys().next().value;
-        map.delete(firstKey);
-    }
-}
+const CANONICAL_CACHE = createCache({ ttlMs: PAGE_CACHE_MS });
+const PAGE_DATA_CACHE = createCache({ ttlMs: PAGE_CACHE_MS });
+const INTERWIKI_CACHE = createCache({ ttlMs: PAGE_CACHE_MS });
 
 // --- utilities ---
 function getFullSizeImageUrl(url) {
@@ -104,8 +81,7 @@ function linkIntroductionPageName(content, pageTitle, wikiConfig) {
     if (!pageName || !boldMatch[1].toLowerCase().includes(pageName.toLowerCase())) return content;
 
     const pageOnly = String(pageTitle).split("#")[0];
-    const parts = pageOnly.split(":").map(part => encodeURIComponent(part.replace(/ /g, "_")));
-    const url = `<${wikiConfig.articlePath}${parts.join(":")}>`;
+    const url = `<${wikiConfig.articlePath}${encodeWikiTitle(pageOnly)}>`;
     const linked = `[**${boldMatch[1]}**](${url})`;
     const start = boldMatch.index;
     const end = start + boldMatch[0].length;
@@ -144,10 +120,6 @@ function levenshteinDistance(left, right) {
 function htmlToMarkdown(html, baseUrl, $existing = null) {
     if (!html && !$existing) return "";
     const $ = $existing || cheerio.load(html);
-
-    if (!html && $existing) {
-        // if we're using an existing cheerio instance, we should work with it as is.
-    }
 
     // remove unwanted elements
     $('.toc, #toc, .mw-table-of-contents').remove();
@@ -233,7 +205,6 @@ function htmlToMarkdown(html, baseUrl, $existing = null) {
     // fix formatting: collapse multiple spaces and handle newlines
     text = text.replace(/[ \t]+/g, ' '); // collapse spaces/tabs
     text = text.replace(/\n\s*\n/g, '\n\n'); // max two newlines
-    text = text.replace(/ +/g, ' '); // one more pass for space cleanup after newline adjustments
 
     return text.trim();
 }
@@ -247,7 +218,7 @@ async function findCanonicalTitle(input, wikiConfig) {
     const wikiKey = wikiConfig.apiEndpoint || wikiConfig.baseUrl;
     const cacheKey = `${wikiKey}:${raw.toLowerCase()}`;
 
-    const cachedCanonical = getCachedValue(CANONICAL_CACHE, cacheKey);
+    const cachedCanonical = CANONICAL_CACHE.get(cacheKey);
     if (cachedCanonical !== undefined) return cachedCanonical;
 
     try {
@@ -272,7 +243,7 @@ async function findCanonicalTitle(input, wikiConfig) {
         if (page && page.missing === undefined) {
             const canonical = page.title;
             if (isBadTitle(canonical)) return null;
-            setCachedValue(CANONICAL_CACHE, cacheKey, canonical);
+            CANONICAL_CACHE.set(cacheKey, canonical);
             return canonical;
         }
 
@@ -296,7 +267,7 @@ async function findCanonicalTitle(input, wikiConfig) {
         if (topResult) {
             const canonical = topResult.title;
             if (isBadTitle(canonical)) return null;
-            setCachedValue(CANONICAL_CACHE, cacheKey, canonical);
+            CANONICAL_CACHE.set(cacheKey, canonical);
             return canonical;
         }
     } catch (err) {
@@ -338,12 +309,12 @@ async function getPageData(input, wikiConfig, { allowSearch = true } = {}) {
     const cacheKey = `${wikiKey}:${raw.toLowerCase()}`;
 
     // 1. check cache
-    const cachedCanonical = getCachedValue(CANONICAL_CACHE, cacheKey);
+    const cachedCanonical = CANONICAL_CACHE.get(cacheKey);
     if (cachedCanonical !== undefined) {
         if (isBadTitle(cachedCanonical)) return null;
         const canonical = cachedCanonical;
         const pageCacheKey = `${wikiKey}:${canonical}`;
-        const cachedPageData = getCachedValue(PAGE_DATA_CACHE, pageCacheKey);
+        const cachedPageData = PAGE_DATA_CACHE.get(pageCacheKey);
         if (cachedPageData !== undefined) {
             return { canonical, ...cachedPageData };
         }
@@ -416,9 +387,9 @@ async function getPageData(input, wikiConfig, { allowSearch = true } = {}) {
         const data = { extract, imageUrl, imageSvgUrl };
 
         // 5. update cache
-        setCachedValue(CANONICAL_CACHE, cacheKey, canonical);
+        CANONICAL_CACHE.set(cacheKey, canonical);
 
-        setCachedValue(PAGE_DATA_CACHE, `${wikiKey}:${canonical}`, data);
+        PAGE_DATA_CACHE.set(`${wikiKey}:${canonical}`, data);
 
         return { canonical, ...data };
 
@@ -435,12 +406,14 @@ function getInterwikiPrefix(input) {
 }
 
 async function getInterwikiEntries(sourceWikiConfig, prefix) {
-    const sourceKey = sourceWikiConfig.prefix || sourceWikiConfig.baseUrl;
+    // scope the cache to the actual source, not a guild-editable alias/prefix.
+    const sourceKey = sourceWikiConfig.apiEndpoint || sourceWikiConfig.baseUrl;
     const cacheKey = `${sourceKey}:${prefix.toLowerCase()}`;
-    const cached = getCachedValue(INTERWIKI_CACHE, cacheKey);
+    const cached = INTERWIKI_CACHE.get(cacheKey);
     if (cached !== undefined) return cached;
 
     const entries = [];
+    let lookedUp = false;
     const addEntry = entry => {
         if (!entry?.url || !String(entry.url).includes('$1')) return;
         if (!entries.some(existing => existing.url === entry.url)) entries.push(entry);
@@ -458,6 +431,7 @@ async function getInterwikiEntries(sourceWikiConfig, prefix) {
         });
         await assertJsonResponse(res);
         const json = await res.json();
+        lookedUp = true;
         for (const entry of json.query?.interwikemap || []) {
             if (String(entry.prefix || '').toLowerCase() === prefix.toLowerCase()) addEntry(entry);
         }
@@ -469,7 +443,9 @@ async function getInterwikiEntries(sourceWikiConfig, prefix) {
         const res = await fetch(`${sourceWikiConfig.baseUrl}/Special:Interwiki`, {
             headers: { 'User-Agent': getBotUserAgent() }
         });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const $ = cheerio.load(await res.text());
+        lookedUp = true;
         $('.mw-interwikitable-row').each((_, row) => {
             const cells = $(row).find('td');
             const rowPrefix = cells.eq(0).text().trim();
@@ -482,7 +458,9 @@ async function getInterwikiEntries(sourceWikiConfig, prefix) {
         console.warn('special interwiki lookup failed:', err?.message || err);
     }
 
-    setCachedValue(INTERWIKI_CACHE, cacheKey, entries);
+    // never cache a failed lookup: a transient outage would hide the prefix
+    // until the cache expires.
+    if (lookedUp) INTERWIKI_CACHE.set(cacheKey, entries);
     return entries;
 }
 
@@ -599,18 +577,22 @@ async function resolveInterwikiPage(input, sourceWikiConfig, depth = 0) {
     };
 }
 
-async function getSectionChoices(pageTitle, prefix, wikiConfig) {
-    if (!pageTitle || !wikiConfig) return [];
+async function fetchPageSections(pageTitle, wikiConfig) {
     const canonical = await findCanonicalTitle(pageTitle, wikiConfig) || pageTitle;
     const params = new URLSearchParams({ action: "parse", format: "json", prop: "sections", page: canonical });
+    const res = await fetch(`${wikiConfig.apiEndpoint}?${params}`, { headers: { "User-Agent": getBotUserAgent() } });
+    await assertJsonResponse(res);
+    return (await res.json()).parse?.sections || [];
+}
+
+async function getSectionChoices(pageTitle, prefix, wikiConfig) {
+    if (!pageTitle || !wikiConfig) return [];
     try {
-        const res = await fetch(`${wikiConfig.apiEndpoint}?${params}`, { headers: { "User-Agent": getBotUserAgent() } });
-        await assertJsonResponse(res);
-        const sections = (await res.json()).parse?.sections || [];
+        const sections = await fetchPageSections(pageTitle, wikiConfig);
         const search = String(prefix || "").toLowerCase();
         return sections
             .map(section => {
-                const name = section.line.replace(/<[^>]*>?/gm, "");
+                const name = cleanSectionName(section.line);
                 return { name, value: name };
             })
             .filter(choice => choice.name.toLowerCase().includes(search))
@@ -621,54 +603,9 @@ async function getSectionChoices(pageTitle, prefix, wikiConfig) {
     }
 }
 
-async function getWikiContent(pageTitle, wikiConfig) {
-    const params = new URLSearchParams({
-        action: "parse",
-        page: pageTitle,
-        format: "json",
-        prop: "text",
-    });
-
-    try {
-        const res = await fetch(`${wikiConfig.apiEndpoint}?${params.toString()}`, {
-            headers: {
-                "User-Agent": getBotUserAgent(),
-                "Origin": wikiConfig.baseUrl,
-            },
-        });
-
-        if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
-        await assertJsonResponse(res);
-        const json = await res.json();
-
-        if (json?.parse?.text?.["*"]) {
-            return htmlToMarkdown(json.parse.text["*"], wikiConfig.baseUrl);
-        }
-        return null;
-    } catch (err) {
-        console.error(`Failed to fetch content for "${pageTitle}":`, err.message);
-        return null;
-    }
-}
-
 async function getSectionIndex(pageTitle, sectionName, wikiConfig) {
-    const canonical = await findCanonicalTitle(pageTitle, wikiConfig) || pageTitle;
-    const params = new URLSearchParams({
-        action: "parse",
-        format: "json",
-        prop: "sections",
-        page: canonical
-    });
-
     try {
-        const res = await fetch(`${wikiConfig.apiEndpoint}?${params}`, {
-            headers: { "User-Agent": getBotUserAgent() }
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
-        await assertJsonResponse(res);
-        const json = await res.json();
-
-        const sections = json.parse?.sections || [];
+        const sections = await fetchPageSections(pageTitle, wikiConfig);
         if (!sections.length) return null;
 
         const requested = normalizeSectionName(sectionName);
@@ -797,171 +734,112 @@ async function getSectionContent(pageTitle, sectionName, wikiConfig) {
     }
 }
 
-async function getLeadSection(pageTitle, wikiConfig) {
-    const params = new URLSearchParams({
-        action: "query",
-        prop: "extracts",
-        exintro: "1",
-        redirects: "1",
-        titles: pageTitle,
-        format: "json"
-    });
+// --- discord embeds ---
 
-    try {
-        const res = await fetch(`${wikiConfig.apiEndpoint}?${params.toString()}`, {
-            headers: { "User-Agent": getBotUserAgent() }
-        });
-        await assertJsonResponse(res);
-        const json = await res.json();
-        const pages = json.query?.pages;
-        if (!pages) return null;
-        const page = Object.values(pages)[0];
-        const html = page?.extract;
-        if (!html) return null;
-        return htmlToMarkdown(html, wikiConfig.baseUrl);
-    } catch (err) {
-        console.error(`Failed to fetch lead section for "${pageTitle}":`, err.message);
-        return null;
+function getPageUrl(title, wikiConfig) {
+    const utmJoin = wikiConfig.articlePath.includes("?") ? "&" : "?";
+    if (title === "Special:ContributionScores") {
+        return `${wikiConfig.articlePath}Special:ContributionScores${utmJoin}utm_source=${encodeURIComponent(getBotName())}`;
     }
+
+    const titleStr = String(title);
+    const separator = titleStr.includes(" § ") ? " § " : "#";
+    const index = titleStr.indexOf(separator);
+    const pageOnly = index === -1 ? titleStr : titleStr.slice(0, index);
+    const fragment = index === -1 ? undefined : titleStr.slice(index + separator.length);
+    const anchor = fragment ? `#${encodeURIComponent(fragment.replace(/ /g, '_'))}` : '';
+    return `${wikiConfig.articlePath}${encodeWikiTitle(pageOnly)}${utmJoin}utm_source=${encodeURIComponent(getBotName())}${anchor}`;
 }
 
-async function parseWikiLinks(text, wikiConfig) {
-    const regex = /\[\[([^[\]|]+)(?:\|([^[\]]+))?\]\]/g;
-    const matches = [];
-    let match;
+function buildPageEmbed(title, content, imageUrl, wikiConfig, gallery = null, buttonEmoji = null, guildId = null) {
+    const container = newContainer(guildId);
 
-    while ((match = regex.exec(text)) !== null) {
-        matches.push({
-            fullMatch: match[0],
-            index: match.index,
-            length: match[0].length,
-            page: match[1].trim(),
-            label: match[2] ? match[2].trim() : null
-        });
-    }
+    const hasContent = content && content !== "No content available.";
+    const hasGallery = gallery && gallery.length > 0;
+    // embed every item up to nine; anything beyond that goes behind the
+    // overflow button. this is used by both the media gallery and the button.
+    const galleryLimit = hasGallery ? Math.min(gallery.length, 9) : 0;
 
-    const processed = await Promise.all(matches.map(async m => {
-        const display = m.label || m.page;
-        // [[:Page]] links to the main namespace page, escaping the default
-        // behavior for e.g. files and categories.
-        const targetPage = m.page.startsWith(":") ? m.page.slice(1).trim() : m.page;
-        if (isBadTitle(targetPage)) {
-            return { index: m.index, length: m.length, replacement: m.fullMatch };
-        }
-        const canonical = await findCanonicalTitle(targetPage, wikiConfig) || targetPage;
+    const isOnlyGalleryHeader = hasContent && content.trim() === "## Gallery";
+    const shouldShowTextSection = hasContent && !(isOnlyGalleryHeader && hasGallery);
 
-        let pageOnly = canonical;
-        let fragment = null;
-        if (canonical.includes("#")) {
-            [pageOnly, fragment] = canonical.split("#");
-            fragment = fragment.trim();
-        }
+    const showEmbed = shouldShowTextSection || hasGallery;
+    let hasBody = false;
 
-        const parts = pageOnly.split(':').map(seg => encodeURIComponent(seg.replace(/ /g, "_")));
-        const anchor = fragment ? `#${encodeURIComponent(fragment.replace(/ /g, "_"))}` : '';
-        const url = `<${wikiConfig.articlePath}${parts.join(':')}${anchor}>`;
+    if (showEmbed) {
+        const mainSection = new SectionBuilder();
 
-        return { index: m.index, length: m.length, replacement: `[**${display}**](${url})` };
-    }));
-
-    let res = text;
-    processed.sort((a,b)=> b.index - a.index);
-    for (const { index, length, replacement } of processed) {
-        res = res.slice(0, index) + replacement + res.slice(index + length);
-    }
-    return res;
-}
-
-async function parseTemplates(text, wikiConfig) {
-    const regex = /\{\{([^{}|]+)(?:\|([^{}]*))?\}\}/g;
-    const matches = [];
-    let match;
-
-    while ((match = regex.exec(text)) !== null) {
-        matches.push({
-            fullMatch: match[0],
-            templateName: match[1].trim(),
-            param: match[2]?.trim(),
-            index: match.index, 
-            length: match[0].length,
-        });
-    }
-
-    const processedMatches = await Promise.all(matches.map(async (m) => {
-        const { fullMatch, templateName, param, index, length } = m;
-        let replacement = fullMatch;
-
-        // template embeds default to the Template: namespace. {{:this}} means
-        // the main namespace page and {{:Help:this}} means Help:this, matching
-        // wikitext transclusion rules.
-        let pageTitle = templateName.trim();
-        if (pageTitle.startsWith(":")) {
-            pageTitle = pageTitle.slice(1).trim();
-        } else if (!pageTitle.includes(":")) {
-            pageTitle = `Template:${pageTitle}`;
-        }
-
-        const canonical = await findCanonicalTitle(pageTitle, wikiConfig);
-        if (!canonical) {
-            return { index, length, replacement: "I don't know." };
-        }
-
-        let pageOnly = canonical;
-        let fragment = null;
-        if (canonical.includes("#")) {
-            [pageOnly, fragment] = canonical.split("#");
-            fragment = fragment.trim();
-        }
-
-        let wikiText = null;
-        let resolvedFragment = fragment;
-        try {
-            if (fragment) {
-                wikiText = await getSectionContent(pageOnly, fragment, wikiConfig);
-                if (wikiText?.sectionName) resolvedFragment = wikiText.sectionName;
+        if (shouldShowTextSection) {
+            const hasImage = !hasGallery && typeof imageUrl === "string" && imageUrl.trim() !== "";
+            if (hasImage) {
+                mainSection.addTextDisplayComponents([new TextDisplayBuilder().setContent(content)]);
+                mainSection.setThumbnailAccessory(thumbnail => thumbnail.setURL(imageUrl));
+                container.addSectionComponents(mainSection);
             } else {
-                wikiText = await getLeadSection(pageOnly, wikiConfig);
+                container.addTextDisplayComponents(new TextDisplayBuilder().setContent(content));
             }
-        } catch (err) {
-            wikiText = null;
+            hasBody = true;
         }
 
-        const actualText = (wikiText && typeof wikiText === 'object') ? wikiText.content : wikiText;
-
-        if (actualText) {
-            const parts = pageOnly.split(':').map(seg => encodeURIComponent(seg.replace(/ /g, "_")));
-            const anchor = resolvedFragment ? `#${encodeURIComponent(resolvedFragment.replace(/ /g, "_"))}` : '';
-            const link = `<${wikiConfig.articlePath}${parts.join(':')}${anchor}>`;
-
-            replacement = `**${pageTitle}** → ${truncateContentToParagraphs(actualText)}\n${link}`;
-        } else {
-            replacement = "I don't know.";
+        if (hasGallery) {
+            const mediaGallery = new MediaGalleryBuilder();
+            gallery.slice(0, galleryLimit).forEach(item => {
+                const galleryItem = new MediaGalleryItemBuilder().setURL(item.url);
+                if (item.caption) {
+                    galleryItem.setDescription(item.caption.slice(0, 1000));
+                }
+                mediaGallery.addItems(galleryItem);
+            });
+            container.addMediaGalleryComponents(mediaGallery);
+            hasBody = true;
         }
-
-        return { index, length, replacement };
-    }));
-
-    let result = text;
-    processedMatches.sort((a, b) => b.index - a.index);
-    for (const { index, length, replacement } of processedMatches) {
-        result = result.slice(0, index) + replacement + result.slice(index + length);
     }
 
-    return result;
+    let actionRow = null;
+    if (title) {
+        try {
+            const pageUrl = getPageUrl(title, wikiConfig);
+
+            const row = new ActionRowBuilder();
+            const btn = new ButtonBuilder()
+                .setLabel((title === "Special:ContributionScores" ? "View list" : String(title)).slice(0, 80))
+                .setStyle(ButtonStyle.Link)
+                .setURL(pageUrl);
+
+            const emoji = safeEmoji(buttonEmoji || wikiConfig.emoji);
+            if (emoji) {
+                btn.setEmoji(emoji);
+            }
+
+            row.addComponents(btn);
+            if (hasGallery && gallery.length > galleryLimit) {
+                row.addComponents(new ButtonBuilder()
+                    .setLabel(`View ${gallery.length - galleryLimit} more`.slice(0, 80))
+                    .setStyle(ButtonStyle.Link)
+                    .setURL(pageUrl));
+            }
+            if (row.components.length > 0) actionRow = row;
+        } catch (err) {
+            console.warn("Failed to build link button:", err.message);
+        }
+    }
+
+    // nothing but a button: send the button on its own, without a container.
+    if (!hasBody && actionRow) return actionRow;
+    if (actionRow) container.addActionRowComponents(actionRow);
+    return container;
 }
 
-module.exports = { 
-    findCanonicalTitle, 
+module.exports = {
+    findCanonicalTitle,
     getPageData,
-    getWikiContent, 
-    getSectionContent, 
-    getLeadSection, 
+    getSectionContent,
     getSectionChoices,
-    parseWikiLinks, 
-    parseTemplates,
     getFullSizeImageUrl,
     linkIntroductionPageName,
-    resolveInterwikiPage
+    resolveInterwikiPage,
+    buildPageEmbed,
+    getPageUrl
 };
 
 

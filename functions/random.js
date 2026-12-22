@@ -1,4 +1,4 @@
-const { fetch, assertJsonResponse } = require("./utils.js");
+const { fetch, assertJsonResponse } = require("./utils/index.js");
 const { getBotUserAgent } = require("../bot/name.js");
 
 // redirect: true = only redirects, false = only non-redirects, null = both.

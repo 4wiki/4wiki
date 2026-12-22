@@ -1,23 +1,8 @@
-const { fetch, assertJsonResponse } = require("./utils.js");
+const { fetch, assertJsonResponse, encodeWikiTitle } = require("./utils/index.js");
 const { getBotUserAgent } = require("../bot/name.js");
 const { newContainer } = require("./container.js");
-const {
-    isAudioFile,
-    audioExtension,
-    downloadAudio,
-    prepareVoiceMessage,
-    sendVoiceMessage
-} = require("./voiceMessage.js");
-const {
-    AttachmentBuilder,
-    MediaGalleryBuilder,
-    MediaGalleryItemBuilder,
-    ActionRowBuilder,
-    ButtonBuilder,
-    ButtonStyle,
-    MessageFlags,
-    TextDisplayBuilder
-} = require("discord.js");
+const { isAudioFile, audioExtension, downloadAudio, prepareVoiceMessage, sendVoiceMessage } = require("./voiceMessage.js");
+const { AttachmentBuilder, MediaGalleryBuilder, MediaGalleryItemBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, TextDisplayBuilder } = require("discord.js");
 
 const sharp = (() => {
     try {
@@ -48,6 +33,8 @@ async function renderSvgPreview(url) {
 // while `repliedUser: false` disables the implicit reply ping.
 const NO_MENTIONS = { parse: [], repliedUser: false };
 
+const isSvgFile = (mime, url) => /svg/i.test(String(mime)) || /\.svg($|[?/])/i.test(String(url));
+
 /**
  * builds a container that shows a file (a media gallery item for
  * images/videos, a file component for other files) plus an action-row
@@ -63,8 +50,7 @@ function buildFileContainer(url, mime, title, wikiConfig, guildId = null) {
     const container = newContainer(guildId);
 
     // a media gallery cannot render SVGs: link the original file instead.
-    const isSvg = /svg/i.test(String(mime)) || /\.svg($|\?)/i.test(String(url));
-    const isPictureOrVideo = (mime.startsWith("image/") || mime.startsWith("video/")) && !isSvg;
+    const isPictureOrVideo = (mime.startsWith("image/") || mime.startsWith("video/")) && !isSvgFile(mime, url);
 
     if (isPictureOrVideo) {
         const mediaGallery = new MediaGalleryBuilder();
@@ -89,8 +75,7 @@ function buildFileContainer(url, mime, title, wikiConfig, guildId = null) {
  * @returns {ActionRowBuilder}
  */
 function buildFileButtonRow(title, wikiConfig) {
-    const parts = title.split(':').map(s => encodeURIComponent(s.replace(/ /g, "_")));
-    const pageUrl = `${wikiConfig.articlePath}${parts.join(':')}`;
+    const pageUrl = `${wikiConfig.articlePath}${encodeWikiTitle(title)}`;
 
     const row = new ActionRowBuilder();
     const btn = new ButtonBuilder()
@@ -179,7 +164,7 @@ async function handleAudioFile(interaction, wikiConfig, { url, mime, title }) {
                     flags: MessageFlags.IsComponentsV2,
                     allowedMentions: NO_MENTIONS
                 };
-                if (typeof interaction.editReply === "function" && (interaction.deferred || interaction.replied)) {
+                if (interaction.deferred || interaction.replied) {
                     return await interaction.editReply(fallbackPayload).catch(() => buttonMessage);
                 }
                 if (typeof buttonMessage?.edit === "function") {
@@ -265,32 +250,22 @@ async function handleFileRequest(wikiConfig, fileName, interaction) {
             headers: { "User-Agent": getBotUserAgent() }
         });
 
-        if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
         await assertJsonResponse(res);
 
         const json = await res.json();
         const pages = json.query?.pages;
         if (!pages) {
-            if (interaction.deferred || interaction.replied) {
-                return interaction.followUp({ content: "File not found.", ephemeral: true, allowedMentions: NO_MENTIONS });
-            }
-            return interaction.reply({ content: "File not found.", ephemeral: true, allowedMentions: NO_MENTIONS });
+            return respondToInteraction(interaction, { content: "File not found.", flags: MessageFlags.Ephemeral, allowedMentions: NO_MENTIONS });
         }
 
         const page = Object.values(pages)[0];
         if (page.missing !== undefined) {
-            if (interaction.deferred || interaction.replied) {
-                return interaction.followUp({ content: `File "${fileName}" not found on [${wikiConfig.name}](<${wikiConfig.baseUrl}>).`, ephemeral: true, allowedMentions: NO_MENTIONS });
-            }
-            return interaction.reply({ content: `File "${fileName}" not found on [${wikiConfig.name}](<${wikiConfig.baseUrl}>).`, ephemeral: true, allowedMentions: NO_MENTIONS });
+            return respondToInteraction(interaction, { content: `File "${fileName}" not found on [${wikiConfig.name}](<${wikiConfig.baseUrl}>).`, flags: MessageFlags.Ephemeral, allowedMentions: NO_MENTIONS });
         }
 
         const info = page.imageinfo?.[0];
         if (!info) {
-            if (interaction.deferred || interaction.replied) {
-                return interaction.followUp({ content: "Could not retrieve file information.", ephemeral: true, allowedMentions: NO_MENTIONS });
-            }
-            return interaction.reply({ content: "Could not retrieve file information.", ephemeral: true, allowedMentions: NO_MENTIONS });
+            return respondToInteraction(interaction, { content: "Could not retrieve file information.", flags: MessageFlags.Ephemeral, allowedMentions: NO_MENTIONS });
         }
 
         const url = info.url;
@@ -303,46 +278,32 @@ async function handleFileRequest(wikiConfig, fileName, interaction) {
             if (audioReply) return audioReply;
         }
 
-        const container = newContainer(interaction.guildId);
         const files = [];
 
-        const isPictureOrVideo = mime.startsWith("image/") || mime.startsWith("video/");
-        const isSvg = /svg/i.test(mime) || /\.svg($|\?)/i.test(String(url));
-
-        if (isPictureOrVideo && isSvg) {
-            // A media gallery cannot render SVGs: convert the preview to PNG.
-            let preview = null;
+        // A media gallery cannot render SVGs: convert the preview to PNG. When
+        // the preview fails, the normal file card links the original instead.
+        let preview = null;
+        if ((mime.startsWith("image/") || mime.startsWith("video/")) && isSvgFile(mime, url)) {
             try {
                 preview = await renderSvgPreview(url);
             } catch (error) {
                 console.warn("Could not rasterize the SVG file preview:", error.message);
             }
-
-            if (preview) {
-                files.push(preview.attachment);
-                const mediaGallery = new MediaGalleryBuilder();
-                mediaGallery.addItems(new MediaGalleryItemBuilder().setURL(preview.url));
-                container.addMediaGalleryComponents(mediaGallery);
-            } else {
-                container.addTextDisplayComponents(
-                    new TextDisplayBuilder().setContent(`[Download ${title}](<${url}>)`)
-                );
-            }
-        } else if (isPictureOrVideo) {
-            const mediaGallery = new MediaGalleryBuilder();
-            mediaGallery.addItems(new MediaGalleryItemBuilder().setURL(url));
-            container.addMediaGalleryComponents(mediaGallery);
-        } else {
-            // FileBuilder only accepts attachment:// references, so link instead.
-            container.addTextDisplayComponents(
-                new TextDisplayBuilder().setContent(`[Download ${title}](<${url}>)`)
-            );
         }
 
-        container.addActionRowComponents(buildFileButtonRow(title, wikiConfig));
+        let container;
+        if (preview) {
+            files.push(preview.attachment);
+            container = newContainer(interaction.guildId);
+            const mediaGallery = new MediaGalleryBuilder();
+            mediaGallery.addItems(new MediaGalleryItemBuilder().setURL(preview.url));
+            container.addMediaGalleryComponents(mediaGallery);
+            container.addActionRowComponents(buildFileButtonRow(title, wikiConfig));
+        } else {
+            container = buildFileContainer(url, mime, title, wikiConfig, interaction.guildId);
+        }
 
-        const reply = interaction.deferred || interaction.replied ? interaction.editReply : interaction.reply;
-        return await reply.call(interaction, {
+        return await respondToInteraction(interaction, {
             content: "",
             components: [container],
             ...(files.length > 0 ? { files } : {}),
@@ -352,14 +313,8 @@ async function handleFileRequest(wikiConfig, fileName, interaction) {
 
     } catch (err) {
         console.error("Error in handleFileRequest:", err);
-        try {
-            if (interaction.deferred || interaction.replied) {
-                return await interaction.followUp({ content: "An error occurred while fetching the file information.", ephemeral: true, allowedMentions: NO_MENTIONS });
-            }
-            return await interaction.reply({ content: "An error occurred while fetching the file information.", ephemeral: true, allowedMentions: NO_MENTIONS });
-        } catch (secondaryErr) {
-            console.error("Failed to send error reply:", secondaryErr);
-        }
+        await respondToInteraction(interaction, { content: "An error occurred while fetching the file information.", flags: MessageFlags.Ephemeral, allowedMentions: NO_MENTIONS })
+            .catch(secondaryErr => console.error("Failed to send error reply:", secondaryErr));
     }
 }
 

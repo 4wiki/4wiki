@@ -6,7 +6,7 @@ const { promisify } = require("node:util");
 const { MessageFlags, Routes } = require("discord.js");
 
 const { getBotUserAgent } = require("../bot/name.js");
-const { fetch } = require("./utils.js");
+const { fetch } = require("./utils/index.js");
 
 const execFileAsync = promisify(execFile);
 
@@ -52,7 +52,7 @@ function isAudioFile(mime, url) {
 }
 
 /**
- * turns mono 16-bit PCM into discord's waveform string (one byte per bar).
+ * turns mono 16-bit PCM into discord's waveform bytes (one byte per bar).
  * quiet passages are boosted with a square root and the loudest bar is scaled
  * to full height, so the shape stays readable for quiet recordings.
  * @param {Buffer} pcm - raw s16le samples.
@@ -187,7 +187,6 @@ async function prepareVoiceMessage(input, extension = "bin") {
         const duration = sampleCount / PCM_RATE;
 
         const waveform = buildWaveform(pcm);
-        if (waveform.length === 0) throw new Error("could not build the audio waveform.");
 
         return {
             data: await fs.readFile(outputPath),

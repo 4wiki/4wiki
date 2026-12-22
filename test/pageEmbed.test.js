@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 
-const { buildPageEmbed } = require("../bot/interactions.js");
+const { buildPageEmbed } = require("../functions/page.js");
 
 const WIKI = {
     name: "Fischipedia",
