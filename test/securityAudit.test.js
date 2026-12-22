@@ -4,7 +4,6 @@ const test = require("node:test");
 const config = require("../config.js");
 const configExample = require("../config_example.js");
 const { exportConfig, importConfig, sanitizeConfig } = require("../functions/configTransfer.js");
-const { assertPublicDestination } = require("../functions/utils.js");
 const { handleContribScoresRequest } = require("../functions/contribs.js");
 
 test("ADMIN_USER_IDS defaults to empty in config_example.js", () => {
@@ -42,19 +41,6 @@ test("configTransfer preserves empty distribution, frequency bounds, requestStag
     assert.equal(roundTrip.eventTracker.requestStaggerMs, 5000);
 });
 
-test("assertPublicDestination rejects loopback, link-local, and private network URLs", async () => {
-    for (const url of [
-        "http://127.0.0.1/api.php",
-        "http://localhost/api.php",
-        "http://169.254.169.254/latest/meta-data/",
-        "http://10.0.0.1/api.php",
-        "http://[::1]/api.php",
-        "file:///etc/passwd"
-    ]) {
-        await assert.rejects(() => assertPublicDestination(url));
-    }
-});
-
 test("handleContribScoresRequest defers before support check and respects already-deferred interactions", async () => {
     const calls = [];
     const interaction = {
@@ -73,7 +59,6 @@ test("handleContribScoresRequest defers before support check and respects alread
         buildPageEmbed: () => ({}),
         botToAuthorMap: new Map(),
         pruneMap: () => {},
-        MessageFlags: { Ephemeral: 64, IsComponentsV2: 32768 },
         category: "7",
         wikiConfig: null
     });

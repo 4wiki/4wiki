@@ -4,7 +4,7 @@ const test = require("node:test");
 const { migrateSavedConfig } = require("../functions/serverConfig.js");
 const { exportConfig, importConfig, sanitizeConfig } = require("../functions/configTransfer.js");
 const { normalizeGame, getVisitMilestone, formatVisitMilestone } = require("../functions/tracker.js");
-const { formatInlineCode, formatMarkdownLink } = require("../functions/utils.js");
+const { formatInlineCode, formatMarkdownLink } = require("../functions/utils/index.js");
 const {
     foldLegacyTrackerRoutes,
     formatTrackerAspect,
