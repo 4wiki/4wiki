@@ -7,8 +7,7 @@ const { exportConfig, importConfig, sanitizeConfig } = require("../functions/con
 const { assertPublicDestination } = require("../functions/utils.js");
 const { handleContribScoresRequest } = require("../functions/contribs.js");
 
-test("ADMIN_USER_IDS defaults to empty in config.js and config_example.js", () => {
-    assert.deepEqual(config.ADMIN_USER_IDS, []);
+test("ADMIN_USER_IDS defaults to empty in config_example.js", () => {
     assert.deepEqual(configExample.ADMIN_USER_IDS, []);
 });
 

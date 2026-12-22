@@ -12,7 +12,7 @@
 
 ### Requirements
 
-- Node.js 17.3 or newer
+- Node.js 22.13.0 or newer
 - FFmpeg and ffprobe on the PATH (or pointed at with `FFMPEG_PATH` / `FFPROBE_PATH`) so audio files can be sent as Discord voice messages
 - A Discord application and bot token from the [Discord Developer Portal](https://discord.com/developers/applications)
 
@@ -22,7 +22,7 @@
 
    ```bash
    git clone https://github.com/4wiki/4wiki.git
-   cd wikiguy
+   cd 4wiki
    ```
 
 2. Install the dependencies:
@@ -103,7 +103,7 @@ The panel shows the server’s current nickname, bio, profile picture, banner, e
 - **Wiki configuration** — one modal combining: the default wiki select, the multiline wiki map (`ID: wiki-key,` per line, quotes/commas optional), adding one or more wikis as JSON (indented fragments and unquoted keys accepted; `prefix`/`emoji` optional), and a comma-separated list of wiki keys to remove. Invalid syntax or unknown wiki keys are rejected with an ephemeral error. To make a newly added wiki the default, save it first, reopen the editor, then select it as the default wiki.
 - **Game shortcuts** — one JSON field mapping shortcut names to Roblox place IDs or game links (for example `{ "crossroads": 1818 }`). `/game` autocompletes the names, and `[[game:name]]` works inline too. Shown while the `robloxGame` feature is enabled.
 
-Server-locked features only show their buttons and checkbox options in the server where they can run: upload and the talk-page watcher in `UPLOAD.guildId`, the trackers and Discord events in `TRACKER.guildId`, and `/cosmetic` plus the untitled tag game preset in `COSMETIC.guildId`. The deletion watcher is available in every server.
+Server-locked features only show their buttons and checkbox options in the server where they can run: upload and the talk-page watcher in `UPLOAD.guildId`, Discord scheduled events in `TRACKER.guildId`, and `/cosmetic` plus the untitled tag game preset in `COSMETIC.guildId`. The deletion watcher, visit tracker, and event tracker are configurable per server.
 
 Every panel action is acknowledged immediately, so Discord never shows “Bot didn’t respond in time” while a save, profile update or command re-registration is running.
 

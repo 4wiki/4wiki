@@ -46,7 +46,7 @@ const {
     COSMETIC
 } = require("../config.js");
 const { getBotName, getBotUserAgent } = require("./name.js");
-const { fetch, truncateToParagraphs: truncateContentToParagraphs, assertJsonResponse } = require("../functions/utils.js");
+const { fetch, assertPublicDestination, truncateToParagraphs: truncateContentToParagraphs, assertJsonResponse } = require("../functions/utils.js");
 const { exportConfig } = require("../functions/configTransfer.js");
 const { newContainer } = require("../functions/container.js");
 
@@ -195,7 +195,9 @@ async function resolveWikiArticlePath(wikiConfig) {
             if (!res.ok) continue;
             const general = (await res.json()).query?.general;
             if (!general) continue;
-            const server = String(general.server || `https://${host}`).replace(/\/+$/, "");
+            let server = String(general.server || `https://${host}`).replace(/\/+$/, "");
+            if (server.startsWith("//")) server = `https:${server}`;
+            await assertPublicDestination(server);
             let articlePath = String(general.articlepath || "/").replace(/\$1$/, "");
             if (!articlePath.startsWith("/")) articlePath = `/${articlePath}`;
             if (!articlePath.endsWith("/") && !articlePath.includes("?") && !articlePath.endsWith("=")) {

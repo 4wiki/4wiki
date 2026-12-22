@@ -370,7 +370,7 @@ client.on("messageUpdate", async (oldMessage, newMessage) => {
         if (!botMessage) return;
 
         // an edited game link refreshes the card instead of leaving it stale.
-        if (gameInputs.length > 0) {
+        if (gameInputs.length > 0 && pageRequests.length === 0) {
             await handleGameRequest(gameInputs[0], newMessage, botMessage);
             return;
         }

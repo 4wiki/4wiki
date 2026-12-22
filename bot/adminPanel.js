@@ -73,6 +73,7 @@ const { getVersion } = require("./version.js");
 const { getBotUserAgent } = require("./name.js");
 const { getWikiUserGroups } = require("../functions/user.js");
 const { fetch: safeFetch } = require("../functions/utils.js");
+const { ensureTwitterWatchStarted } = require("./twitterWatch.js");
 const { parsePlaceId } = require("../functions/robloxGame.js");
 
 const EDIT_PREFIX = "admin:edit:";
@@ -1152,9 +1153,10 @@ function getAspectChannels(tracker, distribution, aspect) {
 // past that cap stay on their aspect list, so a capped modal never silently
 // turns their announcements off.
 function mergeAspectChannels(selectedIds, previousList, distribution) {
-    const visible = Object.keys(distribution || {}).slice(0, MAX_CHANNEL_SELECT_VALUES);
     const previous = Array.isArray(previousList) ? previousList : Object.keys(distribution || {});
-    const hidden = previous.filter(id => distribution?.[id] !== undefined && !visible.includes(id));
+    const eligible = previous.filter(id => distribution?.[id] !== undefined);
+    const displayed = eligible.slice(0, MAX_CHANNEL_SELECT_VALUES);
+    const hidden = eligible.filter(id => !displayed.includes(id));
     return [...new Set([...selectedIds, ...hidden])];
 }
 
@@ -1683,19 +1685,27 @@ function buildModal(type, guild, { origin = "component" } = {}) {
         );
         modal.setTitle("Wiki configuration").addLabelComponents(labels);
     } else if (type === "export") {
-        modal.setTitle("Export configuration").addLabelComponents(
-            new LabelBuilder().setLabel("What to include").setCheckboxGroupComponent(
-                checkboxGroup({
-                    id: "exportSections",
-                    options: getExportableSections(guild.id).map(([key, section]) => ({
-                        label: section.label,
-                        value: key,
-                        description: section.description,
-                        default: true
-                    }))
-                })
-            )
+        const sections = getExportableSections(guild.id);
+        const chunks = [];
+        for (let index = 0; index < sections.length && chunks.length < 5; index += MAX_CHECKBOX_OPTIONS) {
+            chunks.push(sections.slice(index, index + MAX_CHECKBOX_OPTIONS));
+        }
+        const labels = chunks.map((chunk, index) =>
+            new LabelBuilder()
+                .setLabel(index === 0 ? "What to include" : `What to include (${index + 1})`)
+                .setCheckboxGroupComponent(
+                    checkboxGroup({
+                        id: index === 0 ? "exportSections" : `exportSections${index}`,
+                        options: chunk.map(([key, section]) => ({
+                            label: section.label,
+                            value: key,
+                            description: section.description,
+                            default: true
+                        }))
+                    })
+                )
         );
+        modal.setTitle("Export configuration").addLabelComponents(labels);
     } else if (type === "userlookup") {
         const lookup = getUserLookupConfig(guild.id);
         const options = getUserGroupOptions(guild.id);
@@ -1825,16 +1835,28 @@ function replyGameShortcutsError(interaction, raw, note) {
     const text = String(raw ?? "");
     // a fence longer than any run of backticks inside the text keeps it intact.
     const fence = text.includes("```") ? "````" : "```";
-    const header = `${note}\nNothing was saved. Your shortcuts:\n`;
-    const budget = Math.max(0, 2000 - header.length - fence.length - "json\n".length - fence.length - 60);
-    const shown = text.length <= budget ? text : `${text.slice(0, budget)}\n… (truncated)`;
+    const fixedHeaderSuffix = "\nNothing was saved. Your shortcuts:\n";
+    const attachmentSuffix = "\nThe full text is attached.";
+    const wrapperOverhead = fixedHeaderSuffix.length + fence.length + "json\n".length + "\n".length + fence.length;
+    const maxNoteLen = Math.max(0, 2000 - wrapperOverhead - attachmentSuffix.length - 40);
+    const rawNote = String(note ?? "Could not save shortcuts.");
+    const boundedNote = rawNote.length <= maxNoteLen
+        ? rawNote
+        : `${rawNote.slice(0, Math.max(0, maxNoteLen - 1))}…`;
+    const header = `${boundedNote}${fixedHeaderSuffix}`;
+    const budget = Math.max(0, 2000 - header.length - wrapperOverhead + fixedHeaderSuffix.length - attachmentSuffix.length - 20);
+    const shown = text.length <= budget
+        ? text
+        : budget > 0
+            ? `${text.slice(0, budget)}\n… (truncated)`
+            : "… (truncated)";
+    const content = `${header}${fence}json\n${shown}\n${fence}${shown !== text ? attachmentSuffix : ""}`;
     const payload = {
-        content: `${header}${fence}json\n${shown}\n${fence}`,
+        content: content.length <= 2000 ? content : content.slice(0, 1997) + "…",
         flags: MessageFlags.Ephemeral
     };
     if (shown !== text) {
         payload.files = [{ attachment: Buffer.from(text, "utf8"), name: "game-shortcuts.txt" }];
-        payload.content += "\nThe full text is attached.";
     }
     return (interaction.deferred || interaction.replied
         ? interaction.followUp(payload)
@@ -2448,7 +2470,18 @@ async function handleAdminModal(interaction) {
                 .map(s => String(s).trim().toLowerCase())
                 .filter(Boolean)
         );
-        if (!(twitterInterval > 0)) {
+        const invalidPattern = keywordBlacklist.find(item => {
+            if (!item.startsWith("re:")) return false;
+            try {
+                new RegExp(item.slice(3), "i");
+                return false;
+            } catch {
+                return true;
+            }
+        });
+        if (invalidPattern) {
+            errorMessage = `Invalid regex filter \`${invalidPattern.slice(0, 80)}\`.`;
+        } else if (!(twitterInterval > 0)) {
             errorMessage = "The check interval must be a positive number of minutes.";
         } else if (twitterInterval > MAX_INTERVAL_MINUTES) {
             errorMessage = `The check interval must be at most ${MAX_INTERVAL_MINUTES} minutes.`;
@@ -2466,6 +2499,7 @@ async function handleAdminModal(interaction) {
                     skipQuotes: skipSet.has("quotes")
                 }
             });
+            if (saveOk && interaction.client) ensureTwitterWatchStarted(interaction.client);
         }
     } else if (type === "upload") {
         const pending = Number(interaction.fields.getTextInputValue("pendingTtlMinutes"));
@@ -3022,7 +3056,16 @@ async function handleAdminModal(interaction) {
             else successNote = notes.join(" ") || "Wiki configuration saved.";
         }
     } else if (type === "export") {
-        const selected = interaction.fields.getCheckboxGroup("exportSections");
+        const selected = [];
+        const sectionCount = getExportableSections(guildId).length;
+        for (let index = 0; index * MAX_CHECKBOX_OPTIONS < sectionCount; index++) {
+            const groupId = index === 0 ? "exportSections" : `exportSections${index}`;
+            try {
+                selected.push(...(interaction.fields.getCheckboxGroup(groupId) || []));
+            } catch {
+                // ignore absent group
+            }
+        }
         const saved = getSavedConfig(guildId);
         const filtered = {};
         for (const section of selected) {

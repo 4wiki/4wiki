@@ -55,7 +55,8 @@ const SHORT_KEYS = {
     hiddenGroups: "hg",
     interwikiRoles: "ir",
     containerColor: "cc",
-    visitPingRoleId: "vp"
+    visitPingRoleId: "vp",
+    twitterWatch: "twt"
 };
 const LONG_KEYS = Object.fromEntries(Object.entries(SHORT_KEYS).map(([long, short]) => [short, long]));
 
@@ -70,16 +71,25 @@ const MEANINGFUL_EMPTY_ARRAYS = new Set([
 // an empty profile field is a real choice too: it clears the value on Discord.
 const MEANINGFUL_EMPTY_STRINGS = new Set(["name", "bio", "pfp", "banner"]);
 
+// empty objects that are a real choice (e.g. clearing all shortcuts) must survive.
+const MEANINGFUL_EMPTY_OBJECTS = new Set(["gameShortcuts"]);
+// explicit nulls that clear destination settings on import must survive.
+const MEANINGFUL_NULLS = new Set(["containerColor", "deletionRoleId", "visitPingRoleId"]);
+
 function compactConfig(config) {
     const out = {};
     for (const [key, short] of Object.entries(SHORT_KEYS)) {
         // older saves stored null for "everyone"; export it as an explicit list.
         let value = config?.[key];
         if (value === null && key === "interwikiRoles") value = [];
-        if (value === undefined || value === null) continue;
+        if (value === undefined) continue;
+        if (value === null) {
+            if (MEANINGFUL_NULLS.has(key)) out[short] = null;
+            continue;
+        }
         if (value === "" && !MEANINGFUL_EMPTY_STRINGS.has(key)) continue;
         if (Array.isArray(value) && value.length === 0 && !MEANINGFUL_EMPTY_ARRAYS.has(key)) continue;
-        if (typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0) continue;
+        if (typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0 && !MEANINGFUL_EMPTY_OBJECTS.has(key)) continue;
         out[short] = value;
     }
     return out;
@@ -237,10 +247,16 @@ function sanitizeConfig(raw) {
             if (!/^\d+$/.test(id) && !/roblox\.com\/games\/\d+/i.test(id)) continue;
             gameShortcuts[name] = id;
         }
-        if (Object.keys(gameShortcuts).length > 0) out.gameShortcuts = gameShortcuts;
+        if (Object.keys(gameShortcuts).length > 0 || Object.keys(raw.gameShortcuts).length === 0) {
+            out.gameShortcuts = gameShortcuts;
+        }
     }
 
     for (const key of ["trackerRoleId", "deletionChannelId", "deletionRoleId", "talkChannelId", "speedrunEmoji", "contribsEmoji", "visitPingRoleId"]) {
+        if (raw[key] === null && (key === "deletionRoleId" || key === "visitPingRoleId")) {
+            out[key] = null;
+            continue;
+        }
         // require a string: json numbers lose precision before this point.
         if (typeof raw[key] === "string" && ID_PATTERN.test(raw[key])) out[key] = raw[key];
     }
@@ -266,8 +282,10 @@ function sanitizeConfig(raw) {
         if (value !== null) out[key] = value;
     }
 
-    // 0 is a valid color (black), so only null/undefined mean "no color".
-    if (raw.containerColor !== undefined && raw.containerColor !== null) {
+    // 0 is a valid color (black), so only undefined means "never set"; null clears it.
+    if (raw.containerColor === null) {
+        out.containerColor = null;
+    } else if (raw.containerColor !== undefined) {
         const value = toNumber(raw.containerColor, 0, 0xFFFFFF);
         if (value !== null) out.containerColor = Math.trunc(value);
     }
@@ -406,6 +424,47 @@ function sanitizeConfig(raw) {
         const distribution = sanitizeDistribution(raw.eventTracker.distribution);
         if (distribution !== null) event.distribution = distribution;
         if (Object.keys(event).length > 0) out.eventTracker = event;
+    }
+
+    if (raw.twitterWatch && typeof raw.twitterWatch === "object" && !Array.isArray(raw.twitterWatch)) {
+        const tw = {};
+        if (Array.isArray(raw.twitterWatch.channelIds)) {
+            tw.channelIds = [...new Set(raw.twitterWatch.channelIds.filter(id => typeof id === "string" && ID_PATTERN.test(id)))].slice(0, 25);
+        }
+        if (raw.twitterWatch.channelId === null) {
+            tw.channelId = null;
+        } else if (typeof raw.twitterWatch.channelId === "string" && ID_PATTERN.test(raw.twitterWatch.channelId)) {
+            tw.channelId = raw.twitterWatch.channelId;
+        }
+        if (Array.isArray(raw.twitterWatch.handles)) {
+            tw.handles = [...new Set(raw.twitterWatch.handles
+                .filter(h => typeof h === "string")
+                .map(h => h.trim().replace(/^@+/, ""))
+                .filter(Boolean))].slice(0, 50);
+        }
+        const twInterval = toNumber(raw.twitterWatch.intervalMs, 60000, 2 ** 31 - 1);
+        if (twInterval !== null) tw.intervalMs = twInterval;
+        if (Array.isArray(raw.twitterWatch.keywordBlacklist)) {
+            const list = [];
+            for (const item of raw.twitterWatch.keywordBlacklist.slice(0, 100)) {
+                if (typeof item !== "string") continue;
+                const trimmed = item.trim();
+                if (!trimmed) continue;
+                if (trimmed.startsWith("re:")) {
+                    try {
+                        new RegExp(trimmed.slice(3), "i");
+                    } catch {
+                        continue;
+                    }
+                }
+                list.push(trimmed);
+            }
+            tw.keywordBlacklist = list;
+        }
+        for (const flag of ["skipRetweets", "skipReplies", "skipQuotes"]) {
+            if (typeof raw.twitterWatch[flag] === "boolean") tw[flag] = raw.twitterWatch[flag];
+        }
+        if (Object.keys(tw).length > 0) out.twitterWatch = tw;
     }
 
     return out;

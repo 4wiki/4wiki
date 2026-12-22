@@ -148,6 +148,7 @@ function parseStateEntry(parsed) {
         forumThreadId: parsed.forumThreadId ? String(parsed.forumThreadId) : null,
         messages,
         wikiKey: parsed.wikiKey ? String(parsed.wikiKey) : null,
+        ...(parsed.pendingAllDeleted ? { pendingAllDeleted: true } : {}),
     };
 }
 
@@ -209,9 +210,9 @@ function isSameSource(state, source) {
         const keySeparator = key.indexOf("|");
         return key.slice(0, keySeparator) === sourceApi && sameCategory(key.slice(keySeparator + 1));
     }
-    // legacy files stored just the api endpoint: the category was fixed to the
-    // default back then, so they only match that one.
-    return key === sourceApi && sameCategory(undefined);
+    // legacy files stored just the api endpoint: the category was fixed to
+    // Category:Candidates_for_deletion back then, so match that explicitly.
+    return key === sourceApi && sameCategory("Category:Candidates_for_deletion");
 }
 
 // --- forum post ---
@@ -299,6 +300,7 @@ async function getCategoryMembers(wikiConfig, categoryTitle) {
 
         const res = await fetch(`${wikiConfig.apiEndpoint}?${params.toString()}`, {
             headers: { "User-Agent": getBotUserAgent() },
+            validateDestination: true,
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
 
@@ -322,6 +324,7 @@ async function getDeletionReason(pageTitle, wikiConfig) {
     try {
         const res = await fetch(url, {
             headers: { "User-Agent": getBotUserAgent() },
+            validateDestination: true,
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
 

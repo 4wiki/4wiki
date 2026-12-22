@@ -971,7 +971,7 @@ async function handleUploadButton(interaction) {
         const approved = { ...pending, ...draft };
         approved.approvedWikis = Object.fromEntries(
             pending.targetWikiKeys
-                .map(key => [key, catalogue[key]])
+                .map(key => [key, catalogue[key] ? { ...catalogue[key], _isCustom: Boolean(getCustomWikis(UPLOAD?.guildId)?.[key]) } : null])
                 .filter(([, wiki]) => wiki)
         );
         approved.processing = true;
@@ -1563,13 +1563,15 @@ class CookieJar {
     }
 }
 
-function getCredentials(wikiKey) {
+function getCredentials(wikiKey, isCustomOverride = null) {
     const suffix = String(wikiKey || "").toUpperCase().replace(/[^A-Z0-9]/g, "_");
     // credentials can be shared for the whole upload server with its id as suffix.
     const guildSuffix = String(UPLOAD?.guildId || "").replace(/[^A-Z0-9]/g, "_");
     // custom wikis must have their own credential pair (or the upload server's
     // explicit pair); the global one is only for the deployment's built-in wikis.
-    const isCustom = Boolean(getCustomWikis(UPLOAD?.guildId)?.[wikiKey]);
+    const isCustom = typeof isCustomOverride === "boolean"
+        ? isCustomOverride
+        : Boolean(getCustomWikis(UPLOAD?.guildId)?.[wikiKey]);
 
     const tiers = [
         [`WIKI_BOT_USERNAME_${suffix}`, `WIKI_BOT_PASSWORD_${suffix}`]
@@ -1633,7 +1635,7 @@ async function apiPostForm(endpoint, params, jar, { noRedirect = false } = {}) {
 }
 
 async function loginToWiki(wikiKey, wikiConfig) {
-    const credentials = getCredentials(wikiKey);
+    const credentials = getCredentials(wikiKey, wikiConfig?._isCustom);
     if (!credentials.username || !credentials.password) {
         throw new UploadError(`Upload credentials are missing for ${wikiConfig.name}.`);
     }

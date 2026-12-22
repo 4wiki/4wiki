@@ -157,12 +157,19 @@ function withStateLock(task) {
             }
             if (error.code !== "EEXIST") throw error;
             // a crashed writer must not block every later save forever.
+            // treat an unreadable/empty lock as contention unless its mtime is stale.
             let stale = false;
             try {
                 const info = JSON.parse(fs.readFileSync(LOCK_PATH, "utf8"));
                 stale = !Number.isFinite(info.at) || Date.now() - info.at > LOCK_STALE_MS;
             } catch {
-                stale = true;
+                try {
+                    const stat = fs.statSync(LOCK_PATH);
+                    stale = Date.now() - stat.mtimeMs > LOCK_STALE_MS;
+                } catch (statErr) {
+                    if (statErr.code === "ENOENT") continue;
+                    stale = false;
+                }
             }
             if (stale) {
                 try { fs.rmSync(LOCK_PATH, { force: true }); } catch {}
@@ -469,8 +476,15 @@ function getServerCommandEnabled(guildId, commandName) {
     if (commandName === "panel" || commandName === "setup") return true;
     const lockedGuild = GUILD_LOCKED_COMMANDS[commandName];
     if (lockedGuild && String(guildId) !== String(lockedGuild)) return false;
-    // /game only exists while Roblox game cards are enabled.
-    if (commandName === "game" && !getServerFeature(guildId, "robloxGame")) return false;
+    // /game only exists while Roblox game cards are enabled, and an explicit
+    // robloxGame feature value takes precedence over the legacy commands.game toggle.
+    if (commandName === "game") {
+        if (!getServerFeature(guildId, "robloxGame")) return false;
+        const config = getServerConfig(guildId);
+        if (typeof config.features?.robloxGame === "boolean") {
+            return config.features.robloxGame;
+        }
+    }
     const config = getServerConfig(guildId);
     const value = config.commands?.[commandName];
     // a per-server choice wins over the global default in config.js.

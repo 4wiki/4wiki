@@ -161,9 +161,11 @@ test("channel lists keep channels past the select cap", () => {
     // a never-restricted aspect keeps every route.
     assert.deepEqual(mergeAspectChannels(selected, undefined, distribution), channels);
 
-    // a saved list keeps its hidden channels but drops a deselected visible one.
-    const merged = mergeAspectChannels([selected[0]], [selected[0], selected[1], channels[27]], distribution);
-    assert.deepEqual(merged, [selected[0], channels[27]]);
+    // a saved list with >25 channels keeps its hidden channels beyond the 25-item
+    // modal display cap, while dropping deselected displayed ones.
+    const saved28 = channels.slice(0, 28);
+    const merged = mergeAspectChannels([selected[0]], saved28, distribution);
+    assert.deepEqual(merged, [selected[0], ...channels.slice(25, 28)]);
 
     // matching the visible channels counts as unchanged even with 30 saved.
     assert.equal(eventChannelsUnchanged(selected, distribution), true);

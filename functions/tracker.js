@@ -29,17 +29,21 @@ function loadState() {
             throw new Error("the root is not a JSON object");
         }
         lastAnnouncedVisits = parsed;
+        return true;
     } catch (error) {
         // keep the unreadable snapshot for diagnosis instead of overwriting it
-        // on the next save, and keep running without checkpoints.
+        // on the next save; if preserving it fails, stop startup so checkpoints
+        // cannot overwrite the original file.
         const corruptPath = `${statePath}.corrupt-${Date.now()}`;
         try {
             if (fs.existsSync(statePath)) fs.renameSync(statePath, corruptPath);
             console.error(`Tracker: could not read ${statePath}; kept it at ${corruptPath} and starting without checkpoints:`, error.message);
+            lastAnnouncedVisits = {};
+            return true;
         } catch (renameError) {
-            console.error(`Tracker: could not read ${statePath} (${error.message}) and could not preserve it (${renameError.message}); starting without checkpoints.`);
+            console.error(`Tracker: could not read ${statePath} (${error.message}) and could not preserve it (${renameError.message}); disabling the tracker.`);
+            return false;
         }
-        lastAnnouncedVisits = {};
     }
 }
 
@@ -576,7 +580,7 @@ function startTracker(client) {
     if (COMMANDS.tracker === false) return;
 
     client.once("ready", () => {
-        loadState();
+        if (!loadState()) return;
         let warned = false;
 
         // reschedules itself so /admin changes (interval, distribution) apply
