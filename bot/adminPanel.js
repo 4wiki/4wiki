@@ -118,10 +118,28 @@ function formatLooseJson(value) {
 }
 
 // the field shows the entries without the outer braces; the parser adds them.
+// the common indentation is removed from every line, so the first line isn't
+// left at column 0 while the lines after it stay indented.
 function stripOuterBraces(text) {
     const trimmed = String(text).trim();
-    if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return trimmed;
-    return trimmed.slice(1, -1).replace(/^\s*\n/, "").replace(/\n\s*$/, "").trim();
+    const inner = trimmed.startsWith("{") && trimmed.endsWith("}") ? trimmed.slice(1, -1) : trimmed;
+    const lines = inner.split(/\r?\n/);
+    while (lines.length > 0 && !lines[0].trim()) lines.shift();
+    while (lines.length > 0 && !lines[lines.length - 1].trim()) lines.pop();
+    const indents = lines
+        .filter(line => line.trim())
+        .map(line => line.match(/^[ \t]*/)[0].length);
+    const indent = indents.length > 0 ? Math.min(...indents) : 0;
+    return lines
+        .map(line => line.slice(Math.min(indent, line.match(/^[ \t]*/)[0].length)))
+        .join("\n")
+        .trim();
+}
+
+// place ID values read better as bare numbers, matching the placeholder; the
+// parser accepts them quoted or not.
+function formatGameShortcuts(shortcuts) {
+    return stripOuterBraces(JSON.stringify(shortcuts, null, 2)).replace(/(:\s*)"(\d+)"/g, "$1$2");
 }
 
 const ADD_WIKI_PREFILL = stripOuterBraces(formatLooseJson(ADD_WIKI_TEMPLATE));
@@ -1615,11 +1633,11 @@ function buildModal(type, guild, { origin = "component" } = {}) {
         modal.setTitle("Game shortcuts").addLabelComponents(
             new LabelBuilder()
                 .setLabel("Shortcuts")
-                .setDescription("One per line: name: place ID or game link. Used by /game and [[game:...]].")
+                .setDescription("One per line: name: place ID or game link. Empty = defaults. Used by /game and [[game:...]].")
                 .setTextInputComponent(
                     textInput({
                         id: "gameShortcuts",
-                        value: Object.keys(shortcuts).length > 0 ? stripOuterBraces(JSON.stringify(shortcuts, null, 2)) : "",
+                        value: Object.keys(shortcuts).length > 0 ? formatGameShortcuts(shortcuts) : "",
                         style: TextInputStyle.Paragraph,
                         placeholder: '"crossroads": 1818,\n"test": 10101010'
                     })
@@ -2722,21 +2740,40 @@ async function handleAdminModal(interaction) {
             return replyError(interaction, "Roblox game cards are disabled in this server.");
         }
         const raw = interaction.fields.getTextInputValue("gameShortcuts").trim();
+        const current = getGameShortcuts(guildId);
         if (!raw) {
-            saveOk = setServerOverrides(guildId, { gameShortcuts: {} });
-            if (saveOk) successNote = "Game shortcuts cleared.";
+            // an empty field goes back to the config.js defaults instead of
+            // shadowing them with an empty list.
+            if (getSavedConfig(guildId).gameShortcuts == null) {
+                successNote = "Game shortcuts are already the defaults.";
+            } else {
+                saveOk = setServerOverrides(guildId, { gameShortcuts: null });
+                if (saveOk) {
+                    successNote = Object.keys(getGameShortcuts(guildId)).length > 0
+                        ? "Game shortcuts reset to the defaults."
+                        : "Game shortcuts cleared.";
+                }
+            }
         } else {
             const result = parseGameShortcuts(raw);
             if (result.error) {
                 // show the text back: a typo must never lose the list.
                 return replyGameShortcutsError(interaction, raw, result.error);
             }
-            saveOk = setServerOverrides(guildId, { gameShortcuts: result.shortcuts });
-            if (saveOk) {
-                const count = Object.keys(result.shortcuts).length;
-                successNote = count > 0
-                    ? `Saved ${count} game shortcut${count === 1 ? "" : "s"}.`
-                    : "Game shortcuts cleared.";
+            // an untouched list saves nothing, so it keeps following the
+            // config.js defaults instead of pinning today's copy.
+            const unchanged = Object.keys(current).length === Object.keys(result.shortcuts).length &&
+                Object.entries(current).every(([name, id]) => result.shortcuts[name] === id);
+            if (unchanged) {
+                successNote = "Game shortcuts unchanged.";
+            } else {
+                saveOk = setServerOverrides(guildId, { gameShortcuts: result.shortcuts });
+                if (saveOk) {
+                    const count = Object.keys(result.shortcuts).length;
+                    successNote = count > 0
+                        ? `Saved ${count} game shortcut${count === 1 ? "" : "s"}.`
+                        : "Game shortcuts cleared.";
+                }
             }
         }
     } else if (type === "userlookup") {

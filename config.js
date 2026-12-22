@@ -41,7 +41,7 @@ const COMMANDS = {
 // only inline text is on by default; everything else is enabled per server.
 const FEATURES = {
     inlineText: true,
-    robloxGame: true,
+    robloxGame: false,
     visitTracker: false,
     eventTracker: false,
     discordEvents: false,
@@ -49,17 +49,48 @@ const FEATURES = {
     talkWatch: false,
     twitterWatch: false,
     uploads: false,
-    contributionScores: true
+    contributionScores: false
 };
 
 // named shortcuts for /game and [[game:...]]: add entries here to grow the
 // list. a value is a roblox place id or a game link. servers can override the
 // whole list with Game shortcuts in /panel.
 const GAME_SHORTCUTS = {
-    "crossroads": 1818
+    "abj":        110541442509291, // a blocks journey by conecorp
+    "bedwars":    6872265039,      // bedwars by easy.gg
+    "blockate":   1174068786,      // blockate by blockate
+    "crossroads": 1818,            // the og game from roblox
+    "dig":        126244816328678, // dig!
+    "doors":      6516141723,      // doors by lsplash
+    "dovedale":   12018816388,     // dovedale railway
+    "fathom":     80288324251638,  // fathom 
+    "fisch":      16732694052,     // fisch by fisching
+    "forsaken":   18687417158,     // forsaken
+    "gbp":        12334109280,     // guts & blackpowder
+    "gag":        126884695634066, // grow a garden by the garden game
+    "hellmet":    13815196156,     // hellmet
+    "hh":         263761432,       // horrific housing by cookiescript
+    "ia":         5670218884,      // item asylum
+    "islands":    4872321990,      // islands by easy.gg
+    "oaklands":   9938675423,      // oaklands
+    "phighting":  7138009149,      // phighting!
+    "rivals":     17625359962,     // rivals by nosniy games
+    "sb64":       15644138782,     // super blox 64! by conecorp
+    "sbs":        164051105,       // super bomb survival by polyhex
+    "sds":        3725149043,      // super doomspire by doomsquires
+    "sewh":       16991287194,     // something evil will happen by larvae studios
+    "sr":         18238180555,     // superstar racers by conecorp
+    "sfoth":      47324,           // sword fight on the heights by shedletsky
+    "tpt2":       69184822,        // theme park tycoon 2 by den_s
+    "ubg":        13621938427,     // untitled boxing game by drowningsome
+    "utg":        14044547200,     // untitled tag game by create
+    "utglegacy":  8365905206,      // untitled tag game [legacy] by create
+    "ufg":        16157953915,     // untitled farming game by create
+    "waapp":      192800,          // work at a pizza place
 };
 
 // user ids allowed to use /panel even without Manage Server.
+// default user is @whostacking which is the bot owner
 const ADMIN_USER_IDS = ["538674236127182866"];
 
 // settings saved by /panel live in data/server-config.json. a copy is written
