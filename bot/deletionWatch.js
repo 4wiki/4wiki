@@ -658,7 +658,8 @@ async function checkForNewCandidates(client, guildId = UPLOAD?.guildId) {
     );
 
     if (newMembers.length === 0) {
-        const wantsAllDeleted = members.length === 0 && (Boolean(state?.pendingAllDeleted) || previousMembers?.length > 0);
+        // a restored pending flag only retries the notice for its original source.
+        const wantsAllDeleted = members.length === 0 && (Boolean(sameWiki && state?.pendingAllDeleted) || previousMembers?.length > 0);
         // nothing to announce or strike: quiet check, just refresh member list.
         if (!wantsAllDeleted && !hasPendingStrike) {
             persist(titles, state?.forumThreadId, trackedMessages);

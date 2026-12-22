@@ -4,6 +4,20 @@ const http = require("http");
 const https = require("https");
 const net = require("net");
 
+// the IPv4 address embedded in an IPv4-mapped IPv6 address written in hex
+// (::ffff:7f00:1) or an expanded form; null when it isn't one.
+function mappedIPv4(ip) {
+    const parts = String(ip).split("::");
+    if (parts.length > 2) return null;
+    const head = parts[0] ? parts[0].split(":") : [];
+    const tail = parts.length === 2 && parts[1] ? parts[1].split(":") : [];
+    const groups = [...head, ...Array(Math.max(0, 8 - head.length - tail.length)).fill("0"), ...tail];
+    if (groups.length !== 8 || groups.some(group => !/^[0-9a-f]{1,4}$/i.test(group))) return null;
+    const nums = groups.map(group => parseInt(group, 16));
+    if (!nums.slice(0, 5).every(num => num === 0) || nums[5] !== 0xffff) return null;
+    return [nums[6] >> 8, nums[6] & 0xff, nums[7] >> 8, nums[7] & 0xff].join(".");
+}
+
 // address ranges a wiki/media URL must never reach on the bot's network.
 function isPrivateAddress(address) {
     const ip = String(address || "").replace(/^\[|\]$/g, "").toLowerCase();
@@ -27,8 +41,10 @@ function isPrivateAddress(address) {
         if (ip.startsWith("fc") || ip.startsWith("fd")) return true; // unique local
         if (ip.startsWith("fe80")) return true; // link-local
         if (ip.startsWith("ff")) return true; // multicast
-        const mapped = ip.match(/::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-        if (mapped) return isPrivateAddress(mapped[1]);
+        // an IPv4-mapped address is IPv4 in disguise: classify the embedded
+        // address, whether it's written dotted or in hex.
+        const mapped = ip.match(/::ffff:(\d+\.\d+\.\d+\.\d+)$/)?.[1] || mappedIPv4(ip);
+        if (mapped) return isPrivateAddress(mapped);
         return false;
     }
 
@@ -83,8 +99,27 @@ function createPinnedAgent(protocol, addresses) {
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
+// destroys the pinned agent once the response body is finished, cancelled or
+// failed. destroying it right after the headers would abort a slow download.
+function releaseAgentWhenDone(agent, response) {
+    const body = response?.body;
+    if (!body || typeof body.once !== "function") {
+        agent.destroy();
+        return;
+    }
+    let released = false;
+    const release = () => {
+        if (released) return;
+        released = true;
+        agent.destroy();
+    };
+    body.once("end", release);
+    body.once("error", release);
+    body.once("close", release);
+}
+
 // follows redirects manually so every hop is checked, not just the first URL,
-// and pins the validated DNS result to prevent DNS rebinding.
+// and pins the validated DNS result to prevent DNS rebinding
 async function fetchChecked(fetchImpl, rawUrl, options = {}, maxRedirects = 5) {
     let currentUrl = String(rawUrl);
     let currentOptions = { ...options };
@@ -97,17 +132,26 @@ async function fetchChecked(fetchImpl, rawUrl, options = {}, maxRedirects = 5) {
         let response;
         try {
             response = await fetchImpl(currentUrl, hopOptions);
-        } finally {
+        } catch (error) {
+            // no response was returned: release the agent immediately.
             agent.destroy();
+            throw error;
         }
-        if (!REDIRECT_STATUSES.has(response.status)) return response;
+        if (!REDIRECT_STATUSES.has(response.status)) {
+            releaseAgentWhenDone(agent, response);
+            return response;
+        }
 
         const location = response.headers.get("location");
-        if (!location) return response;
+        if (!location) {
+            releaseAgentWhenDone(agent, response);
+            return response;
+        }
         // don't leave the redirect body's connection open.
         try {
             response.body?.destroy?.();
         } catch {}
+        agent.destroy();
         if (redirects >= maxRedirects) throw new Error("Too many redirects.");
 
         currentUrl = new URL(location, currentUrl).toString();

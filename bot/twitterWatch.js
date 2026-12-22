@@ -261,11 +261,18 @@ async function runTwitterWatchRound(client, options = {}) {
             ? [options.channel]
             : [];
     if (!channels.length) {
+        // a saved/imported channel list may name a channel of another server:
+        // only the guild that owns the watch configuration may receive posts.
+        const ownerGuildId = options.guildId ? String(options.guildId) : null;
         for (const channelId of channelIds) {
             try {
                 const channel = await client.channels.fetch(channelId);
                 if (!channel || typeof channel.send !== "function") {
                     console.warn(`twitterWatch: channel ${channelId} is unavailable or cannot send messages`);
+                    continue;
+                }
+                if (ownerGuildId && String(channel.guildId || "") !== ownerGuildId) {
+                    console.warn(`twitterWatch: channel ${channelId} belongs to another server, skipping`);
                     continue;
                 }
                 channels.push(channel);
@@ -526,6 +533,8 @@ function startTwitterWatch(client) {
                     const { chain, started } = await getRetainedChain(target);
                     await runTwitterWatchRound(activeWatchClient, {
                         watchConfig: target.watchConfig,
+                        // the global deployment target isn't owned by one server.
+                        guildId: target.id === "global" ? null : target.id,
                         dbPath: target.dbPath,
                         tmpDir: target.tmpDir,
                         chain,

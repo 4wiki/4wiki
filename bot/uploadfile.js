@@ -1567,16 +1567,19 @@ function getCredentials(wikiKey, isCustomOverride = null) {
     const suffix = String(wikiKey || "").toUpperCase().replace(/[^A-Z0-9]/g, "_");
     // credentials can be shared for the whole upload server with its id as suffix.
     const guildSuffix = String(UPLOAD?.guildId || "").replace(/[^A-Z0-9]/g, "_");
-    // custom wikis must have their own credential pair (or the upload server's
-    // explicit pair); the global one is only for the deployment's built-in wikis.
+    // custom wikis must have their own credential pair; the shared ones (the
+    // upload server's and the global fallback) are only for built-in wikis.
     const isCustom = typeof isCustomOverride === "boolean"
         ? isCustomOverride
         : Boolean(getCustomWikis(UPLOAD?.guildId)?.[wikiKey]);
 
-    const tiers = [
-        [`WIKI_BOT_USERNAME_${suffix}`, `WIKI_BOT_PASSWORD_${suffix}`]
-    ];
-    if (guildSuffix) tiers.push([`WIKI_BOT_USERNAME_${guildSuffix}`, `WIKI_BOT_PASSWORD_${guildSuffix}`]);
+    const tiers = [];
+    // the guild-id suffix is reserved for the upload server's own credentials:
+    // a custom wiki key must never resolve that pair.
+    if (!(isCustom && guildSuffix && suffix === guildSuffix)) {
+        tiers.push([`WIKI_BOT_USERNAME_${suffix}`, `WIKI_BOT_PASSWORD_${suffix}`]);
+    }
+    if (!isCustom && guildSuffix) tiers.push([`WIKI_BOT_USERNAME_${guildSuffix}`, `WIKI_BOT_PASSWORD_${guildSuffix}`]);
     if (!isCustom) tiers.push(["WIKI_BOT_USERNAME", "WIKI_BOT_PASSWORD"]);
 
     for (const [userVar, passVar] of tiers) {

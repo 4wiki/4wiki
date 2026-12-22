@@ -154,6 +154,8 @@ function saveState(state) {
             webhookId: state.webhookId || null,
             forumThreadId: state.forumThreadId || null,
             processedIds: (state.processedIds || []).slice(-MAX_PROCESSED_IDS),
+            // kept so the replay-window retention still works after a restart.
+            processedTimestamps: state.processedTimestamps || {},
             endpoints: state.endpoints || {},
             lastCheck: state.lastCheck || null,
         };

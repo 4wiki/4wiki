@@ -73,8 +73,9 @@ const MEANINGFUL_EMPTY_STRINGS = new Set(["name", "bio", "pfp", "banner"]);
 
 // empty objects that are a real choice (e.g. clearing all shortcuts) must survive.
 const MEANINGFUL_EMPTY_OBJECTS = new Set(["gameShortcuts"]);
-// explicit nulls that clear destination settings on import must survive.
-const MEANINGFUL_NULLS = new Set(["containerColor", "deletionRoleId", "visitPingRoleId"]);
+// explicit nulls that clear destination settings (or reset shortcuts to the
+// defaults) on import must survive.
+const MEANINGFUL_NULLS = new Set(["containerColor", "deletionRoleId", "visitPingRoleId", "gameShortcuts"]);
 
 function compactConfig(config) {
     const out = {};
@@ -239,7 +240,10 @@ function sanitizeConfig(raw) {
         out.speedrunGames = [...new Set(raw.speedrunGames.filter(name => typeof name === "string" && SETTING_PATTERN.test(name)))].slice(0, 20);
     }
 
-    if (raw.gameShortcuts && typeof raw.gameShortcuts === "object" && !Array.isArray(raw.gameShortcuts)) {
+    if (raw.gameShortcuts === null) {
+        // an explicit null resets the server's shortcuts to the config defaults.
+        out.gameShortcuts = null;
+    } else if (raw.gameShortcuts && typeof raw.gameShortcuts === "object" && !Array.isArray(raw.gameShortcuts)) {
         const gameShortcuts = {};
         for (const [name, value] of Object.entries(raw.gameShortcuts).slice(0, 50)) {
             if (!/^[A-Za-z][A-Za-z0-9 _-]{0,31}$/.test(name)) continue;

@@ -40,6 +40,11 @@ test("game shortcuts survive export and import", () => {
     assert.deepEqual(importConfig(exportConfig(saved)).gameShortcuts, saved.gameShortcuts);
 });
 
+test("a shortcut reset survives export and import", () => {
+    // null resets the server's list to the config.js defaults.
+    assert.equal(importConfig(exportConfig({ gameShortcuts: null })).gameShortcuts, null);
+});
+
 test("imported game shortcuts are validated", () => {
     const sanitized = sanitizeConfig({
         gameShortcuts: {
@@ -65,7 +70,8 @@ test("the game shortcuts modal is one brace-less json text field", () => {
     assert.equal(label.component.custom_id, "gameShortcuts");
     assert.equal(label.component.style, 2); // paragraph
     // the default shortcut is shown without the outer braces or value quotes.
-    assert.match(label.component.value, /^"crossroads": 1818/);
+    // the list order isn't guaranteed, so match the line anywhere.
+    assert.match(label.component.value, /^"crossroads": 1818/m);
     assert.equal(label.component.value.trim().startsWith("{"), false);
     assert.equal(label.component.value.trim().endsWith("}"), false);
     // no line keeps the json indentation: every entry starts at column 0.
