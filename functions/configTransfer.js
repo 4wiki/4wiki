@@ -1,8 +1,11 @@
 const crypto = require("crypto");
 const zlib = require("zlib");
+const { LabelBuilder, TextInputStyle } = require("discord.js");
+const { registerPanelModal } = require("../bot/panel/registry.js");
+const { textInput, checkboxGroup, MAX_CHECKBOX_OPTIONS } = require("../bot/panel/fields.js");
 
 // a configuration code is a self-contained snapshot:
-//   WGC1.<deflated base64url JSON>.<checksum>
+//   WGC1.<brotli-compressed base64url JSON>.<checksum>
 // because the settings are embedded in the code itself, changing the exporting
 // server's configuration later never changes an already exported code.
 const CODE_PREFIX = "WGC1";
@@ -66,7 +69,7 @@ function checksum(body) {
 
 // empty arrays that are a real choice (e.g. no games selected) must survive.
 const MEANINGFUL_EMPTY_ARRAYS = new Set([
-    "speedrunGames", "speedrunPresets", "hiddenGroups", "interwikiRoles", "talkWikis", "removedWikis"
+    "speedrunGames", "hiddenGroups", "interwikiRoles", "talkWikis", "removedWikis"
 ]);
 // an empty profile field is a real choice too: it clears the value on Discord.
 const MEANINGFUL_EMPTY_STRINGS = new Set(["name", "bio", "pfp", "banner"]);
@@ -116,17 +119,25 @@ function exportConfig(config) {
     return `${CODE_PREFIX}.${body}.${checksum(body)}`;
 }
 
-function decodePayload(body) {
-    const raw = Buffer.from(body, "base64url");
-    try {
-        return JSON.parse(zlib.brotliDecompressSync(raw).toString("utf8"));
-    } catch {
-        // older codes used zlib deflate.
+function tryDecompress(raw) {
+    // current codes are brotli; older ones used zlib deflate.
+    for (const decompress of [zlib.brotliDecompressSync, zlib.inflateSync]) {
         try {
-            return JSON.parse(zlib.inflateSync(raw).toString("utf8"));
+            return decompress(raw).toString("utf8");
         } catch {
-            throw new Error("The configuration code could not be read.");
+            // try the next format.
         }
+    }
+    return null;
+}
+
+function decodePayload(body) {
+    const text = tryDecompress(Buffer.from(body, "base64url"));
+    if (text === null) throw new Error("The configuration code could not be read.");
+    try {
+        return JSON.parse(text);
+    } catch {
+        throw new Error("The configuration code is damaged.");
     }
 }
 
@@ -304,9 +315,6 @@ function sanitizeConfig(raw) {
     if (Array.isArray(raw.hiddenGroups)) {
         out.hiddenGroups = [...new Set(raw.hiddenGroups.filter(group => typeof group === "string" && SETTING_PATTERN.test(group)))].slice(0, 50);
     }
-    if (Array.isArray(raw.interwikiPermissions)) {
-        out.interwikiPermissions = [...new Set(raw.interwikiPermissions.filter(id => typeof id === "string" && ID_PATTERN.test(id)))].slice(0, 25);
-    }
     // interwikiUsers is gone: old codes may still carry it, but it is dropped.
     const interwikiRoles = raw.interwikiRoles;
     if (interwikiRoles !== undefined) {
@@ -481,5 +489,45 @@ function importConfig(code) {
     }
     return config;
 }
+
+// the export/import editors belong to the code format they produce.
+registerPanelModal("export", (guild, { modal, getExportableSections, exportGroupId }) => {
+    const sections = getExportableSections(guild.id);
+    const chunks = [];
+    for (let index = 0; index < sections.length && chunks.length < 5; index += MAX_CHECKBOX_OPTIONS) {
+        chunks.push(sections.slice(index, index + MAX_CHECKBOX_OPTIONS));
+    }
+    const labels = chunks.map((chunk, index) =>
+        new LabelBuilder()
+            .setLabel(index === 0 ? "What to include" : `What to include (${index + 1})`)
+            .setCheckboxGroupComponent(
+                checkboxGroup({
+                    id: exportGroupId(index),
+                    options: chunk.map(([key, section]) => ({
+                        label: section.label,
+                        value: key,
+                        description: section.description,
+                        default: true
+                    }))
+                })
+            )
+    );
+    modal.setTitle("Export configuration").addLabelComponents(labels);
+    return modal;
+});
+
+registerPanelModal("import", (guild, { modal }) => {
+    modal.setTitle("Import configuration").addLabelComponents(
+        new LabelBuilder().setLabel("Configuration code").setTextInputComponent(
+            textInput({
+                id: "code",
+                style: TextInputStyle.Paragraph,
+                required: true,
+                placeholder: "WGC1."
+            })
+        )
+    );
+    return modal;
+});
 
 module.exports = { exportConfig, importConfig, parseCode, sanitizeConfig, UPLOAD_LIMITS };

@@ -1,17 +1,9 @@
-const { fetch } = require("./utils.js");
+const { fetch } = require("./utils/index.js");
 const { newContainer } = require("./container.js");
-const {
-    ActionRowBuilder,
-    ButtonBuilder,
-    ButtonStyle,
-    MediaGalleryBuilder,
-    MediaGalleryItemBuilder,
-    MessageFlags,
-    SeparatorBuilder,
-    SeparatorSpacingSize,
-    StringSelectMenuBuilder,
-    TextDisplayBuilder
-} = require("discord.js");
+const { getServerFeature, getGameShortcuts } = require("./serverConfig.js");
+const { ActionRowBuilder, ButtonBuilder, ButtonStyle, LabelBuilder, MediaGalleryBuilder, MediaGalleryItemBuilder, MessageFlags, SeparatorBuilder, SeparatorSpacingSize, StringSelectMenuBuilder, TextDisplayBuilder, TextInputStyle } = require("discord.js");
+const { registerPanelModal } = require("../bot/panel/registry.js");
+const { textInput } = require("../bot/panel/fields.js");
 
 // games.roblox.com hides moderated/private games behind placeholder text.
 const PLACEHOLDER_NAME = "[TITLE UNAVAILABLE]";
@@ -70,6 +62,13 @@ function getCreatorUrl(creator) {
 
 function getGameUrl(placeId, canonicalUrlPath) {
     return canonicalUrlPath ? `https://www.roblox.com${canonicalUrlPath}` : `https://www.roblox.com/games/${placeId}`;
+}
+
+function viewGameButton(url) {
+    return new ButtonBuilder()
+        .setLabel("View the game")
+        .setStyle(ButtonStyle.Link)
+        .setURL(url);
 }
 
 // resolves a place id or link to everything the /game card shows.
@@ -252,17 +251,13 @@ function buildGameMessage(game, guildId = null) {
         }
     }
 
-    const divider = new SeparatorBuilder()
-    divider.setDivider(true)
-    divider.setSpacing(SeparatorSpacingSize.Large);
-
     const dateLine = [
         game.updated ? `**Updated:** ${discordTimestamp(game.updated, "R")}` : null,
         game.created ? `**Created:** ${discordTimestamp(game.created, "D")}` : null
     ].filter(Boolean).join("  •  ");
     container.addTextDisplayComponents(new TextDisplayBuilder().setContent([
         `-# **Universe ID:** ${game.universeId}  •  **Subplaces:** ${game.subplaces === null ? "Unavailable" : game.subplaces}`,
-        `-# ${dateLine}`
+        dateLine ? `-# ${dateLine}` : null
     ].filter(Boolean).join("\n")));
 
     // the rows sit outside the container, as top-level components. the select
@@ -271,12 +266,7 @@ function buildGameMessage(game, guildId = null) {
     const rows = [];
     const selectRow = buildSubplacesSelectRow(game);
     if (selectRow) rows.push(selectRow);
-    rows.push(new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-            .setLabel("View the game")
-            .setStyle(ButtonStyle.Link)
-            .setURL(game.gameUrl)
-    ));
+    rows.push(new ActionRowBuilder().addComponents(viewGameButton(game.gameUrl)));
 
     return {
         content: "",
@@ -308,7 +298,7 @@ function discordTimestamp(value, style = "R") {
 }
 
 function getPlaceMeta(place) {
-    const meta = [`ID [${place.id}](<https://www.roblox.com/games/${place.id}>)`];
+    const meta = [`ID [${place.id}](<${getGameUrl(place.id)}>)`];
     if (place.updated) meta.push(`Updated ${discordTimestamp(place.updated, "R")}`);
     if (place.created) meta.push(`Created ${discordTimestamp(place.created, "D")}`);
     return `-# ${meta.join("  •  ")}`;
@@ -325,7 +315,6 @@ function sortPlaces(places) {
 // one place on its own, reached from the select on a game card.
 function buildPlaceDetailsMessage({ universeId, placeId, place, places, iconUrl = null, guildId = null }) {
     const container = newContainer(guildId);
-    const gameUrl = `https://www.roblox.com/games/${placeId}`;
 
     container.addTextDisplayComponents(new TextDisplayBuilder().setContent(
         `## ${place.name || `Place ${place.id}`}${place.isRootPlace === true ? " (root place)" : ""}`
@@ -351,10 +340,7 @@ function buildPlaceDetailsMessage({ universeId, placeId, place, places, iconUrl 
     const selectRow = buildSubplacesSelectRow({ universeId, placeId, places });
     if (selectRow) rows.push(selectRow);
     rows.push(new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-            .setLabel("View the game")
-            .setStyle(ButtonStyle.Link)
-            .setURL(gameUrl),
+        viewGameButton(getGameUrl(placeId)),
         new ButtonBuilder()
             .setLabel("Back to game")
             .setStyle(ButtonStyle.Secondary)
@@ -368,5 +354,26 @@ function buildPlaceDetailsMessage({ universeId, placeId, place, places, iconUrl 
         allowedMentions: { parse: [] }
     };
 }
+
+// the game shortcuts editor lives with the game cards it configures.
+registerPanelModal("gameshortcuts", (guild, { modal, formatGameShortcuts }) => {
+    // the whole game card feature owns this editor.
+    if (!getServerFeature(guild.id, "robloxGame")) return null;
+    const shortcuts = getGameShortcuts(guild.id);
+    modal.setTitle("Game shortcuts").addLabelComponents(
+        new LabelBuilder()
+            .setLabel("Shortcuts")
+            .setDescription("One per line: name: place ID or game link. Empty = defaults. Used by /game and [[game:...]].")
+            .setTextInputComponent(
+                textInput({
+                    id: "gameShortcuts",
+                    value: Object.keys(shortcuts).length > 0 ? formatGameShortcuts(shortcuts) : "",
+                    style: TextInputStyle.Paragraph,
+                    placeholder: '"crossroads": 1818,\n"test": 10101010'
+                })
+            )
+    );
+    return modal;
+});
 
 module.exports = { parsePlaceId, resolveGameInput, fetchRobloxGame, buildGameMessage, fetchUniversePlaces, fetchPlaceIcon, buildPlaceDetailsMessage };

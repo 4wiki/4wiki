@@ -1,7 +1,10 @@
-const { fetch, assertJsonResponse } = require("./utils.js");
+const { fetch, assertJsonResponse } = require("./utils/index.js");
+const { getServerConfig } = require("./serverConfig.js");
 const { EMOJIS } = require("../config.js");
 const { getBotUserAgent } = require("../bot/name.js");
-const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require("discord.js");
+const { registerPanelModal } = require("../bot/panel/registry.js");
+const { textInput } = require("../bot/panel/fields.js");
+const { ActionRowBuilder, ButtonBuilder, ButtonStyle, LabelBuilder, MessageFlags } = require("discord.js");
 
 // The ContributionScores extension is checked once per wiki (6h cache).
 const extensionCache = new Map();
@@ -97,20 +100,15 @@ async function getContributionScores(wikiConfig, days = "7", emojiId = null) {
         const maxEditLength = Math.max(...userData.map(d => d.edits.length), 1);
         
         // loop through the data and build the string with padding
+        const scoreEmojiId = emojiId || EMOJIS?.contribs;
+        const scoreEmoji = scoreEmojiId ? `<:playerpoint:${scoreEmojiId}> ` : "";
         userData.forEach((data, i) => {
             const paddedScore = data.score.padStart(maxScoreLength, ' ');
             const paddedEdits = data.edits.padStart(maxEditLength, ' ');
             const usernamePath = encodeURIComponent(data.user.trim().replace(/\s+/g, "_"));
-        
-            const scoreEmojiId = emojiId || EMOJIS?.contribs;
-            const scoreEmoji = scoreEmojiId ? `<:playerpoint:${scoreEmojiId}> ` : "";
-            dataSummary += `${i + 1}. ${scoreEmoji}\`${paddedScore}\`    ✏️ \`${paddedEdits}\`    **[@${data.user}](${wikiConfig.articlePath}User:${usernamePath})**\n`;
-        });
 
-        if (!dataSummary) return {
-            title: "Special:ContributionScores",
-            result: "No content available."
-        };
+            dataSummary += `${i + 1}. ${scoreEmoji}\`${paddedScore}\`    ✏️ \`${paddedEdits}\`    **[@${data.user}](${wikiConfig.articlePath}User:${usernamePath})**\n`;
+        });
 
         return {
             title: "Special:ContributionScores",
@@ -122,7 +120,7 @@ async function getContributionScores(wikiConfig, days = "7", emojiId = null) {
     }
 }
 
-async function handleContribScoresRequest(request, { toggleContribScore, WIKIS, buildPageEmbed, botToAuthorMap, pruneMap, MessageFlags, wikiConfig: requestedWikiConfig = null, category = "7", emoji = null }) {
+async function handleContribScoresRequest(request, { toggleContribScore, WIKIS, buildPageEmbed, botToAuthorMap, pruneMap, wikiConfig: requestedWikiConfig = null, category = "7", emoji = null }) {
     if (!toggleContribScore) {
         await request.reply({ content: 'Contribution scores are currently disabled.', flags: MessageFlags.Ephemeral });
         return;
@@ -166,14 +164,9 @@ async function handleContribScoresRequest(request, { toggleContribScore, WIKIS, 
                 .setCustomId("contribs:help")
                 .setLabel("What does this mean?")
                 .setStyle(ButtonStyle.Secondary);
-            if (typeof container.addActionRowComponents === "function") {
-                const row = (container.components || []).find(component => typeof component?.addComponents === "function");
-                if (row) row.addComponents(helpButton);
-                else container.addActionRowComponents(new ActionRowBuilder().addComponents(helpButton));
-            } else if (typeof container.addComponents === "function") {
-                // a button-only embed is just the action row.
-                container.addComponents(helpButton);
-            }
+            const row = (container.components || []).find(component => typeof component?.addComponents === "function");
+            if (row) row.addComponents(helpButton);
+            else container.addActionRowComponents(new ActionRowBuilder().addComponents(helpButton));
             const payload = {
                 components: [container],
                 flags: MessageFlags.IsComponentsV2
@@ -206,6 +199,16 @@ async function handleContribScoresRequest(request, { toggleContribScore, WIKIS, 
         }
     }
 }
+
+// the contribs display settings editor belongs to the leaderboard feature.
+registerPanelModal("contribs", (guild, { modal }) => {
+    modal.setTitle("Contribs configuration").addLabelComponents(
+        new LabelBuilder().setLabel("Score emoji ID (empty = default)").setTextInputComponent(
+            textInput({ id: "contribsEmoji", value: getServerConfig(guild.id).contribsEmoji || "" })
+        )
+    );
+    return modal;
+});
 
 module.exports = { getContributionScores, handleContribScoresRequest, hasContributionScores };
 
