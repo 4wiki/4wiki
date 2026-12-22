@@ -127,6 +127,13 @@ async function handleAudioFile(interaction, wikiConfig, { url, mime, title }) {
     if (!channel || typeof channel.send !== "function") return null;
 
     const isInteraction = typeof interaction.deferReply === "function";
+    const isPrivateInteraction = isInteraction && (
+        interaction.ephemeral === true ||
+        interaction.options?.getBoolean?.("ephemeral") === true
+    );
+    // private interactions must not leak audio into the public channel; fall
+    // back to the normal private file card in handleFileRequest.
+    if (isPrivateInteraction) return null;
 
     // acknowledge a slash command before the slow download and conversion.
     if (isInteraction && !interaction.deferred && !interaction.replied) {
@@ -166,6 +173,18 @@ async function handleAudioFile(interaction, wikiConfig, { url, mime, title }) {
                 await sendVoiceMessage(interaction.client, channel.id, voice);
             } catch (err) {
                 console.warn(`Could not send "${title}" as a voice message:`, err.message);
+                const fallbackPayload = {
+                    content: "",
+                    components: [buildFileContainer(url, mime, title, wikiConfig, interaction.guildId)],
+                    flags: MessageFlags.IsComponentsV2,
+                    allowedMentions: NO_MENTIONS
+                };
+                if (typeof interaction.editReply === "function" && (interaction.deferred || interaction.replied)) {
+                    return await interaction.editReply(fallbackPayload).catch(() => buttonMessage);
+                }
+                if (typeof buttonMessage?.edit === "function") {
+                    return await buttonMessage.edit(fallbackPayload).catch(() => buttonMessage);
+                }
             }
         }
         return buttonMessage;

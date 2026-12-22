@@ -189,7 +189,12 @@ async function getTalkNamespaces(wikiConfig) {
             headers: { "User-Agent": getBotUserAgent() },
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
-        const namespaces = (await res.json()).query?.namespaces || {};
+        const json = await res.json();
+        if (json.error) throw new Error(json.error.info || json.error.code || "MediaWiki error");
+        if (!json.query?.namespaces || typeof json.query.namespaces !== "object" || Array.isArray(json.query.namespaces)) {
+            throw new Error("Unexpected MediaWiki response (no namespaces)");
+        }
+        const namespaces = json.query.namespaces;
         const ids = Object.values(namespaces)
             .filter(namespace => {
                 const id = Number(namespace.id);
@@ -928,7 +933,10 @@ async function checkForNewTopics(client) {
 
                 try {
                     const revision = await getRevision(wikiConfig, change.revid);
-                    if (!revision) continue;
+                    if (!revision) {
+                        deliveryFailed = true;
+                        continue;
+                    }
                     const sectionWikitext = extractSectionWikitext(revision.wikitext, sectionName);
                     if (sectionWikitext === null) continue;
 

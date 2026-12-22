@@ -131,22 +131,39 @@ function readWatermark(store, handle, accountCount, watermarkKeyFor, watermarkKe
     return null;
 }
 
-async function publishTweetToChannels(channels, tweet, buildTweetMessage) {
+function readDeliveredChannels(row) {
+    if (!row?.result_json) return [];
+    try {
+        const parsed = JSON.parse(row.result_json);
+        return Array.isArray(parsed?.deliveredChannels)
+            ? parsed.deliveredChannels.map(String)
+            : [];
+    } catch {
+        return [];
+    }
+}
+
+async function publishTweetToChannels(channels, tweet, buildTweetMessage, alreadyDelivered = []) {
+    const deliveredSet = new Set(alreadyDelivered.map(String));
     const payload = buildTweetMessage(tweet);
     const failures = [];
     for (const channel of channels) {
+        const id = String(channel.id || "");
+        if (id && deliveredSet.has(id)) continue;
         try {
             await channel.send({
                 content: payload.content
             });
+            if (id) deliveredSet.add(id);
         } catch (err) {
             // one bad channel must not stop the others from receiving the post.
             failures.push(`${channel.id || "channel"}: ${err.message}`);
         }
     }
-    if (failures.length) {
-        throw new Error(`could not relay to ${failures.join("; ")}`);
-    }
+    return {
+        deliveredChannels: [...deliveredSet],
+        failures
+    };
 }
 
 async function processTweet({
@@ -166,6 +183,7 @@ async function processTweet({
         return { status: TweetStatus.PENDING, skipped: false };
     }
 
+    const previousDelivered = readDeliveredChannels(row);
     try {
         const ctx = { tweet, extras: {} };
         const verdict = await filters.run(ctx);
@@ -180,16 +198,33 @@ async function processTweet({
             return { status: TweetStatus.FILTERED, skipped: false };
         }
 
-        await publishTweetToChannels(channels, tweet, buildTweetMessage);
+        const { deliveredChannels, failures } = await publishTweetToChannels(
+            channels,
+            tweet,
+            buildTweetMessage,
+            previousDelivered
+        );
+        const resultJson = JSON.stringify({ deliveredChannels });
+        if (failures.length) {
+            store.mark(tid, TweetStatus.FAILED, {
+                error: `could not relay to ${failures.join("; ")}`,
+                mediaKind: mediaKind(tweet),
+                resultJson,
+                incAttempt: true
+            });
+            return { status: TweetStatus.FAILED, skipped: false };
+        }
         store.mark(tid, TweetStatus.PUBLISHED, {
             reason: "discord.js",
-            mediaKind: mediaKind(tweet)
+            mediaKind: mediaKind(tweet),
+            resultJson
         });
         return { status: TweetStatus.PUBLISHED, skipped: false };
     } catch (err) {
         store.mark(tid, TweetStatus.FAILED, {
             error: err.message,
             mediaKind: mediaKind(tweet),
+            ...(previousDelivered.length ? { resultJson: JSON.stringify({ deliveredChannels: previousDelivered }) } : {}),
             incAttempt: true
         });
         return { status: TweetStatus.FAILED, skipped: false };
@@ -245,6 +280,7 @@ async function runTwitterWatchRound(client, options = {}) {
 
     const dbPath = options.dbPath || watchConfig.dbPath || DEFAULT_DB_PATH;
     const store = new StateStore(dbPath);
+    const ownsChain = !options.chain && !options.retainChain;
     const fetchChain = options.chain || buildFetcherChain(cfg);
     const filters = buildFilterChain(cfg);
     const maxAgeDays = watchConfig.maxTweetAgeDays ?? DEFAULT_MAX_TWEET_AGE_DAYS;
@@ -253,13 +289,17 @@ async function runTwitterWatchRound(client, options = {}) {
     const stats = { fetched: 0, published: 0, filtered: 0, failed: 0, deferred: 0 };
 
     try {
-        await fetchChain.start();
+        if (!options.chainStarted) {
+            await fetchChain.start();
+        }
 
+        const maxPerRound = cfg.discord.max_publish_per_round;
         const resumeRows = [
             ...store.pendingRows(),
             ...store.retryableFailed(cfg.poll.max_attempts)
         ];
         for (const row of resumeRows) {
+            if (stats.published >= maxPerRound) break;
             let tweet;
             try {
                 tweet = await fetchChain.fetchTweet(row.tweet_id);
@@ -281,10 +321,12 @@ async function runTwitterWatchRound(client, options = {}) {
             });
             if (!outcome.skipped && outcome.status === TweetStatus.PUBLISHED) {
                 stats.published += 1;
+                if (cfg.discord.publish_gap_seconds > 0 && !options.skipPublishDelay) {
+                    await sleep(cfg.discord.publish_gap_seconds * 1000);
+                }
             }
         }
 
-        const maxPerRound = cfg.discord.max_publish_per_round;
         let stopRound = false;
         for (const account of handles) {
             if (stopRound || stats.published >= maxPerRound) break;
@@ -373,7 +415,9 @@ async function runTwitterWatchRound(client, options = {}) {
 
         return stats;
     } finally {
-        await fetchChain.close();
+        if (ownsChain) {
+            await fetchChain.close();
+        }
         store.close();
     }
 }
@@ -397,9 +441,18 @@ function getActiveWatchTargets(env = process.env) {
     const globalConfig = resolveWatchConfig(config.TWITTER_WATCH, env);
     const globalChannelIds = resolveTwitterChannelIds(globalConfig);
     if (globalConfig.enabled && globalChannelIds.length) {
-        const alreadyCovered = targets.some(
-            (t) => resolveTwitterChannelIds(t.watchConfig).some((id) => globalChannelIds.includes(id))
+        const globalChannels = new Set(globalChannelIds);
+        const globalHandles = new Set(
+            (globalConfig.handles || []).map(h => String(h).trim().replace(/^@+/, "").toLowerCase()).filter(Boolean)
         );
+        const alreadyCovered = targets.some((t) => {
+            const tChannels = new Set(resolveTwitterChannelIds(t.watchConfig));
+            const tHandles = new Set(
+                (t.watchConfig.handles || []).map(h => String(h).trim().replace(/^@+/, "").toLowerCase()).filter(Boolean)
+            );
+            return [...globalChannels].every(id => tChannels.has(id)) &&
+                [...globalHandles].every(h => tHandles.has(h));
+        });
         if (!alreadyCovered) {
             targets.push({
                 id: "global",
@@ -413,25 +466,75 @@ function getActiveWatchTargets(env = process.env) {
     return targets;
 }
 
+const retainedChains = new Map();
+const targetNextPollAt = new Map();
+let activeWatchTimer = null;
+let activeWatchClient = null;
+
+async function getRetainedChain(target) {
+    const cfg = buildEyestalkConfig(target.watchConfig);
+    const configKey = JSON.stringify(cfg);
+    const existing = retainedChains.get(target.id);
+    if (existing && existing.configKey === configKey) {
+        return { chain: existing.chain, started: true };
+    }
+    if (existing) {
+        await existing.chain.close().catch(() => {});
+        retainedChains.delete(target.id);
+    }
+    const eyestalk = await import("../functions/eyestalk/index.js");
+    const chain = eyestalk.buildFetcherChain(cfg);
+    await chain.start();
+    retainedChains.set(target.id, { chain, configKey });
+    return { chain, started: true };
+}
+
+async function reconcileRetainedChains(activeIds) {
+    for (const [id, entry] of retainedChains.entries()) {
+        if (activeIds.has(id)) continue;
+        retainedChains.delete(id);
+        await entry.chain.close().catch(() => {});
+    }
+    for (const id of targetNextPollAt.keys()) {
+        if (!activeIds.has(id)) targetNextPollAt.delete(id);
+    }
+}
+
 function startTwitterWatch(client) {
     const initialTargets = getActiveWatchTargets();
     if (!initialTargets.length) {
         return null;
     }
-    const intervalMs = Math.min(
-        ...initialTargets.map((t) => t.watchConfig.intervalMs || 10 * 60 * 1000)
-    );
+    activeWatchClient = client;
+    if (activeWatchTimer) return activeWatchTimer;
 
     const tick = async () => {
         if (pollInProgress) return;
         pollInProgress = true;
         try {
-            for (const target of getActiveWatchTargets()) {
-                await runTwitterWatchRound(client, {
-                    watchConfig: target.watchConfig,
-                    dbPath: target.dbPath,
-                    tmpDir: target.tmpDir
-                });
+            const targets = getActiveWatchTargets();
+            const activeIds = new Set(targets.map(t => t.id));
+            await reconcileRetainedChains(activeIds);
+
+            const now = Date.now();
+            for (const target of targets) {
+                const interval = Math.max(60 * 1000, Number(target.watchConfig.intervalMs) || 10 * 60 * 1000);
+                const deadline = targetNextPollAt.get(target.id) ?? 0;
+                if (now < deadline) continue;
+                targetNextPollAt.set(target.id, now + interval);
+                try {
+                    const { chain, started } = await getRetainedChain(target);
+                    await runTwitterWatchRound(activeWatchClient, {
+                        watchConfig: target.watchConfig,
+                        dbPath: target.dbPath,
+                        tmpDir: target.tmpDir,
+                        chain,
+                        chainStarted: started,
+                        retainChain: true
+                    });
+                } catch (err) {
+                    console.error(`twitterWatch: target ${target.id} round failed:`, err.message);
+                }
             }
         } catch (err) {
             console.error("twitterWatch: round failed:", err.message);
@@ -441,9 +544,17 @@ function startTwitterWatch(client) {
     };
 
     tick();
-    const timer = setInterval(tick, intervalMs);
-    if (typeof timer.unref === "function") timer.unref();
-    return timer;
+    activeWatchTimer = setInterval(tick, 60 * 1000);
+    if (typeof activeWatchTimer.unref === "function") activeWatchTimer.unref();
+    return activeWatchTimer;
+}
+
+function ensureTwitterWatchStarted(client) {
+    if (activeWatchTimer) {
+        if (client) activeWatchClient = client;
+        return activeWatchTimer;
+    }
+    return startTwitterWatch(client);
 }
 
 module.exports = {
@@ -452,5 +563,6 @@ module.exports = {
     resolveWatchConfig,
     getActiveWatchTargets,
     runTwitterWatchRound,
-    startTwitterWatch
+    startTwitterWatch,
+    ensureTwitterWatchStarted
 };

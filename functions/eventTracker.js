@@ -160,20 +160,39 @@ function normalizeGame(channelId, entry) {
 }
 
 function getGames() {
-    const configured = getEventTrackerDistributions();
-    const distribution = configured && typeof configured === "object" && Object.keys(configured).length > 0
-        ? configured
-        : getTrackerDistributions();
-    if (!distribution || typeof distribution !== "object") return [];
+    const eventRoutes = getEventTrackerRoutes();
+    const trackerRoutes = getTrackerRoutes();
+    const routes = new Map();
 
-    return Object.entries(distribution).flatMap(([channelId, universes]) => {
-        const entries = Array.isArray(universes) ? universes : [universes];
-        return entries.map(entry => normalizeGame(channelId, entry));
-    }).filter(game =>
-        game.universeId && game.channelId &&
-        !game.channelId.startsWith("DISCORD_") &&
-        !game.universeId.startsWith("ROBLOX_")
-    );
+    // determine which guilds have explicit event distributions so one guild's
+    // event distribution doesn't suppress another guild's tracker fallback.
+    const guildsWithEventRoutes = new Set();
+    for (const route of eventRoutes.values()) {
+        if (route?.ownerGuildId) guildsWithEventRoutes.add(String(route.ownerGuildId));
+    }
+
+    for (const [channelId, route] of trackerRoutes.entries()) {
+        if (route?.ownerGuildId && guildsWithEventRoutes.has(String(route.ownerGuildId))) continue;
+        routes.set(channelId, route);
+    }
+    for (const [channelId, route] of eventRoutes.entries()) {
+        routes.set(channelId, route);
+    }
+
+    const games = [];
+    for (const [channelId, route] of routes.entries()) {
+        const entries = Array.isArray(route.universes) ? route.universes : [route.universes];
+        for (const entry of entries) {
+            const game = normalizeGame(channelId, entry);
+            game.ownerGuildId = route.ownerGuildId ? String(route.ownerGuildId) : null;
+            if (game.universeId && game.channelId &&
+                !game.channelId.startsWith("DISCORD_") &&
+                !game.universeId.startsWith("ROBLOX_")) {
+                games.push(game);
+            }
+        }
+    }
+    return games;
 }
 
 function getRoleId(guildId) {
@@ -215,7 +234,7 @@ function getIntervalMs(guildIds = []) {
 
 function getMaxPages(config = getEventTrackerConfig()) {
     const value = Number(config.maxPages);
-    return Number.isFinite(value) && value > 0 ? Math.floor(value) : 10;
+    return Number.isFinite(value) && value > 0 ? Math.max(1, Math.floor(value)) : 10;
 }
 
 function getEndsBefore(config = getEventTrackerConfig()) {
@@ -246,11 +265,19 @@ function isConfigured() {
 }
 
 // a route saved in another server can't steer this channel's feed.
-function ownsRoute(channelId, channel, label) {
+function ownsRoute(channelId, channel, label, expectedOwner = undefined) {
     // event routes are checked first, then the shared tracker routes.
-    const owner = getEventTrackerRoutes().get(channelId)?.ownerGuildId
-        || getTrackerRoutes().get(channelId)?.ownerGuildId
-        || null;
+    const liveRoute = getEventTrackerRoutes().get(channelId) || getTrackerRoutes().get(channelId);
+    if (expectedOwner !== undefined && !liveRoute) {
+        if (!warnedChannels.has(`revoked:${channelId}`)) {
+            warnedChannels.add(`revoked:${channelId}`);
+            console.warn(`${label}: route for channel ${channelId} was removed; skipping it.`);
+        }
+        return false;
+    }
+    const owner = expectedOwner !== undefined
+        ? expectedOwner
+        : (liveRoute?.ownerGuildId || null);
     if (owner && owner !== String(channel.guildId)) {
         if (!warnedChannels.has(`owner:${channelId}`)) {
             warnedChannels.add(`owner:${channelId}`);
@@ -303,8 +330,12 @@ function eventFromAnnouncement(entry) {
 function queueAnnouncement(record, destinationId, entry) {
     const pending = getPendingAnnouncements(record);
     const list = Array.isArray(pending[destinationId]) ? pending[destinationId] : [];
-    if (!list.some(item => item.eventId === entry.eventId && item.status === entry.status)) {
+    const existingIndex = list.findIndex(item => item.eventId === entry.eventId && item.status === entry.status);
+    if (existingIndex === -1) {
         list.push(entry);
+    } else {
+        // replace queued payload so a newer date change for the same event/status is delivered.
+        list[existingIndex] = entry;
     }
     pending[destinationId] = list;
 }
@@ -773,18 +804,22 @@ async function checkEventTracker(client, game, extraGames = []) {
                     destChannel = null;
                 }
             }
-            if (destChannel && !ownsRoute(entry.channelId, destChannel, "Event tracker")) destChannel = null;
+            if (destChannel && !ownsRoute(entry.channelId, destChannel, "Event tracker", entry.ownerGuildId)) destChannel = null;
             if (destChannel) destinations.push({ channel: destChannel, ping: entry.ping !== false });
         }
 
         // a guild's calendar may only mirror universes it has a route for;
         // operator routes (no owner) are available to every guild.
         const routeOwners = new Set();
+        let hasUnownedRoute = false;
         for (const routeGame of allGames) {
-            const owner = getEventTrackerRoutes().get(routeGame.channelId)?.ownerGuildId
-                || getTrackerRoutes().get(routeGame.channelId)?.ownerGuildId
-                || null;
+            const owner = routeGame.ownerGuildId !== undefined
+                ? routeGame.ownerGuildId
+                : (getEventTrackerRoutes().get(routeGame.channelId)?.ownerGuildId
+                    || getTrackerRoutes().get(routeGame.channelId)?.ownerGuildId
+                    || null);
             if (owner) routeOwners.add(String(owner));
+            else hasUnownedRoute = true;
         }
 
         // mirror scheduled events in every server where they're enabled, not
@@ -796,7 +831,7 @@ async function checkEventTracker(client, game, extraGames = []) {
                 if (getTrackerConfig()?.guildId && String(guild.id) !== String(getTrackerConfig().guildId)) continue;
                 // only a guild that owns a source route (or uses operator routes)
                 // may have its calendar populated from this universe.
-                if (routeOwners.size > 0 && !routeOwners.has(String(guild.id))) continue;
+                if (!hasUnownedRoute && routeOwners.size > 0 && !routeOwners.has(String(guild.id))) continue;
                 if (!getServerFeature(guild.id, 'discordEvents') && getEventTrackerConfig(guild.id).createDiscordEvents !== true) continue;
                 if (await canManageServerEvents(guild)) {
                     enabledGuilds.push(guild);

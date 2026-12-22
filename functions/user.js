@@ -11,7 +11,8 @@ async function getUserSocials(username, wikiConfig) {
         const params = new URLSearchParams({ action: "query", format: "json", list: "queryuserprofilev2", user_name: username });
         const response = await fetch(`${wikiConfig.apiEndpoint}?${params}`, {
             headers: { "User-Agent": getBotUserAgent() },
-            signal: AbortSignal.timeout(5000)
+            signal: AbortSignal.timeout(5000),
+            validateDestination: true
         });
         if (!response.ok) return null;
 
@@ -45,7 +46,8 @@ async function getUserTalkNamespace(wikiConfig) {
         const params = new URLSearchParams({ action: "query", format: "json", meta: "siteinfo", siprop: "namespaces" });
         const response = await fetch(`${wikiConfig.apiEndpoint}?${params}`, {
             headers: { "User-Agent": getBotUserAgent() },
-            signal: AbortSignal.timeout(5000)
+            signal: AbortSignal.timeout(5000),
+            validateDestination: true
         });
         if (response.ok) {
             const namespaces = Object.values((await response.json()).query?.namespaces || {});
@@ -74,7 +76,8 @@ async function getBlockSpecialPageName(wikiConfig) {
         const params = new URLSearchParams({ action: "query", format: "json", meta: "siteinfo", siprop: "specialpagealiases" });
         const response = await fetch(`${wikiConfig.apiEndpoint}?${params}`, {
             headers: { "User-Agent": getBotUserAgent() },
-            signal: AbortSignal.timeout(5000)
+            signal: AbortSignal.timeout(5000),
+            validateDestination: true
         });
         if (response.ok) {
             const aliases = (await response.json()).query?.specialpagealiases || [];
@@ -101,7 +104,8 @@ async function getWikiUserGroups(wikiConfig) {
         const params = new URLSearchParams({ action: "query", format: "json", meta: "siteinfo", siprop: "usergroups" });
         const response = await fetch(`${wikiConfig.apiEndpoint}?${params}`, {
             headers: { "User-Agent": getBotUserAgent() },
-            signal: AbortSignal.timeout(5000)
+            signal: AbortSignal.timeout(5000),
+            validateDestination: true
         });
         if (!response.ok) return [];
         const json = await response.json();
@@ -122,7 +126,7 @@ async function getUserProfile(username, wikiConfig, { excludeImplicitGroups = tr
     const usernamePath = encodeURIComponent(normalized.replace(/\s+/g, "_"));
     const params = new URLSearchParams({ action: "query", format: "json", list: "users", ususers: normalized, usprop: "groups|implicitgroups|editcount" });
     try {
-        const response = await fetch(`${wikiConfig.apiEndpoint}?${params}`, { headers: { "User-Agent": getBotUserAgent() } });
+        const response = await fetch(`${wikiConfig.apiEndpoint}?${params}`, { headers: { "User-Agent": getBotUserAgent() }, validateDestination: true });
         if (!response.ok) return null;
         await assertJsonResponse(response);
         const user = (await response.json()).query?.users?.[0];
@@ -130,7 +134,7 @@ async function getUserProfile(username, wikiConfig, { excludeImplicitGroups = tr
         let avatarUrl = null;
         try {
             const profileUrl = `${wikiConfig.articlePath}User:${usernamePath}`;
-        const profileResponse = await fetch(profileUrl, { headers: { "User-Agent": getBotUserAgent() } });
+        const profileResponse = await fetch(profileUrl, { headers: { "User-Agent": getBotUserAgent() }, validateDestination: true });
             if (profileResponse.ok) {
                 const $profile = cheerio.load(await profileResponse.text());
                 avatarUrl = $profile("img.profile-avatar-image").first().attr("src") || null;
@@ -155,7 +159,7 @@ async function getUserProfile(username, wikiConfig, { excludeImplicitGroups = tr
         if (visibleGroups.length) {
             try {
                 const labelParams = new URLSearchParams({ action: "query", format: "json", meta: "allmessages", ammessages: visibleGroups.map(group => `group-${group}-member`).join("|"), amlang: "content" });
-        const labelResponse = await fetch(`${wikiConfig.apiEndpoint}?${labelParams}`, { headers: { "User-Agent": getBotUserAgent() } });
+        const labelResponse = await fetch(`${wikiConfig.apiEndpoint}?${labelParams}`, { headers: { "User-Agent": getBotUserAgent() }, validateDestination: true });
         await assertJsonResponse(labelResponse);
         const messages = (await labelResponse.json()).query?.allmessages || [];
                 Object.assign(labels, Object.fromEntries(messages.filter(message => message['*'] && !message['*'].includes("⧼")).map(message => [message.name, message['*']])));
