@@ -36,7 +36,8 @@ const {
     Client,
     GatewayIntentBits,
     MessageFlags,
-    Partials
+    Partials,
+    TextDisplayBuilder
 } = require("discord.js");
 
 const {
@@ -269,9 +270,17 @@ async function handleGameRequest(input, message, botMessageToEdit = null) {
     }
 
     if (game.error) {
+        // the input is user text: bound it so the message stays under Discord's limit.
+        const shownInput = String(input).slice(0, 1900);
+        // the original card is a Components V2 message: content must stay null
+        // and the text has to be a component, or Discord rejects the edit.
         return botMessageToEdit
-            ? botMessageToEdit.edit({ content: `No Roblox game found for \`${input}\`.`, components: [] }).catch(() => null)
-            : message.reply({ content: `No Roblox game found for \`${input}\`.`, allowedMentions: { parse: [], repliedUser: false } }).catch(() => null);
+            ? botMessageToEdit.edit({
+                content: null,
+                components: [new TextDisplayBuilder().setContent(`No Roblox game found for \`${shownInput}\`.`)],
+                flags: MessageFlags.IsComponentsV2,
+            }).catch(() => null)
+            : message.reply({ content: `No Roblox game found for \`${shownInput}\`.`, allowedMentions: { parse: [], repliedUser: false } }).catch(() => null);
     }
 
     const payload = buildGameMessage(game, message.guildId);

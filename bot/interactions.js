@@ -431,10 +431,10 @@ async function resolveDiscordUserId(source, discordUsername) {
     const name = String(discordUsername || "").trim().toLowerCase();
     if (!name) return null;
 
-    // exact username or display name (global name), case-insensitive.
+    // exact username only: display names are not unique, so matching a global
+    // name could mention the wrong user.
     const matchesName = user =>
-        String(user?.username || "").toLowerCase() === name ||
-        String(user?.globalName || "").toLowerCase() === name;
+        String(user?.username || "").toLowerCase() === name;
 
     const cached = source.client?.users?.cache?.find(matchesName);
     if (cached) {
@@ -1303,7 +1303,15 @@ async function handleInteraction(interaction) {
     if (interaction.commandName === 'contribs') {
         try {
             const category = interaction.options.getString('category') || '7';
-            await handleContribScoresRequest(interaction, { toggleContribScore: isContribScoreEnabled(interaction.guildId), emoji: getContribsEmoji(interaction.guildId), WIKIS: getServerWikis(interaction.guildId), buildPageEmbed, botToAuthorMap, pruneMap, MessageFlags, category, wikiConfig: await resolveWikiConfigAsync(interaction) });
+            const toggleContribScore = isContribScoreEnabled(interaction.guildId);
+            // defer before the wiki resolver runs, so a slow URL discovery can't
+            // exhaust Discord's 3 second first-response window.
+            if (toggleContribScore && !interaction.deferred && !interaction.replied) {
+                const ephemeral = interaction.options.getBoolean('ephemeral');
+                await interaction.deferReply(ephemeral ? { flags: MessageFlags.Ephemeral } : {});
+            }
+            const wikiConfig = await resolveWikiConfigAsync(interaction);
+            await handleContribScoresRequest(interaction, { toggleContribScore, emoji: getContribsEmoji(interaction.guildId), WIKIS: getServerWikis(interaction.guildId), buildPageEmbed, botToAuthorMap, pruneMap, MessageFlags, category, wikiConfig });
             return;
         } catch (err) {
             return sendInteractionError(interaction, err, 'contribs');
@@ -1452,16 +1460,17 @@ async function handleInteraction(interaction) {
             return sendInteractionError(interaction, err, 'game');
         }
     } else if (interaction.commandName === 'wiki') {
+        // acknowledge before URL-based wiki discovery: it can take longer than
+        // the 3 seconds Discord allows for the first response.
+        if (!interaction.deferred && !interaction.replied) await interaction.deferReply(getEphemeralReplyOptions(interaction));
         const wikiConfig = await resolveWikiConfigAsync(interaction);
 
         if (!wikiConfig) {
-            await interaction.reply({ content: 'Unknown wiki selection.', ephemeral: true }).catch(() => {});
+            await interaction.editReply({ content: 'Unknown wiki selection.' }).catch(() => {});
             return;
         }
 
         try {
-            if (!interaction.deferred && !interaction.replied) await interaction.deferReply(getEphemeralReplyOptions(interaction));
-
             // just the wiki link, per user request
             const response = await interaction.editReply({
                 content: wikiConfig.baseUrl
@@ -1483,13 +1492,13 @@ async function handleInteraction(interaction) {
             }
         }
     } else if (interaction.commandName === 'user' || interaction.commandName === 'random') {
+        if (!interaction.deferred && !interaction.replied) await interaction.deferReply(getEphemeralReplyOptions(interaction));
         const wikiConfig = await resolveWikiConfigAsync(interaction, true);
         if (!wikiConfig) {
-            await interaction.reply({ content: 'Unknown wiki selection.', ephemeral: true }).catch(() => {});
+            await interaction.editReply({ content: 'Unknown wiki selection.' }).catch(() => {});
             return;
         }
         try {
-            if (!interaction.deferred && !interaction.replied) await interaction.deferReply(getEphemeralReplyOptions(interaction));
             const pageName = interaction.commandName === 'user'
                 ? `User:${interaction.options.getString('username')}`
                 : interaction.options.getString('category')
@@ -1507,16 +1516,15 @@ async function handleInteraction(interaction) {
         }
     } else if (interaction.commandName === 'parse') {
         const subCommand = interaction.options.getSubcommand();
+        if (!interaction.deferred && !interaction.replied) await interaction.deferReply(getEphemeralReplyOptions(interaction));
         const wikiConfig = await resolveWikiConfigAsync(interaction);
 
         if (!wikiConfig) {
-            await interaction.reply({ content: 'Unknown wiki selection.', ephemeral: true }).catch(() => {});
+            await interaction.editReply({ content: 'Unknown wiki selection.' }).catch(() => {});
             return;
         }
 
         try {
-            if (!interaction.deferred && !interaction.replied) await interaction.deferReply(getEphemeralReplyOptions(interaction));
-
             let response;
             if (subCommand === 'page') {
                 const pageName = interaction.options.getString('page');

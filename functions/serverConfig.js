@@ -752,6 +752,9 @@ function getTrackerRoutes() {
     for (const [channelId, universes] of Object.entries(TRACKER?.distribution || {})) {
         routes.set(channelId, { universes, ownerGuildId: null });
     }
+    for (const [channelId, universes] of Object.entries(editMe?.default?.tracker?.distribution || {})) {
+        routes.set(channelId, { universes, ownerGuildId: null });
+    }
     const ids = new Set([
         ...Object.keys(saved),
         ...Object.keys(editMe || {}).filter(id => id !== "default")
