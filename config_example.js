@@ -57,7 +57,7 @@ const GAME_SHORTCUTS = {
 const ADMIN_USER_IDS = [];
 
 // /panel settings are stored in data/server-config.json and backed up to
-// backups/ on startup and every intervalMs (12 hours by default).
+// data/backups/ on startup and every intervalMs (12 hours by default).
 const CONFIG_BACKUP = {
     intervalMs: 12 * 60 * 60 * 1000,
     debounceMs: 2 * 60 * 1000,
@@ -182,7 +182,7 @@ const NOT_FOUND_DELETE_MS = 5000;
 module.exports = {
     BOT_NAME,
     WIKIS,
-    WIKI_MAP: typeof WIKI_MAP !== "undefined" ? WIKI_MAP : undefined,
+    WIKI_MAP,
     COMMANDS,
     FEATURES,
     GAME_SHORTCUTS,
