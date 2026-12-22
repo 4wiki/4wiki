@@ -3,9 +3,9 @@ const { ActivityType } = require("discord.js");
 // rotated every five minutes.
 const STATUS_OPTIONS = [
     { type: ActivityType.Watching, text: "wiki pages" },
-    { type: 4, text: "just send [[a page]] or {{:a page}}!" },
-    { type: 4, text: "edit your message and my embed will too!" },
-    { type: 4, text: "react with :wastebasket: on my messages & i'll delete!" }
+    { type: ActivityType.Custom, text: "just send [[a page]] or {{:a page}}!" },
+    { type: ActivityType.Custom, text: "edit your message and my embed will too!" },
+    { type: ActivityType.Custom, text: "react with :wastebasket: on my messages & i'll delete!" }
 ];
 
 const STATUS_INTERVAL_MS = 5 * 60 * 1000;
