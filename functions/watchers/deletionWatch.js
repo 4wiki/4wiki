@@ -37,29 +37,22 @@
 const fs = require("fs");
 const cheerio = require("cheerio");
 
-const { fetch } = require("../functions/utils.js");
-const {
-    getServerWiki,
-    getWatcherChannel,
-    getWatcherInterval,
-    getDeletionWiki,
-    getDeletionCategory,
-    getDeletionRoleId,
-    normalizeCategoryTitle,
-    getServerFeature
-} = require("../functions/serverConfig.js");
-const { resolveStateFile } = require("../functions/monitorState.js");
-const { getBotName } = require("./name.js");
-const { MessageFlags, ChannelType } = require("discord.js");
-const { UPLOAD } = require("../config.js");
+const { fetch } = require("../utils/index.js");
+const { resolveStateFile, writeStateFile } = require("../utils/state.js");
+const { getServerWiki, getServerWikis, resolveWikiKey, getServerConfig, formatCategoryName, getWatcherChannel, getWatcherInterval, getDeletionWiki, getDeletionCategory, getDeletionRoleId, normalizeCategoryTitle, getServerFeature } = require("../serverConfig.js");
+const { resolveForumPost, ensureOpen } = require("./watchers.js");
+const { getBotUserAgent } = require("../../bot/name.js");
+const { MessageFlags, ChannelType, ChannelSelectMenuBuilder, LabelBuilder, RoleSelectMenuBuilder, StringSelectMenuBuilder } = require("discord.js");
+const { UPLOAD } = require("../../config.js");
+const { registerPanelModal } = require("../../bot/panel/registry.js");
+const { textInput } = require("../../bot/panel/fields.js");
 
 // how often the scheduler looks for servers whose check is due.
 const TICK_MS = 60 * 1000;
-let pollInProgress = false;
 const STATE_FILE = resolveStateFile("deletion-watch-state.json", ["deletion-watch-state.json"]);
 const MAX_MESSAGE_LENGTH = 2000;
 const HEADER = "## New pages for deletion";
-// when DELETION_CHANNEL_ID points at a forum channel, all notifications go into a
+// when the server's deletion channel is a forum, all notifications go into a
 // single post with this title. the starter message is only sent when creating it.
 const FORUM_POST_TITLE = "New pages for deletion";
 const FORUM_STARTER_MESSAGE = "This post will notify future files that are candidates for deletion.";
@@ -71,8 +64,6 @@ function buildRemainingSummary(count, wikiConfig, categoryTitle) {
     const label = "candidates for deletion";
     return `${count} files are remaining ${categoryUrl ? `[${label}](<${categoryUrl}>)` : label}`;
 }
-
-const getBotUserAgent = () => `${getBotName()} Discord bot`;
 
 const warnedMissingWiki = new Set();
 
@@ -171,21 +162,19 @@ function loadStates() {
     } catch (err) {
         if (err.code !== "ENOENT") {
             console.warn("deletionWatch: failed to read state file, starting fresh:", err.message);
+            // keep the unreadable file for diagnosis instead of overwriting it.
+            try {
+                fs.renameSync(STATE_FILE, `${STATE_FILE}.corrupt-${Date.now()}`);
+            } catch {}
         }
     }
     return {};
 }
 
 function saveStates(states) {
-    const tempPath = `${STATE_FILE}.tmp`;
     try {
-        fs.writeFileSync(tempPath, JSON.stringify({ guilds: states }, null, 2));
-        // rename only after the write succeeded, so a failure keeps the last checkpoint.
-        fs.renameSync(tempPath, STATE_FILE);
+        writeStateFile(STATE_FILE, { guilds: states });
     } catch (err) {
-        try {
-            fs.rmSync(tempPath, { force: true });
-        } catch {}
         console.error("deletionWatch: failed to write state file:", err.message);
     }
 }
@@ -213,71 +202,6 @@ function isSameSource(state, source) {
     // legacy files stored just the api endpoint: the category was fixed to
     // Category:Candidates_for_deletion back then, so match that explicitly.
     return key === sourceApi && sameCategory("Category:Candidates_for_deletion");
-}
-
-// --- forum post ---
-
-// unlock and unarchive the post if it was closed, so notifications can keep flowing.
-async function ensureOpen(thread) {
-    try {
-        if (thread.locked) await thread.setLocked(false);
-        if (thread.archived) await thread.setArchived(false);
-    } catch (err) {
-        console.error("deletionWatch: failed to unlock/open forum post:", err.message);
-    }
-}
-
-// finds the "New pages for deletion" post in the forum channel, creating it if
-// necessary. a stored post id is preferred; otherwise we search active and
-// archived posts before giving up and creating a new one.
-async function resolveForumPost(client, forumChannel, preferredId) {
-    if (preferredId) {
-        try {
-            const thread = await client.channels.fetch(preferredId);
-            if (thread && thread.parentId === forumChannel.id) {
-                await ensureOpen(thread);
-                return thread;
-            }
-        } catch (err) {
-            console.warn("deletionWatch: stored forum post not found, searching for it:", err.message);
-        }
-    }
-
-    const findIn = (result) => {
-        // discord.js may return a Collection or a { threads } wrapper depending on version.
-        const collection = result?.threads ?? result;
-        return collection?.find?.(t => t.name === FORUM_POST_TITLE) || null;
-    };
-
-    let found = null;
-    try {
-        found = findIn(await forumChannel.threads.fetchActive());
-    } catch (err) {
-        console.warn("deletionWatch: failed to fetch active forum posts:", err.message);
-    }
-
-    if (!found) {
-        try {
-            found = findIn(await forumChannel.threads.fetchArchived({ limit: 50 }));
-        } catch (err) {
-            console.warn("deletionWatch: failed to fetch archived forum posts:", err.message);
-        }
-    }
-
-    if (found) {
-        await ensureOpen(found);
-        return found;
-    }
-
-    try {
-        return await forumChannel.threads.create({
-            name: FORUM_POST_TITLE,
-            message: { content: FORUM_STARTER_MESSAGE },
-        });
-    } catch (err) {
-        console.error("deletionWatch: failed to create forum post:", err.message);
-        return null;
-    }
 }
 
 // --- wiki api ---
@@ -418,7 +342,7 @@ function pageUrl(title, suffix, wikiConfig) {
 
 function displayTitle(title, ns) {
     // strip the namespace prefix for non-article pages (e.g. "File:Icon lighter2.png" -> "Icon lighter2.png").
-    if (ns && ns !== 0) {
+    if (ns) {
         const index = title.indexOf(":");
         if (index !== -1) return title.slice(index + 1);
     }
@@ -480,7 +404,6 @@ function chunkItems(header, items) {
             currentUnits.push(...item.units);
         } else {
             chunks.push({ content: currentText, units: currentUnits });
-            // continuation chunks carry no ping/heading, just the lines.
             currentText = item.text;
             currentUnits = [...item.units];
         }
@@ -518,7 +441,6 @@ async function strikeDeletedCandidates(target, messages, currentMemberSet, clien
             }
 
             const fetched = await channel.messages.fetch(message.id);
-            if (!fetched) throw new Error("message not found");
             message.channelId = channel.id;
 
             let content = fetched.content;
@@ -533,8 +455,8 @@ async function strikeDeletedCandidates(target, messages, currentMemberSet, clien
                 }
                 if (content.includes(unit.text)) {
                     content = content.replace(unit.text, `||~~${unit.text}~~||`);
+                    struckNow.push(unit);
                 }
-                struckNow.push(unit);
             }
 
             // discord rejects edits whose content exceeds the 2000 char limit.
@@ -590,7 +512,12 @@ async function resolveTarget(client, state, guildId) {
     }
 
     if (channel?.type === ChannelType.GuildForum) {
-        const post = await resolveForumPost(client, channel, state?.forumThreadId);
+        const post = await resolveForumPost(client, channel, {
+            preferredId: state?.forumThreadId,
+            title: FORUM_POST_TITLE,
+            starterMessage: FORUM_STARTER_MESSAGE,
+            label: "deletionWatch"
+        });
         if (!post) return null;
         return { target: post, forumThreadId: post.id };
     }
@@ -672,7 +599,7 @@ async function checkForNewCandidates(client, guildId = UPLOAD?.guildId) {
             return;
         }
         let allDeletedDelivered = !wantsAllDeleted;
-        if (resolved.target?.isTextBased?.()) {
+        if (resolved.target.isTextBased()) {
             trackedMessages = await strikeDeletedCandidates(resolved.target, trackedMessages, currentMemberSet, client, wikiConfig, categoryTitle);
             if (wantsAllDeleted) {
                 try {
@@ -705,9 +632,9 @@ async function checkForNewCandidates(client, guildId = UPLOAD?.guildId) {
     if (!resolved) return; // state isn't saved, so the next check retries
 
     const { target, forumThreadId } = resolved;
-    if (!target?.isTextBased?.()) {
+    if (!target.isTextBased()) {
         console.error("deletionWatch: configured channel is missing or not text-based.");
-        persist(titles, forumThreadId, trackedMessages);
+        // don't advance the baseline: these candidates were never announced.
         return;
     }
 
@@ -768,15 +695,11 @@ function startDeletionWatch(client) {
                     Math.max(60 * 1000, Number(getWatcherInterval(guildId, "deletion")) || 5 * 60 * 1000)
                 );
                 if (Date.now() - (lastChecked.get(guildId) || 0) < interval) continue;
-                if (pollInProgress) break;
-                pollInProgress = true;
                 lastChecked.set(guildId, Date.now());
                 try {
                     await checkForNewCandidates(client, guildId);
                 } catch (error) {
                     console.error(`deletionWatch: check failed for ${guildId}:`, error.message);
-                } finally {
-                    pollInProgress = false;
                 }
             }
         } catch (error) {
@@ -788,6 +711,68 @@ function startDeletionWatch(client) {
     loop();
     console.log("deletionWatch: watching the configured deletion categories.");
 }
+
+// the deletion watcher settings editor belongs to the watcher.
+registerPanelModal("deletionwatcher", (guild, {
+    modal,
+    minutesValue,
+    isSelectableDeletionChannel,
+    DELETION_CHANNEL_TYPES
+}) => {
+    const catalogue = getServerWikis(guild.id);
+    const deletionRoleId = String(getDeletionRoleId(guild.id) || "").match(/\d+/)?.[0] || "";
+    const deletionChannelId = getWatcherChannel(guild.id, "deletion") || "";
+    const deletionLabels = [];
+    if (Object.keys(catalogue).length > 0) {
+        const currentDeletionWiki = resolveWikiKey(guild.id, getDeletionWiki(guild.id));
+        deletionLabels.push(
+            new LabelBuilder().setLabel("Wiki to watch").setStringSelectMenuComponent(
+                new StringSelectMenuBuilder()
+                    .setCustomId("deletionWiki")
+                    .setPlaceholder("Pick a wiki")
+                    .setMinValues(0)
+                    .setMaxValues(1)
+                    .setRequired(false)
+                    .addOptions(Object.entries(catalogue).slice(0, 25).map(([key, wiki]) => ({
+                        label: String(wiki.name).slice(0, 100),
+                        value: key,
+                        default: key === currentDeletionWiki
+                    })))
+            )
+        );
+    }
+    deletionLabels.push(
+        new LabelBuilder().setLabel("Deletion category").setDescription("Empty = Candidates for deletion").setTextInputComponent(
+            textInput({
+                id: "deletionCategory",
+                value: getServerConfig(guild.id).deletionCategory || "",
+                placeholder: formatCategoryName(getDeletionCategory(guild.id))
+            })
+        ),
+        new LabelBuilder().setLabel("Ping role").setDescription("Mentioned silently in deletion notices").setRoleSelectMenuComponent(
+            new RoleSelectMenuBuilder()
+                .setCustomId("deletionRole")
+                .setMinValues(0)
+                .setMaxValues(1)
+                .setRequired(false)
+                .setDefaultRoles(...(deletionRoleId ? [deletionRoleId] : []))
+        ),
+        new LabelBuilder().setLabel("Deletion watcher channel").setDescription("Where deletion notices are posted").setChannelSelectMenuComponent(
+            new ChannelSelectMenuBuilder()
+                .setCustomId("deletionChannelId")
+                .setChannelTypes(...DELETION_CHANNEL_TYPES)
+                .setMinValues(0)
+                .setMaxValues(1)
+                .setRequired(false)
+                .setDefaultChannels(...(isSelectableDeletionChannel(guild, deletionChannelId) ? [deletionChannelId] : []))
+        ),
+        new LabelBuilder().setLabel("Deletion check interval (minutes)").setTextInputComponent(
+            textInput({ id: "deletionIntervalMinutes", value: minutesValue(getWatcherInterval(guild.id, "deletion")) })
+        )
+    );
+    modal.setTitle("Deletion watcher").addLabelComponents(deletionLabels);
+    return modal;
+});
 
 module.exports = {
     startDeletionWatch,
