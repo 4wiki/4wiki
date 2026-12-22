@@ -1,17 +1,17 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 
-const { resolveGameInput } = require("../functions/robloxGame.js");
 const serverConfig = require("../functions/serverConfig.js");
 const { getGameShortcuts, resolveGameShortcutList } = serverConfig;
 const { exportConfig, importConfig, sanitizeConfig } = require("../functions/configTransfer.js");
 
 // roblox game cards are off by default; turn the feature on for this file
-// before adminPanel captures the function.
+// before robloxGame and adminPanel capture the function.
 const realGetServerFeature = serverConfig.getServerFeature;
 serverConfig.getServerFeature = (guildId, feature) =>
     feature === "robloxGame" ? true : realGetServerFeature(guildId, feature);
 
+const { resolveGameInput } = require("../functions/robloxGame.js");
 const { buildModal, parseGameShortcuts, replyGameShortcutsError } = require("../bot/adminPanel.js");
 
 const GUILD = { id: "000000000000000000" };
