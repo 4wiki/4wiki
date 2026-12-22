@@ -1,10 +1,6 @@
 const fs = require("fs");
 const path = require("path");
-const {
-    AuditLogEvent,
-    MessageFlags,
-    TextDisplayBuilder
-} = require("discord.js");
+const { AuditLogEvent, MessageFlags, TextDisplayBuilder } = require("discord.js");
 const { getBotName } = require("./name.js");
 const { newContainer } = require("../functions/container.js");
 
@@ -21,7 +17,7 @@ function loadState() {
     } catch (error) {
         // keep the last readable snapshot; an empty state would drop records.
         if (error.code !== "ENOENT") {
-            console.warn("introMessage: could not read state, keeping the last snapshot:", error.message);
+            console.warn("introduction: could not read state, keeping the last snapshot:", error.message);
         }
     }
     return lastKnownState;
@@ -42,7 +38,7 @@ function saveState(record) {
         try {
             fs.rmSync(tempPath, { force: true });
         } catch {}
-        console.warn("introMessage: could not save state:", error.message);
+        console.warn("introduction: could not save state:", error.message);
     }
 }
 
@@ -74,7 +70,7 @@ function buildIntroPayload(botName, applicationId, adminCommandId, guildId = nul
     const container = newContainer(guildId);
     container.addTextDisplayComponents(
         new TextDisplayBuilder().setContent([
-            "## Getting started",
+            "## Getting started ^_^",
             `Thanks for using ${botName}! I can embed wiki pages from \`[[Page]]\` or \`{{Template}}\` links and Roblox games from \`[[game:...]]\`, search wikis, show speedrun leaderboards, user profiles and more.`,
             adminCommandId
                 ? `Get started using the bot by setting up </panel:${adminCommandId}> now.`

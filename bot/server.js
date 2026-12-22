@@ -3,11 +3,16 @@ const { getBotName } = require('./name.js');
 const app = express();
 const PORT = process.env.PORT || 3000;
 
+const escapeHtml = value => String(value).replace(/[&<>"']/g, char => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+}[char]));
+
 app.get('/', (req, res) => {
-  res.send(`
+    const botName = escapeHtml(getBotName());
+    res.send(`
     <html>
       <head>
-        <title>${getBotName()} is online</title>
+        <title>${botName} is online</title>
         <style>
 @import url('https://fonts.googleapis.com/css2?family=Montserrat:ital,wght@0,100..900;1,100..900&display=swap');
 
@@ -16,23 +21,23 @@ app.get('/', (req, res) => {
         </style>
       </head>
       <body>
-        <h1>${getBotName()}</h1>
+        <h1>${botName}</h1>
         <p>Bot is running.</p>
       </body>
     </html>
-  `);
+    `);
 });
 
 app.get('/status', (req, res) => {
-  res.json({
-    status: 'online',
-    bot: getBotName(),
-    timestamp: new Date().toISOString()
-  });
+    res.json({
+        status: 'online',
+        bot: getBotName(),
+        timestamp: new Date().toISOString()
+    });
 });
 
 app.listen(PORT, '0.0.0.0', () => {
-  console.log(`Web server running on port ${PORT}`);
+    console.log(`Web server running on port ${PORT}`);
 });
 
 module.exports = app;

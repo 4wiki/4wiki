@@ -1,4 +1,5 @@
 const { BOT_NAME } = require("../config.js");
+const { REPOSITORY_URL } = require("./version.js");
 
 let discordBotName;
 
@@ -15,7 +16,7 @@ function setDiscordBotName(name) {
 //   "Wiki bot for Discord (<bot name>); <repository URL>"
 // don't mimic a browser UA; keep contact details (repo URL) present.
 function getBotUserAgent() {
-    return `Wiki bot for Discord (${getBotName()}); https://github.com/4wiki/4wiki`;
+    return `Wiki bot for Discord (${getBotName()}); ${REPOSITORY_URL}`;
 }
 
 module.exports = { getBotName, setDiscordBotName, getBotUserAgent };

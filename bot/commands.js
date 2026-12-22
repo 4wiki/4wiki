@@ -1,34 +1,11 @@
 const { WIKIS, COSMETIC, UPLOAD } = require("../config.js");
-const {
-    getEnabledWikiKeys,
-    getServerWikis,
-    getServerCommandEnabled,
-    isSpeedrunGameEnabled,
-    getServerFeature,
-    isServerConfigured,
-    getDefaultWikiKey
-} = require("../functions/serverConfig.js");
-const { uploadCommand } = require("./uploadfile.js");
+const { LabelBuilder } = require("discord.js");
+const { registerPanelModal } = require("./panel/registry.js");
+const { checkboxGroup } = require("./panel/fields.js");
+const { getEnabledWikiKeys, getServerWikis, getServerCommandEnabled, isSpeedrunGameEnabled, getServerFeature, isServerConfigured, getDefaultWikiKey } = require("../functions/serverConfig.js");
+const { uploadCommand } = require("../exclusive/doorswiki/uploadfile.js");
 const { hasContributionScores } = require("../functions/contribs.js");
-const {
-    SB64_CATEGORIES,
-    SB64_CHARACTER_CHOICES,
-    SR_FILTER_CHOICES,
-    SR_VERSION_CHOICES,
-    SR_LEVELS,
-    SR_EVENTS_CHOICES,
-    SB64_CATEGORY_IDS,
-    SB64_LEVEL_IDS,
-    SB64_VARIABLES,
-    SB64_DEFAULTS,
-    SR_CATEGORY_IDS,
-    SR_VARIABLES,
-    SR_DEFAULTS,
-    ABJ_CATEGORIES,
-    UTG_CATEGORIES,
-    UTG_FIRST_TO_THE_TOKEN_SUBCATEGORIES,
-    UFG_CATEGORIES
-} = require("../functions/speedrun.js");
+const { SB64_CATEGORIES, SB64_CHARACTER_CHOICES, SR_FILTER_CHOICES, SR_VERSION_CHOICES, SR_LEVELS, SR_EVENTS_CHOICES, ABJ_CATEGORIES, UTG_CATEGORIES, UTG_FIRST_TO_THE_TOKEN_SUBCATEGORIES, UFG_CATEGORIES } = require("../integrations/speedrun/speedrun.js");
 
 const wikiChoices = Object.entries(WIKIS).map(([key, wiki]) => ({
     name: wiki.name,
@@ -48,7 +25,7 @@ const ephemeralOption = {
     required: false
 };
 
-const allCommands = [
+const commands = [
     {
         name: 'speedrun',
         description: 'View speedrun leaderboards',
@@ -356,18 +333,17 @@ const cosmeticCommand = {
     ]
 };
 
-// all commands stay in the list: config.js only sets the default, and each
-// server decides with /admin what it registers.
-const commands = allCommands;
-
 // slash command descriptions, reused by the /admin commands checkbox group.
 const COMMAND_DESCRIPTIONS = Object.fromEntries(
-    [...allCommands, cosmeticCommand, uploadCommand].map(command => [command.name, command.description])
+    [...commands, cosmeticCommand, uploadCommand].map(command => [command.name, command.description])
 );
 
 // --- per-server registration ---
 // commands are registered per server, so a command that's disabled for a
 // server simply doesn't exist there. dms get their own global registration.
+
+// apiEndpoint -> whether the wiki has the ContributionScores extension.
+const contribsSupport = new Map();
 
 function getWikiChoicesFor(guildId, commandName = null) {
     const catalogue = getServerWikis(guildId);
@@ -377,9 +353,6 @@ function getWikiChoicesFor(guildId, commandName = null) {
         .map(key => ({ name: catalogue[key].name, value: key }));
 }
 
-// apiEndpoint -> whether the wiki has the ContributionScores extension.
-const contribsSupport = new Map();
-
 // Fills the cache for one server before its commands are registered.
 async function refreshContribsSupport(guildId) {
     const catalogue = getServerWikis(guildId);
@@ -388,10 +361,6 @@ async function refreshContribsSupport(guildId) {
         if (!wiki?.apiEndpoint) return;
         contribsSupport.set(wiki.apiEndpoint, await hasContributionScores(wiki));
     }));
-}
-
-function isSpeedrunSubcommandEnabled(guildId, subcommand) {
-    return isSpeedrunGameEnabled(guildId, subcommand);
 }
 
 // keeps only the wiki choices this server enabled; hides the option when the
@@ -439,7 +408,7 @@ function buildGuildCommands(guildId) {
     // a server that hasn't been set up yet only gets the setup commands.
     if (!isServerConfigured(guildId)) {
         return commands
-            .filter(command => command.name === "panel" || command.name === "setup")
+            .filter(command => command.name === "panel")
             .map(command => scopeCommand(structuredClone(command), false));
     }
 
@@ -461,7 +430,7 @@ function buildGuildCommands(guildId) {
             wikiChoices[0].value !== getDefaultWikiKey(guildId);
         command.options = applyWikiChoices(command.options, wikiChoices, command.name !== 'random', keepWhenSingle);
         if (command.name === 'speedrun') {
-            command.options = command.options.filter(option => isSpeedrunSubcommandEnabled(guildId, option.name));
+            command.options = command.options.filter(option => isSpeedrunGameEnabled(guildId, option.name));
             // discord rejects a command with no options left.
             if (command.options.length === 0) continue;
         }
@@ -501,11 +470,10 @@ function toUrlOptions(options) {
 // they're not filtered by the global COMMANDS defaults: there's no server
 // configuration to decide for a dm, and every command stays available.
 function buildDmCommands() {
-    const wikiChoices = Object.entries(WIKIS).map(([key, wiki]) => ({ name: wiki.name, value: key }));
     const list = [];
 
     for (const base of commands) {
-        if (base.name === 'panel' || base.name === 'setup' || base.name === 'config') continue;
+        if (base.name === 'panel') continue;
         if (base.name === 'game' && !getServerFeature(null, 'robloxGame')) continue;
         if (base.name === 'contribs' && !getServerFeature(null, 'contributionScores')) continue;
         const command = structuredClone(base);
@@ -514,7 +482,7 @@ function buildDmCommands() {
         // dms take the wiki as a URL instead of a preset key.
         command.options = toUrlOptions(command.options);
         if (command.name === 'speedrun') {
-            command.options = command.options.filter(option => isSpeedrunSubcommandEnabled(null, option.name));
+            command.options = command.options.filter(option => isSpeedrunGameEnabled(null, option.name));
             if (command.options.length === 0) continue;
         }
         list.push(scopeCommand(command, true));
@@ -530,21 +498,45 @@ async function syncGuildCommands(guild) {
     return guild.commands.set(buildGuildCommands(guild.id));
 }
 
+// the command and feature toggles belong to the command definitions.
+registerPanelModal("commands", (guild, { modal, getModalCommands }) => {
+    modal.setTitle("Commands").addLabelComponents(
+        new LabelBuilder().setLabel("Enabled commands").setCheckboxGroupComponent(
+            checkboxGroup({
+                id: "commands",
+                options: getModalCommands(guild.id).map(name => ({
+                    label: `/${name}`,
+                    value: name,
+                    description: COMMAND_DESCRIPTIONS[name],
+                    default: getServerCommandEnabled(guild.id, name)
+                }))
+            })
+        )
+    );
+    return modal;
+});
+
+registerPanelModal("features", (guild, { modal, getAvailableFeatures, FEATURE_LABELS, FEATURE_DESCRIPTIONS }) => {
+    modal.setTitle("Features").addLabelComponents(
+        new LabelBuilder().setLabel("Enabled features").setCheckboxGroupComponent(
+            checkboxGroup({
+                id: "features",
+                options: getAvailableFeatures(guild.id).map(name => ({
+                    label: FEATURE_LABELS[name] || name,
+                    value: name,
+                    description: FEATURE_DESCRIPTIONS[name],
+                    default: getServerFeature(guild.id, name)
+                }))
+            })
+        )
+    );
+    return modal;
+});
+
 module.exports = {
     commands,
-    cosmeticCommand,
-    COMMAND_DESCRIPTIONS,
     buildGuildCommands,
     buildDmCommands,
     syncGuildCommands,
-    getWikiChoicesFor,
-    SB64_CATEGORY_IDS,
-    SB64_LEVEL_IDS,
-    SB64_VARIABLES,
-    SB64_DEFAULTS,
-    SR_CATEGORY_IDS,
-    SR_FILTER_CHOICES,
-    SR_VERSION_CHOICES,
-    SR_VARIABLES,
-    SR_DEFAULTS
+    getWikiChoicesFor
 };

@@ -2,47 +2,20 @@ require("dotenv").config();
 
 const { startStatusRotation } = require("./bot/presence.js");
 const { buildDmCommands, syncGuildCommands } = require("./bot/commands.js");
-const {
-    handleInteraction,
-    handleUserRequest,
-    handleMultiplePageRequests,
-    responseMap,
-    botToAuthorMap,
-    pruneMap
-} = require("./bot/interactions.js");
+const { handleInteraction, handleUserRequest, handleMultiplePageRequests, responseMap, botToAuthorMap, pruneMap, trackCardOwner } = require("./bot/interactions.js");
 const { findSyntaxMatches } = require("./bot/messageParser.js");
 const { resolveGameInput, fetchRobloxGame, buildGameMessage } = require("./functions/robloxGame.js");
-const { startDeletionWatch } = require("./bot/deletionWatch.js");
-const { startTalkWatch } = require("./bot/talkWatch.js");
-const { startTwitterWatch } = require("./bot/twitterWatch.js");
+const { startDeletionWatch } = require("./functions/watchers/deletionWatch.js");
+const { startTalkWatch } = require("./functions/watchers/talkWatch.js");
+const { startTwitterWatch } = require("./integrations/twitter/twitterWatch.js");
 const { startTracker } = require("./functions/tracker.js");
 const { startEventTracker } = require("./functions/eventTracker.js");
-const { sendIntroMessage } = require("./bot/introMessage.js");
-const {
-    getServerFeature,
-    getDefaultWikiKey,
-    getServerWikis,
-    getServerWikiMap,
-    getGameShortcuts,
-    isWikiEnabled,
-    applyServerProfile,
-    captureServerProfile,
-    archiveServerConfig,
-    restoreServerConfig,
-    startConfigBackups
-} = require("./functions/serverConfig.js");
+const { sendIntroMessage } = require("./bot/introduction.js");
+const { getServerFeature, getDefaultWikiKey, getServerWikis, getServerWikiMap, getGameShortcuts, isWikiEnabled, applyServerProfile, captureServerProfile, archiveServerConfig, restoreServerConfig, startConfigBackups } = require("./functions/serverConfig.js");
 
-const {
-    Client,
-    GatewayIntentBits,
-    MessageFlags,
-    Partials,
-    TextDisplayBuilder
-} = require("discord.js");
+const { Client, GatewayIntentBits, MessageFlags, Partials, TextDisplayBuilder } = require("discord.js");
 
-const {
-    INLINE_TEXT
-} = require("./config.js");
+const { INLINE_TEXT } = require("./config.js");
 const { setDiscordBotName } = require("./bot/name.js");
 
 const DISCORD_TOKEN = process.env.DISCORD_TOKEN;
@@ -77,23 +50,18 @@ client.once("ready", async () => {
     setDiscordBotName(client.user.username);
     startStatusRotation(client);
 
-    // bring back archived settings before anything reads the configuration.
-    const failedRestoreGuildIds = new Set();
+    // bring back archived settings before anything reads the configuration,
+    // then capture whatever discord still has after a redeploy. capturing can
+    // mark a server as configured, so it happens before commands are
+    // registered. the profile itself isn't re-applied on startup: discord
+    // already keeps it, and re-uploading avatars hits the avatar rate limit.
     for (const guild of client.guilds.cache.values()) {
         const result = restoreServerConfig(guild.id, { detailed: true });
         if (result.restored) {
             console.log(`Restored archived settings for ${guild.name || guild.id}.`);
         } else if (result.status === "failed") {
-            failedRestoreGuildIds.add(guild.id);
+            continue;
         }
-    }
-
-    // capture whatever discord still has after a redeploy before commands are
-    // registered, because capturing can mark a server as configured. the
-    // profile itself isn't re-applied on startup: discord already keeps it,
-    // and re-uploading avatars hits the avatar rate limit.
-    for (const guild of client.guilds.cache.values()) {
-        if (failedRestoreGuildIds.has(guild.id)) continue;
         captureServerProfile(guild);
     }
 
@@ -317,11 +285,10 @@ client.on("messageCreate", async (message) => {
 
         if (pageRequests.length > 1) {
             const response = await handleMultiplePageRequests(pageRequests, message);
-            if (response && response.id) {
+            if (response?.id) {
                 responseMap.set(message.id, response.id);
-                botToAuthorMap.set(response.id, message.author.id);
                 pruneMap(responseMap);
-                pruneMap(botToAuthorMap);
+                trackCardOwner(response, message.author.id);
             }
             return;
         }
@@ -332,11 +299,10 @@ client.on("messageCreate", async (message) => {
         const { wikiConfig, rawPageName } = res;
         if (wikiConfig) {
             const response = await handleUserRequest(wikiConfig, rawPageName, message);
-            if (response && response.id) {
+            if (response?.id) {
                 responseMap.set(message.id, response.id);
-                botToAuthorMap.set(response.id, message.author.id);
                 pruneMap(responseMap);
-                pruneMap(botToAuthorMap);
+                trackCardOwner(response, message.author.id);
             }
         }
     } catch (err) {
@@ -391,10 +357,7 @@ client.on("messageUpdate", async (oldMessage, newMessage) => {
         const response = pageRequests.length > 1
             ? await handleMultiplePageRequests(pageRequests, newMessage, botMessage)
             : await handleUserRequest(wikiConfig, rawPageName, newMessage, botMessage);
-        if (response && response.id) {
-            botToAuthorMap.set(response.id, newMessage.author.id);
-            pruneMap(botToAuthorMap);
-        }
+        trackCardOwner(response, newMessage.author.id);
     } catch (err) {
         console.warn("Failed to fetch bot message for update:", err.message);
     }
@@ -421,16 +384,12 @@ client.on("messageReactionAdd", async (reaction, user) => {
 
         let originalAuthorId = botToAuthorMap.get(message.id);
 
-
         if (!originalAuthorId && message.reference?.messageId) {
             try {
                 const referencedMsg = await message.channel.messages.fetch(message.reference.messageId);
                 originalAuthorId = referencedMsg.author?.id;
                 // cache it for next time
-                if (originalAuthorId) {
-                    botToAuthorMap.set(message.id, originalAuthorId);
-                    pruneMap(botToAuthorMap);
-                }
+                trackCardOwner(message, originalAuthorId);
             } catch (err) {
                 console.warn(`Failed to fetch referenced message ${message.reference.messageId} for bot message ${message.id}:`, err);
             }
