@@ -1,7 +1,12 @@
 const cheerio = require("cheerio");
-const { fetch, assertJsonResponse } = require("./utils.js");
+const { fetch, assertJsonResponse, truncateToParagraphs } = require("./utils/index.js");
 const { getPageData } = require("./page.js");
+const { getUserLookupConfig } = require("./serverConfig.js");
 const { getBotName, getBotUserAgent } = require("../bot/name.js");
+const { newContainer } = require("./container.js");
+const { ActionRowBuilder, ButtonBuilder, ButtonStyle, CheckboxBuilder, LabelBuilder, SectionBuilder, TextDisplayBuilder } = require("discord.js");
+const { registerPanelModal } = require("../bot/panel/registry.js");
+const { checkboxGroup, MAX_CHECKBOX_OPTIONS } = require("../bot/panel/fields.js");
 
 // socials are read from the wiki being used (Fischipedia exposes the
 // queryuserprofilev2 list; other wikis simply return nothing useful).
@@ -121,9 +126,11 @@ async function getWikiUserGroups(wikiConfig) {
     }
 }
 
-async function getUserProfile(username, wikiConfig, { excludeImplicitGroups = true, hiddenGroups = [] } = {}) {    const normalized = String(username).trim().replace(/^User\s*:\s*/i, "").replace(/^@/, "");
+async function getUserProfile(username, wikiConfig, { excludeImplicitGroups = true, hiddenGroups = [] } = {}) {
+    const normalized = String(username).trim().replace(/^User\s*:\s*/i, "").replace(/^@/, "");
     if (!normalized) return null;
     const usernamePath = encodeURIComponent(normalized.replace(/\s+/g, "_"));
+    const profileUrl = `${wikiConfig.articlePath}User:${usernamePath}`;
     const params = new URLSearchParams({ action: "query", format: "json", list: "users", ususers: normalized, usprop: "groups|implicitgroups|editcount" });
     try {
         const response = await fetch(`${wikiConfig.apiEndpoint}?${params}`, { headers: { "User-Agent": getBotUserAgent() }, validateDestination: true });
@@ -131,20 +138,22 @@ async function getUserProfile(username, wikiConfig, { excludeImplicitGroups = tr
         await assertJsonResponse(response);
         const user = (await response.json()).query?.users?.[0];
         if (!user || user.invalid !== undefined || user.userid === 0) return null;
+
         let avatarUrl = null;
         try {
-            const profileUrl = `${wikiConfig.articlePath}User:${usernamePath}`;
-        const profileResponse = await fetch(profileUrl, { headers: { "User-Agent": getBotUserAgent() }, validateDestination: true });
+            const profileResponse = await fetch(profileUrl, { headers: { "User-Agent": getBotUserAgent() }, validateDestination: true });
             if (profileResponse.ok) {
                 const $profile = cheerio.load(await profileResponse.text());
                 avatarUrl = $profile("img.profile-avatar-image").first().attr("src") || null;
                 if (avatarUrl?.startsWith("//")) avatarUrl = `https:${avatarUrl}`;
                 else if (avatarUrl?.startsWith("/")) avatarUrl = new URL(avatarUrl, wikiConfig.baseUrl).href;
             }
-        } catch (err) { console.warn("Failed to fetch profile avatar:", err.message); }
+        } catch (err) {
+            console.warn("Failed to fetch profile avatar:", err.message);
+        }
+
         const page = await getPageData(`User:${normalized}`, wikiConfig);
         const socials = await getUserSocials(user.name || normalized, wikiConfig);
-        const profileUrl = `${wikiConfig.articlePath}User:${usernamePath}`;
         const fallback = { bureaucrat: "Bureaucrat", "interface-admin": "Interface administrator", sysop: "Administrator", autoconfirmed: "Autoconfirmed", confirmed: "Confirmed", bot: "Bot" };
         const explicitGroups = Array.isArray(user.groups) ? user.groups : [];
         const implicitGroups = Array.isArray(user.implicitgroups) ? user.implicitgroups : [];
@@ -155,25 +164,220 @@ async function getUserProfile(username, wikiConfig, { excludeImplicitGroups = tr
         const visibleGroups = combinedGroups.filter(group =>
             !["*", "user"].includes(group) && !hiddenGroups.includes(group)
         );
+
         const labels = {};
         if (visibleGroups.length) {
             try {
                 const labelParams = new URLSearchParams({ action: "query", format: "json", meta: "allmessages", ammessages: visibleGroups.map(group => `group-${group}-member`).join("|"), amlang: "content" });
-        const labelResponse = await fetch(`${wikiConfig.apiEndpoint}?${labelParams}`, { headers: { "User-Agent": getBotUserAgent() }, validateDestination: true });
-        await assertJsonResponse(labelResponse);
-        const messages = (await labelResponse.json()).query?.allmessages || [];
+                const labelResponse = await fetch(`${wikiConfig.apiEndpoint}?${labelParams}`, { headers: { "User-Agent": getBotUserAgent() }, validateDestination: true });
+                await assertJsonResponse(labelResponse);
+                const messages = (await labelResponse.json()).query?.allmessages || [];
                 Object.assign(labels, Object.fromEntries(messages.filter(message => message['*'] && !message['*'].includes("⧼")).map(message => [message.name, message['*']])));
-            } catch (err) { console.warn("Failed to fetch on-wiki group labels:", err.message); }
+            } catch (err) {
+                console.warn("Failed to fetch on-wiki group labels:", err.message);
+            }
         }
-        const clean = label => String(label).replace(/\{\{\s*GENDER\s*:\s*[^|}]+\|([^{}]*)\}\}/gi, "$1").replace(/\{\{[^{}]*\}\}/g, "").trim().replace(/[-_]+/g, " ").toLowerCase();
-        const groups = visibleGroups.map(group => clean(labels[`group-${group}-member`] || fallback[group] || group)).map((group, index) => index === 0 ? group.charAt(0).toUpperCase() + group.slice(1) : group);
+
+        const clean = label => String(label)
+            .replace(/\{\{\s*GENDER\s*:\s*[^|}]+\|([^{}]*)\}\}/gi, "$1")
+            .replace(/\{\{[^{}]*\}\}/g, "")
+            .trim()
+            .replace(/[-_]+/g, " ")
+            .toLowerCase();
+        const groups = visibleGroups
+            .map(group => clean(labels[`group-${group}-member`] || fallback[group] || group))
+            .map((group, index) => index === 0 ? group.charAt(0).toUpperCase() + group.slice(1) : group);
+
         const contribsUsernamePath = encodeURIComponent(String(user.name || normalized).replace(/\s+/g, "_"));
         const userTalkNamespace = await getUserTalkNamespace(wikiConfig);
         const userTalkUrl = `${wikiConfig.articlePath}${encodeURIComponent(userTalkNamespace.replace(/\s+/g, "_"))}:${contribsUsernamePath}`;
         const blockSpecialPage = await getBlockSpecialPageName(wikiConfig);
         const blockUrl = `${wikiConfig.articlePath}Special:${encodeURIComponent(blockSpecialPage.replace(/\s+/g, "_"))}/${contribsUsernamePath}`;
-        return { username: user.name || normalized, groups: [...new Set(groups)], editCount: Number.isFinite(Number(user.editcount)) ? Number(user.editcount) : null, avatarUrl, profileUrl, contribsUrl: `${wikiConfig.articlePath}Special:Contributions/${contribsUsernamePath}`, userTalkUrl, blockUrl, content: page?.extract || "", socials, discordUsername: socials?.["profile-discord"] || null };
-    } catch (err) { console.warn("getUserProfile failed:", err.message); return null; }
+
+        return {
+            username: user.name || normalized,
+            groups: [...new Set(groups)],
+            editCount: Number.isFinite(Number(user.editcount)) ? Number(user.editcount) : null,
+            avatarUrl,
+            profileUrl,
+            contribsUrl: `${wikiConfig.articlePath}Special:Contributions/${contribsUsernamePath}`,
+            userTalkUrl,
+            blockUrl,
+            content: page?.extract || "",
+            socials,
+            discordUsername: socials?.["profile-discord"] || null
+        };
+    } catch (err) {
+        console.warn("getUserProfile failed:", err.message);
+        return null;
+    }
 }
 
-module.exports = { getUserProfile, getUserSocials, getWikiUserGroups };
+function buildUserEmbed(profile, wikiConfig, discordId = null, guildId = null) {
+    const container = newContainer(guildId);
+    const groupText = profile.groups.length > 1
+        ? `${profile.groups.slice(0, -1).join(", ")} & ${profile.groups.at(-1)}`
+        : profile.groups[0] || "";
+    const groupLine = groupText ? `-# ${groupText}` : "";
+    const heading = discordId
+        ? `## <@${discordId}>`
+        : `## [@${profile.username}](${profile.profileUrl})`;
+    const content = [
+        heading,
+        groupLine,
+        profile.content ? truncateToParagraphs(profile.content, 2, 500) : ""
+    ].filter(Boolean).join("\n");
+
+    const section = new SectionBuilder();
+    section.addTextDisplayComponents([new TextDisplayBuilder().setContent(content)]);
+    if (profile.avatarUrl) {
+        section.setThumbnailAccessory(thumbnail => thumbnail.setURL(profile.avatarUrl));
+        container.addSectionComponents(section);
+    } else {
+        container.addTextDisplayComponents(new TextDisplayBuilder().setContent(content));
+    }
+
+    // Socials from the wiki's user profile extension, in an overflow menu.
+    const socials = profile.socials || {};
+    const socialValue = key => {
+        const value = socials[key];
+        return typeof value === "string" && value.trim() ? value.trim() : null;
+    };
+    const socialItems = [];
+
+    const twitter = socialValue("profile-twitter");
+    if (twitter) {
+        socialItems.push({
+            type: 26, // ComponentType.MenuActionItem
+            label: "Twitter",
+            style: 3, // MenuActionItemStyle.Link
+            url: `https://x.com/${twitter.replace(/^@/, "")}`,
+            emoji: { id: "1583581037743833088", name: "twitter" }
+        });
+    }
+    const roblox = socialValue("profile-roblox");
+    if (roblox) {
+        socialItems.push({
+            type: 26, // ComponentType.MenuActionItem
+            label: "Roblox",
+            style: 3, // MenuActionItemStyle.Link
+            url: `https://www.roblox.com/users/profile?username=${encodeURIComponent(roblox)}`,
+            emoji: { id: "1583581040499232901", name: "roblox" }
+        });
+    }
+    const youtube = socialValue("profile-youtube");
+    if (youtube) {
+        socialItems.push({
+            type: 26, // ComponentType.MenuActionItem
+            label: "YouTube",
+            style: 3, // MenuActionItemStyle.Link
+            url: youtube.startsWith("@") ? `https://www.youtube.com/${youtube}` : `https://www.youtube.com/@${youtube}`,
+            emoji: { id: "1583581380535787620", name: "youtube" }
+        });
+    }
+    const github = socialValue("profile-github");
+    if (github) {
+        socialItems.push({
+            type: 26, // ComponentType.MenuActionItem
+            label: "GitHub",
+            style: 3, // MenuActionItemStyle.Link
+            url: `https://github.com/${github.replace(/^@/, "")}`,
+            emoji: { id: "1583942291041550437", name: "github" }
+        });
+    }
+    const row = new ActionRowBuilder();
+    const button = new ButtonBuilder()
+        .setLabel(`User:${profile.username}`.slice(0, 80))
+        .setStyle(ButtonStyle.Link)
+        .setURL(`${profile.profileUrl}?utm_source=${encodeURIComponent(getBotName())}`);
+    if (wikiConfig.emoji) button.setEmoji(wikiConfig.emoji);
+    row.addComponents(button);
+    if (Number.isFinite(profile.editCount)) {
+        row.addComponents(new ButtonBuilder()
+            .setLabel(`${profile.editCount.toLocaleString('en-US')} edits`.slice(0, 80))
+            .setStyle(ButtonStyle.Link)
+            .setURL(`${profile.contribsUrl}?utm_source=${encodeURIComponent(getBotName())}`));
+    }
+    // User talk always comes first, in its own group ahead of the socials.
+    const overflowGroups = [{
+        components: [{
+            type: 26, // ComponentType.MenuActionItem
+            label: "User talk",
+            style: 3, // MenuActionItemStyle.Link
+            url: profile.userTalkUrl
+        }, {
+            type: 26, // ComponentType.MenuActionItem
+            label: "Block",
+            style: 3, // MenuActionItemStyle.Link
+            url: profile.blockUrl,
+            emoji: { name: "🚫" }
+        }]
+    }];
+    if (socialItems.length > 0) {
+        overflowGroups.push({
+            label: "Socials",
+            // the menu allows 8 items across all groups, and User talk and Block take two.
+            components: socialItems.slice(0, 6)
+        });
+    }
+    // discord.js has no builders for overflow menus yet, so pass the raw json.
+    row.addComponents({
+        toJSON: () => ({ type: 25, groups: overflowGroups }) // ComponentType.OverflowMenu
+    });
+    container.addActionRowComponents(row);
+    return container;
+}
+
+// the user lookup editor belongs to the user profile feature.
+registerPanelModal("userlookup", (guild, { modal, modalId, getUserGroupOptions, userGroupSnapshots }) => {
+    const lookup = getUserLookupConfig(guild.id);
+    const options = getUserGroupOptions(guild.id);
+    // discord allows 10 options per checkbox group and 5 components per
+    // modal, so the list continues in extra groups (4 groups max).
+    const chunks = [];
+    for (let index = 0; index < options.length && chunks.length < 4; index += MAX_CHECKBOX_OPTIONS) {
+        chunks.push(options.slice(index, index + MAX_CHECKBOX_OPTIONS));
+    }
+
+    const labels = [
+        new LabelBuilder().setLabel("Exclude implicit groups").setCheckboxComponent(
+            new CheckboxBuilder().setCustomId("excludeImplicit").setDefault(lookup.excludeImplicitGroups)
+        )
+    ];
+    chunks.forEach((chunk, index) => {
+        labels.push(
+            new LabelBuilder()
+                .setLabel(index === 0 ? "Groups to show" : `Groups to show (${index + 1})`)
+                .setDescription(`From the wiki (${index === 0 ? "max 10 each" : "continued"})`)
+                .setCheckboxGroupComponent(
+                    checkboxGroup({
+                        id: `groups${index}`,
+                        options: chunk.map(group => ({
+                            label: group.label,
+                            value: group.value,
+                            default: !lookup.hiddenGroups.includes(group.value)
+                        }))
+                    })
+                )
+        );
+    });
+    // remember exactly what was shown for this modal instance.
+    const nonce = String(modalId || "").split(":").pop();
+    if (nonce) {
+        const now = Date.now();
+        for (const [key, value] of userGroupSnapshots) {
+            if (now - value.createdAt > 15 * 60 * 1000) userGroupSnapshots.delete(key);
+        }
+        while (userGroupSnapshots.size >= 500) {
+            userGroupSnapshots.delete(userGroupSnapshots.keys().next().value);
+        }
+        userGroupSnapshots.set(nonce, {
+            groups: chunks.flat().map(group => group.value),
+            createdAt: now
+        });
+    }
+    modal.setTitle("User lookup").addLabelComponents(labels);
+    return modal;
+});
+
+module.exports = { getUserProfile, getUserSocials, getWikiUserGroups, buildUserEmbed };

@@ -1,21 +1,18 @@
 const fs = require("fs");
 const path = require("path");
-const {
-    AttachmentBuilder,
-    GuildScheduledEventEntityType,
-    GuildScheduledEventPrivacyLevel,
-    GuildScheduledEventStatus,
-    MessageFlags,
-    PermissionFlagsBits,
-    TextDisplayBuilder
-} = require("discord.js");
+const { AttachmentBuilder, ChannelSelectMenuBuilder, GuildScheduledEventEntityType, GuildScheduledEventPrivacyLevel, GuildScheduledEventStatus, LabelBuilder, MessageFlags, PermissionFlagsBits, RadioGroupBuilder, RadioGroupOptionBuilder, RoleSelectMenuBuilder, TextDisplayBuilder, TextInputStyle } = require("discord.js");
 const { COMMANDS, UPLOAD } = require("../config.js");
-const { getServerFeature, getTrackerRoleId, getEventTrackerConfig, getEventTrackerDistributions, getTrackerConfig, getTrackerDistributions, getConfiguredGuildIds, getTrackerRoutes, getEventTrackerRoutes } = require("./serverConfig.js");
-const { resolveStateFile } = require("./monitorState.js");
+const { getServerFeature, getTrackerRoleId, getEventTrackerConfig, getTrackerConfig, getConfiguredGuildIds, getTrackerRoutes, getEventTrackerRoutes, getServerConfig } = require("./serverConfig.js");
 const { newContainer } = require("./container.js");
-const { formatInlineCode } = require("./utils.js");
+const { formatInlineCode, sleep, retryDelayMs } = require("./utils/index.js");
+const { resolveDataFile, writeStateFile } = require("./utils/state.js");
+const { registerPanelModal } = require("../bot/panel/registry.js");
+const { textInput, MAX_CHANNEL_SELECT_VALUES } = require("../bot/panel/fields.js");
 
-const statePath = resolveStateFile("eventchecker.json", [path.join("tracker", "eventchecker.json")]);
+const statePath = resolveDataFile("eventchecker.json", [
+    path.join("monitor", "eventchecker.json"),
+    path.join("tracker", "eventchecker.json")
+]);
 let state = {};
 const activeChecks = new Set();
 const channelCache = new Map();
@@ -25,7 +22,6 @@ const guildsCache = { at: 0, value: [] };
 const scheduledEventsCache = new Map();
 const thumbnailUrlCache = new Map();
 const imageBufferCache = new Map();
-let cycleInProgress = false;
 
 function recoverUnreadableState(reason) {
     const corruptPath = `${statePath}.corrupt-${Date.now()}`;
@@ -68,32 +64,7 @@ function loadState() {
 }
 
 function saveState() {
-    const tempPath = `${statePath}.tmp`;
-    try {
-        fs.writeFileSync(tempPath, `${JSON.stringify(state, null, 2)}\n`);
-        // rename only after the write succeeded, so a failure keeps the last snapshot.
-        fs.renameSync(tempPath, statePath);
-    } catch (error) {
-        try {
-            fs.rmSync(tempPath, { force: true });
-        } catch {}
-        throw error;
-    }
-}
-
-function sleep(ms) {
-    return new Promise(resolve => setTimeout(resolve, ms));
-}
-
-function retryDelayMs(response, attempt) {
-    const retryAfter = response?.headers?.get?.("retry-after");
-    if (retryAfter) {
-        const seconds = Number(retryAfter);
-        if (Number.isFinite(seconds)) return Math.max(1000, Math.min(60_000, seconds * 1000));
-        const date = Date.parse(retryAfter);
-        if (Number.isFinite(date)) return Math.max(1000, Math.min(60_000, date - Date.now()));
-    }
-    return Math.min(30_000, 500 * (2 ** (attempt - 1))) + Math.floor(Math.random() * 250);
+    writeStateFile(statePath, state);
 }
 
 // roblox doesn't expose a client-side rate limiter, so retry 429/5xx with
@@ -129,7 +100,7 @@ async function fetchJson(url) {
     return response.json();
 }
 
-async function getGuildsCached(client) {
+function getGuildsCached(client) {
     if (Date.now() - guildsCache.at < 60_000 && guildsCache.value.length) return guildsCache.value;
     // client.guilds.fetch() returns partial OAuth2Guilds (no members manager),
     // so use the full Guild objects cached at READY.
@@ -218,9 +189,10 @@ async function canManageServerEvents(guild) {
             return false;
         }
     }
-    return Boolean(member?.permissions?.has?.(
-        PermissionFlagsBits.CreateEvents | PermissionFlagsBits.ManageEvents
-    ));
+    return Boolean(
+        member?.permissions?.has?.(PermissionFlagsBits.CreateEvents) ||
+        member?.permissions?.has?.(PermissionFlagsBits.ManageEvents)
+    );
 }
 
 function getIntervalMs(guildIds = []) {
@@ -264,21 +236,22 @@ function isConfigured() {
     return getGames().length > 0;
 }
 
+function normalizeVisibility(value) {
+    return String(value || "public").toLowerCase() === "private" ? "private" : "public";
+}
+
 // a route saved in another server can't steer this channel's feed.
-function ownsRoute(channelId, channel, label, expectedOwner = undefined) {
+function ownsRoute(channelId, channel, label, expectedOwner) {
     // event routes are checked first, then the shared tracker routes.
     const liveRoute = getEventTrackerRoutes().get(channelId) || getTrackerRoutes().get(channelId);
-    if (expectedOwner !== undefined && !liveRoute) {
+    if (!liveRoute) {
         if (!warnedChannels.has(`revoked:${channelId}`)) {
             warnedChannels.add(`revoked:${channelId}`);
             console.warn(`${label}: route for channel ${channelId} was removed; skipping it.`);
         }
         return false;
     }
-    const owner = expectedOwner !== undefined
-        ? expectedOwner
-        : (liveRoute?.ownerGuildId || null);
-    if (owner && owner !== String(channel.guildId)) {
+    if (expectedOwner && expectedOwner !== String(channel.guildId)) {
         if (!warnedChannels.has(`owner:${channelId}`)) {
             warnedChannels.add(`owner:${channelId}`);
             console.warn(`${label}: route for channel ${channelId} belongs to another server; skipping it.`);
@@ -413,9 +386,7 @@ async function fetchEvents(universeId, configs = [getEventTrackerConfig()]) {
         lookaheadDays: maxLookahead,
         pastEventGraceDays: maxGrace
     };
-    const visibilities = [...new Set(list.map(cfg =>
-        String(cfg.visibility || "public").toLowerCase() === "private" ? "private" : "public"
-    ))];
+    const visibilities = [...new Set(list.map(cfg => normalizeVisibility(cfg.visibility)))];
 
     const byId = new Map();
     const visibilityEvents = new Map();
@@ -450,6 +421,15 @@ async function fetchEvents(universeId, configs = [getEventTrackerConfig()]) {
     return { events: [...byId.values()], visibilityEvents };
 }
 
+// the cache keys are unbounded over a long uptime, so keep it capped like the
+// image buffer cache.
+function rememberThumbnail(key, url) {
+    thumbnailUrlCache.set(key, url);
+    while (thumbnailUrlCache.size > 200) {
+        thumbnailUrlCache.delete(thumbnailUrlCache.keys().next().value);
+    }
+}
+
 // create.roblox.com/store/asset/{mediaId} is client-rendered and exposes no
 // static image URL. the same media id works with the cookie-free thumbnails
 // API, which returns a direct rbxcdn image url for that asset.
@@ -469,7 +449,7 @@ async function getEventImageUrl(mediaId) {
         const items = Array.isArray(response.data) ? response.data : [];
         const image = items.find(item => item.state === "Completed") || items[0];
         const url = image?.imageUrl || null;
-        if (url) thumbnailUrlCache.set(key, url);
+        if (url) rememberThumbnail(key, url);
         return url;
     } catch (error) {
         console.warn(`Could not fetch event thumbnail ${mediaId}:`, error.message);
@@ -484,15 +464,15 @@ async function downloadImage(url, label) {
     if (imageBufferCache.has(url)) return imageBufferCache.get(url);
     try {
         const response = await fetchWithRetry(url, label);
-        const contentType = response.headers?.get?.("content-type") || "";
+        const contentType = response.headers.get("content-type") || "";
         const name = contentType.includes("jpeg") || contentType.includes("jpg")
             ? "event-thumbnail.jpg"
             : "event-thumbnail.png";
         const image = { url, name, buffer: Buffer.from(await response.arrayBuffer()) };
-        if (imageBufferCache.size > 50) {
+        imageBufferCache.set(url, image);
+        while (imageBufferCache.size > 50) {
             imageBufferCache.delete(imageBufferCache.keys().next().value);
         }
-        imageBufferCache.set(url, image);
         return image;
     } catch (error) {
         console.warn(`Could not download ${label}:`, error.message);
@@ -523,7 +503,7 @@ async function getUniverseIconImage(universeId) {
         const items = Array.isArray(response.data) ? response.data : [];
         const item = items.find(entry => entry.state === "Completed") || items[0];
         if (!item?.imageUrl) return null;
-        thumbnailUrlCache.set(key, item.imageUrl);
+        rememberThumbnail(key, item.imageUrl);
         return downloadImage(item.imageUrl, `icon for universe ${universeId}`);
     } catch (error) {
         console.warn(`Could not fetch icon for universe ${universeId}:`, error.message);
@@ -567,7 +547,7 @@ function quoteLines(value) {
         .join("\n");
 }
 
-function shouldAnnounce(event, endUtc, config = getEventTrackerConfig()) {
+function shouldAnnounce(endUtc, config = getEventTrackerConfig()) {
     const endMs = new Date(endUtc).getTime();
     if (!Number.isFinite(endMs)) return true;
     return endMs + getPastEventGraceDays(config) * 24 * 60 * 60 * 1000 >= Date.now();
@@ -712,7 +692,7 @@ async function reconcileDiscordEvents(guild, events, mapping) {
         // discord won't let us edit events that already started or ended, with
         // one exception: an active event whose roblox time moved into the
         // future can have its scheduled time corrected.
-        if (typeof discordEvent.isScheduled === "function" && !discordEvent.isScheduled()) {
+        if (!discordEvent.isScheduled()) {
             const movedToFuture = options.scheduledStartTime.getTime() > Date.now();
             if (discordEvent.status !== GuildScheduledEventStatus.Active || !movedToFuture) continue;
         }
@@ -813,12 +793,7 @@ async function checkEventTracker(client, game, extraGames = []) {
         const routeOwners = new Set();
         let hasUnownedRoute = false;
         for (const routeGame of allGames) {
-            const owner = routeGame.ownerGuildId !== undefined
-                ? routeGame.ownerGuildId
-                : (getEventTrackerRoutes().get(routeGame.channelId)?.ownerGuildId
-                    || getTrackerRoutes().get(routeGame.channelId)?.ownerGuildId
-                    || null);
-            if (owner) routeOwners.add(String(owner));
+            if (routeGame.ownerGuildId) routeOwners.add(String(routeGame.ownerGuildId));
             else hasUnownedRoute = true;
         }
 
@@ -826,7 +801,7 @@ async function checkEventTracker(client, game, extraGames = []) {
         // just the server holding the announcement channel.
         const enabledGuilds = [];
         try {
-            const guilds = await getGuildsCached(client);
+            const guilds = getGuildsCached(client);
             for (const guild of guilds) {
                 if (getTrackerConfig()?.guildId && String(guild.id) !== String(getTrackerConfig().guildId)) continue;
                 // only a guild that owns a source route (or uses operator routes)
@@ -906,7 +881,7 @@ async function checkEventTracker(client, game, extraGames = []) {
         // server, so an announced event with no calendar entry gets one.
         for (const guild of enabledGuilds) {
             const guildConfig = getEventTrackerConfig(guild.id);
-            const vis = String(guildConfig.visibility || "public").toLowerCase() === "private" ? "private" : "public";
+            const vis = normalizeVisibility(guildConfig.visibility);
             const visibleSet = visibilityEvents.get(vis);
             const guildEvents = visibleSet ? events.filter(e => visibleSet.has(e.id)) : events;
             await reconcileDiscordEvents(guild, guildEvents, getGuildEventMap(record, guild.id));
@@ -917,11 +892,11 @@ async function checkEventTracker(client, game, extraGames = []) {
         for (const dest of destinations) {
             if (!getServerFeature(dest.channel.guildId, 'eventTracker')) continue;
             const destConfig = getEventTrackerConfig(dest.channel.guildId);
-            const destVis = String(destConfig.visibility || "public").toLowerCase() === "private" ? "private" : "public";
+            const destVis = normalizeVisibility(destConfig.visibility);
             const visibleSet = visibilityEvents.get(destVis);
             for (const { event, status, mediaId, endUtc } of announcements) {
                 if (visibleSet && !visibleSet.has(event.id)) continue;
-                if (!shouldAnnounce(event, endUtc, destConfig)) continue;
+                if (!shouldAnnounce(endUtc, destConfig)) continue;
                 queueAnnouncement(record, dest.channel.id, announcementEntry(event, status, mediaId, dest.ping, universeId));
             }
         }
@@ -954,61 +929,110 @@ function startEventTracker(client) {
         // it is preserved (or the tracker is disabled) rather than overwritten.
         if (!loadState()) return;
 
-        // stagger universes instead of firing them all at the same instant,
-        // and never start a new cycle while retries from the last one are pending.
+        const trackerGuilds = () => [
+            getTrackerConfig().guildId,
+            UPLOAD?.guildId,
+            ...getConfiguredGuildIds()
+        ].filter(Boolean);
+
+        // stagger universes instead of firing them all at the same instant.
         const runCycle = async () => {
-            if (cycleInProgress) return;
-            cycleInProgress = true;
-            try {
-                // nothing to poll for unless a destination server enabled the
-                // event tracker or discord scheduled events.
-                const trackerGuilds = [
-                    getTrackerConfig().guildId,
-                    UPLOAD?.guildId,
-                    ...getConfiguredGuildIds()
-                ].filter(Boolean);
-                const anyEnabled = trackerGuilds.some(id =>
-                    getServerFeature(id, "eventTracker") ||
-                    getServerFeature(id, "discordEvents") ||
-                    // same predicate as the calendar reconciliation below.
-                    getEventTrackerConfig(id).createDiscordEvents === true
-                );
-                if (!anyEnabled) return;
+            // nothing to poll for unless a destination server enabled the
+            // event tracker or discord scheduled events.
+            const anyEnabled = trackerGuilds().some(id =>
+                getServerFeature(id, "eventTracker") ||
+                getServerFeature(id, "discordEvents") ||
+                // same predicate as the calendar reconciliation below.
+                getEventTrackerConfig(id).createDiscordEvents === true
+            );
+            if (!anyEnabled) return;
 
-                // one check per universe, delivered to every destination channel.
-                const groups = new Map();
-                for (const game of getGames()) {
-                    if (!groups.has(game.universeId)) groups.set(game.universeId, []);
-                    groups.get(game.universeId).push(game);
-                }
+            // one check per universe, delivered to every destination channel.
+            const groups = new Map();
+            for (const game of getGames()) {
+                if (!groups.has(game.universeId)) groups.set(game.universeId, []);
+                groups.get(game.universeId).push(game);
+            }
 
-                const configuredStagger = Number(getEventTrackerConfig().requestStaggerMs);
-                const stagger = Number.isFinite(configuredStagger) && configuredStagger >= 0
-                    ? configuredStagger
-                    : 750;
-                for (const group of groups.values()) {
-                    await checkEventTracker(client, group[0], group.slice(1));
-                    if (stagger) await sleep(stagger);
-                }
-            } finally {
-                cycleInProgress = false;
+            const configuredStagger = Number(getEventTrackerConfig().requestStaggerMs);
+            const stagger = Number.isFinite(configuredStagger) && configuredStagger >= 0
+                ? configuredStagger
+                : 750;
+            for (const group of groups.values()) {
+                await checkEventTracker(client, group[0], group.slice(1));
+                if (stagger) await sleep(stagger);
             }
         };
 
         // reschedules itself so /admin interval changes apply without a restart.
+        // a rejected cycle must not stop polling permanently.
         const loop = async () => {
-            await runCycle();
-            const trackerGuilds = [
-                getTrackerConfig().guildId,
-                UPLOAD?.guildId,
-                ...getConfiguredGuildIds()
-            ].filter(Boolean);
-            const delay = Math.min(2 ** 31 - 1, Math.max(60 * 1000, Number(getIntervalMs(trackerGuilds)) || 5 * 60 * 1000));
-            setTimeout(loop, delay);
+            try {
+                await runCycle();
+            } catch (error) {
+                console.error("Event tracker cycle failed:", error);
+            } finally {
+                const delay = Math.min(2 ** 31 - 1, Math.max(60 * 1000, Number(getIntervalMs(trackerGuilds())) || 5 * 60 * 1000));
+                setTimeout(loop, delay);
+            }
         };
 
         loop();
     });
 }
+
+// the event tracker editor belongs to the tracker.
+registerPanelModal("eventtracker", (guild, {
+    modal,
+    formatEventAdvanced,
+    getEventChannelDistribution
+}) => {
+    const event = getEventTrackerConfig(guild.id);
+    const roleId = getServerConfig(guild.id).eventTracker?.roleId
+        || getServerConfig(guild.id).trackerRoleId
+        || "";
+    const eventChannels = Object.keys(getEventChannelDistribution(guild.id));
+    const visibility = normalizeVisibility(event.visibility);
+    modal.setTitle("Event tracker").addLabelComponents(
+        new LabelBuilder().setLabel("Visibility").setRadioGroupComponent(
+            new RadioGroupBuilder()
+                .setCustomId("visibility")
+                .setRequired(true)
+                .addOptions(
+                    new RadioGroupOptionBuilder()
+                        .setLabel("Public")
+                        .setValue("public")
+                        .setDefault(visibility === "public"),
+                    new RadioGroupOptionBuilder()
+                        .setLabel("Private")
+                        .setValue("private")
+                        .setDefault(visibility === "private")
+                )
+        ),
+        new LabelBuilder().setLabel("Grace period after an event ends (days)").setTextInputComponent(
+            textInput({ id: "graceDays", value: String(event.pastEventGraceDays ?? "") })
+        ),
+        new LabelBuilder().setLabel("Ping role").setRoleSelectMenuComponent(
+            new RoleSelectMenuBuilder()
+                .setCustomId("role")
+                .setMinValues(0)
+                .setMaxValues(1)
+                .setRequired(false)
+                .setDefaultRoles(...(roleId ? [roleId] : []))
+        ),
+        new LabelBuilder().setLabel("Channels").setDescription("Where event announcements are posted (up to 25)").setChannelSelectMenuComponent(
+            new ChannelSelectMenuBuilder()
+                .setCustomId("channels")
+                .setMinValues(0)
+                .setMaxValues(MAX_CHANNEL_SELECT_VALUES)
+                .setRequired(false)
+                .setDefaultChannels(...eventChannels.slice(0, MAX_CHANNEL_SELECT_VALUES))
+        ),
+        new LabelBuilder().setLabel("Advanced").setDescription("intervalMinutes, lookaheadDays, distribution, createDiscordEvents, retries, stagger, maxPages").setTextInputComponent(
+            textInput({ id: "advanced", value: formatEventAdvanced(guild.id), style: TextInputStyle.Paragraph })
+        )
+    );
+    return modal;
+});
 
 module.exports = { startEventTracker };

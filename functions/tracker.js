@@ -1,12 +1,17 @@
 const fs = require("fs");
 const path = require("path");
 const { COMMANDS, UPLOAD } = require("../config.js");
-const { PermissionFlagsBits } = require("discord.js");
-const { getServerFeature, getTrackerRoleId, getVisitPingRoleId, getTrackerConfig, getTrackerDistributions, getConfiguredGuildIds, getTrackerRoutes } = require("./serverConfig.js");
-const { resolveStateFile } = require("./monitorState.js");
-const { formatMarkdownLink } = require("./utils.js");
+const { PermissionFlagsBits, ChannelSelectMenuBuilder, LabelBuilder, RoleSelectMenuBuilder, TextInputStyle } = require("discord.js");
+const { getServerFeature, getTrackerRoleId, getVisitPingRoleId, getTrackerConfig, getTrackerDistributions, getConfiguredGuildIds, getTrackerRoutes, getServerConfig } = require("./serverConfig.js");
+const { formatMarkdownLink } = require("./utils/index.js");
+const { resolveDataFile, writeStateFile } = require("./utils/state.js");
+const { registerPanelModal } = require("../bot/panel/registry.js");
+const { textInput, MAX_CHANNEL_SELECT_VALUES } = require("../bot/panel/fields.js");
 
-const statePath = resolveStateFile("visitchecker.json", [path.join("tracker", "visitchecker.json")]);
+const statePath = resolveDataFile("visitchecker.json", [
+    path.join("monitor", "visitchecker.json"),
+    path.join("tracker", "visitchecker.json")
+]);
 let lastAnnouncedVisits = {};
 // state keys with unsaved changes: a failed save is retried on later polls.
 const dirtyStateKeys = new Set();
@@ -48,26 +53,16 @@ function loadState() {
 }
 
 function saveState() {
-    const tempPath = `${statePath}.tmp`;
-    try {
-        fs.writeFileSync(tempPath, `${JSON.stringify(lastAnnouncedVisits, null, 2)}\n`);
-        // rename only after the write succeeded, so a failure keeps the last snapshot.
-        fs.renameSync(tempPath, statePath);
-    } catch (error) {
-        try {
-            fs.rmSync(tempPath, { force: true });
-        } catch {}
-        throw error;
-    }
+    writeStateFile(statePath, lastAnnouncedVisits);
 }
 
 // old state entries only had a name/lastVisit/lastUpdatedTimestamp. they have
 // no baseline for places or update history, so treat them like a first launch
 // instead of announcing everything as new.
 function isLegacyRecord(record) {
-    return record &&
+    return Boolean(record &&
         typeof record.placeIds === "undefined" &&
-        typeof record.lastObservedUpdateTimestamp === "undefined";
+        typeof record.lastObservedUpdateTimestamp === "undefined");
 }
 
 function isConfigured() {
@@ -127,15 +122,19 @@ function getGames() {
         .filter(isRealRoute);
 }
 
-async function fetchJson(url, options = {}) {
+async function fetchJson(url) {
     // bound the whole request (including the body read).
-    const response = await fetch(url, { ...options, signal: options?.signal ?? AbortSignal.timeout(10000) });
+    const response = await fetch(url, { signal: AbortSignal.timeout(10000) });
     if (!response.ok) throw new Error(`${response.status} ${response.statusText} (${url})`);
     return response.json();
 }
 
 function formatMinutes(milliseconds) {
     return Math.max(1, Math.ceil(milliseconds / 60_000));
+}
+
+function gamesUrl(universeId) {
+    return `https://games.roblox.com/v1/games?universeIds=${encodeURIComponent(universeId)}`;
 }
 
 // a failed post must not abort the whole check: the caller keeps its state
@@ -194,7 +193,7 @@ function getVisitMilestone(previous, visits, frequency) {
 
     const reached = Math.floor(current / freq) * freq;
     const first = Math.floor(prev / freq) * freq + freq;
-    if (reached <= prev || reached < first) return null;
+    if (reached <= prev) return null;
     return { reached, first, count: Math.floor((reached - first) / freq) + 1 };
 }
 
@@ -213,7 +212,7 @@ function formatVisitMilestone(name, milestone, frequency) {
 // re-reads just the visit count before posting, so a slow check (rate-limited
 // update posts, a long places request) can't announce an old snapshot.
 async function fetchVisitCount(universeId) {
-    const response = await fetchJson(`https://games.roblox.com/v1/games?universeIds=${encodeURIComponent(universeId)}`);
+    const response = await fetchJson(gamesUrl(universeId));
     const visits = Number(response.data?.[0]?.visits);
     return Number.isSafeInteger(visits) && visits >= 0 ? visits : null;
 }
@@ -260,11 +259,6 @@ async function flushUpdateBatch(channel, record, now, canPing = true, settings =
     return true;
 }
 
-function cloneLegacyRecord(legacy) {
-    if (!legacy || typeof legacy !== "object" || Array.isArray(legacy)) return {};
-    return structuredClone(legacy);
-}
-
 // migrates legacy records keyed only by universeId into destination-specific
 // `${channelId}:${universeId}` entries before polling so each destination
 // keeps independent mutable checkpoint state (e.g. pendingUpdates, lastNotifiedUpdateAt).
@@ -279,7 +273,7 @@ function migrateLegacyRecords(games = getGames()) {
         if (!legacy || typeof legacy !== "object" || Array.isArray(legacy)) continue;
         const stateKey = `${channelId}:${universeId}`;
         if (!lastAnnouncedVisits[stateKey]) {
-            lastAnnouncedVisits[stateKey] = cloneLegacyRecord(legacy);
+            lastAnnouncedVisits[stateKey] = structuredClone(legacy);
             dirtyStateKeys.add(stateKey);
             changed = true;
         }
@@ -306,7 +300,7 @@ async function checkTracker(client, game) {
     activeChecks.add(universeId);
 
     try {
-        const gameResponse = await fetchJson(`https://games.roblox.com/v1/games?universeIds=${encodeURIComponent(universeId)}`);
+        const gameResponse = await fetchJson(gamesUrl(universeId));
         const gameData = gameResponse.data?.[0];
         if (!gameData) {
             console.error(`No game data for Universe ID ${universeId}`);
@@ -348,7 +342,7 @@ async function checkTracker(client, game) {
         }
         // when seeding, adopt the current places and their timestamps as the
         // baseline so they aren't announced as new/updated.
-        const previousPlaceIds = seedBaseline ? currentPlaceIds : (record.placeIds || []);
+        const previousPlaceIds = seedBaseline ? currentPlaceIds : (Array.isArray(record.placeIds) ? record.placeIds : []);
         const newPlaceIds = currentPlaceIds.filter(id => !previousPlaceIds.includes(id));
         const seedPlaceUpdates = typeof record.placeUpdates === "undefined";
         const previousPlaceUpdates = seedPlaceUpdates ? currentPlaceUpdates : (record.placeUpdates || {});
@@ -584,42 +578,123 @@ function startTracker(client) {
         let warned = false;
 
         // reschedules itself so /admin changes (interval, distribution) apply
-        // without a restart.
+        // without a restart. a throw anywhere in the body must not stop the loop.
         const loop = async () => {
             const startedAt = Date.now();
-            // work is selected per destination server: any server that
-            // enabled the tracker gets its channels checked.
-            const trackerGuilds = [
-                getTrackerConfig().guildId,
-                UPLOAD?.guildId,
-                ...getConfiguredGuildIds()
-            ].filter(Boolean);
-            if (!isConfigured()) {
-                if (!warned) {
-                    warned = true;
-                    console.warn("Tracker is enabled, but TRACKER is not configured; tracker checks are paused.");
+            let delay = 3 * 60 * 1000;
+            try {
+                // work is selected per destination server: any server that
+                // enabled the tracker gets its channels checked.
+                const trackerGuilds = [
+                    getTrackerConfig().guildId,
+                    UPLOAD?.guildId,
+                    ...getConfiguredGuildIds()
+                ].filter(Boolean);
+                if (!isConfigured()) {
+                    if (!warned) {
+                        warned = true;
+                        console.warn("Tracker is enabled, but TRACKER is not configured; tracker checks are paused.");
+                    }
+                } else if (trackerGuilds.some(id => getServerFeature(id, "visitTracker") || getServerFeature(id, "updateTracker"))) {
+                    warned = false;
+                    const games = getGames();
+                    migrateLegacyRecords(games);
+                    for (const game of games) await checkTracker(client, game);
                 }
-            } else if (trackerGuilds.some(id => getServerFeature(id, "visitTracker") || getServerFeature(id, "updateTracker"))) {
-                warned = false;
-                const games = getGames();
-                migrateLegacyRecords(games);
-                for (const game of games) await checkTracker(client, game);
+                // the shortest interval any server configured wins, so one
+                // server's long interval can't delay another server's checks.
+                const intervals = trackerGuilds
+                    .map(id => Number(getTrackerConfig(id).intervalMs))
+                    .filter(value => Number.isFinite(value) && value > 0);
+                delay = Math.min(
+                    2 ** 31 - 1,
+                    Math.max(60 * 1000, intervals.length > 0 ? Math.min(...intervals) : 3 * 60 * 1000)
+                );
+            } catch (error) {
+                console.error("Tracker loop failed:", error);
+            } finally {
+                // steady cadence: the next pass starts `delay` after this one began,
+                // so a slow pass doesn't push the whole schedule back.
+                setTimeout(loop, Math.max(0, delay - (Date.now() - startedAt)));
             }
-            // the shortest interval any server configured wins, so one
-            // server's long interval can't delay another server's checks.
-            const intervals = trackerGuilds
-                .map(id => Number(getTrackerConfig(id).intervalMs))
-                .filter(value => Number.isFinite(value) && value > 0);
-            const delay = Math.min(
-                2 ** 31 - 1,
-                Math.max(60 * 1000, intervals.length > 0 ? Math.min(...intervals) : 3 * 60 * 1000)
-            );
-            // steady cadence: the next pass starts `delay` after this one began,
-            // so a slow pass doesn't push the whole schedule back.
-            setTimeout(loop, Math.max(0, delay - (Date.now() - startedAt)));
         };
         loop();
     });
 }
+
+// the visit/update tracker editors belong to the tracker.
+registerPanelModal("tracker", (guild, {
+    modal,
+    getTrackerDisplayDistribution,
+    getAspectChannels,
+    formatTrackerAspect
+}) => {
+    const tracker = getTrackerConfig(guild.id);
+    const distribution = getTrackerDisplayDistribution(guild.id);
+    const selectedChannels = getAspectChannels(tracker, distribution, "visit");
+    const visitPingRoleId = getServerConfig(guild.id).visitPingRoleId || "";
+    modal.setTitle("Visit tracker").addLabelComponents(
+        new LabelBuilder().setLabel("Channels").setChannelSelectMenuComponent(
+            new ChannelSelectMenuBuilder()
+                .setCustomId("channels")
+                .setMinValues(0)
+                .setMaxValues(MAX_CHANNEL_SELECT_VALUES)
+                .setRequired(false)
+                .setDefaultChannels(...selectedChannels.slice(0, MAX_CHANNEL_SELECT_VALUES))
+        ),
+        new LabelBuilder().setLabel("Ping role").setDescription("For visit milestones (falls back to the update role)").setRoleSelectMenuComponent(
+            new RoleSelectMenuBuilder()
+                .setCustomId("role")
+                .setMinValues(0)
+                .setMaxValues(1)
+                .setRequired(false)
+                .setDefaultRoles(...(visitPingRoleId ? [visitPingRoleId] : []))
+        ),
+        new LabelBuilder().setLabel("Visit milestone interval").setTextInputComponent(
+            textInput({ id: "frequency", value: String(tracker.frequency || "") })
+        ),
+        new LabelBuilder().setLabel("Universes (JSON)").setDescription("\"id\" or {\"id\", visitSet, visitPing, frequency, rootPlaceOnly} (rootPlaceOnly = no subplaces)").setTextInputComponent(
+            textInput({ id: "universes", value: formatTrackerAspect(distribution, "visit"), style: TextInputStyle.Paragraph })
+        )
+    );
+    return modal;
+});
+
+registerPanelModal("updatetracker", (guild, {
+    modal,
+    getTrackerDisplayDistribution,
+    getAspectChannels,
+    formatTrackerAspect
+}) => {
+    const tracker = getTrackerConfig(guild.id);
+    const distribution = getTrackerDisplayDistribution(guild.id);
+    const selectedChannels = getAspectChannels(tracker, distribution, "update");
+    const trackerRoleId = getServerConfig(guild.id).trackerRoleId || "";
+    modal.setTitle("Update tracker").addLabelComponents(
+        new LabelBuilder().setLabel("Channels").setChannelSelectMenuComponent(
+            new ChannelSelectMenuBuilder()
+                .setCustomId("channels")
+                .setMinValues(0)
+                .setMaxValues(MAX_CHANNEL_SELECT_VALUES)
+                .setRequired(false)
+                .setDefaultChannels(...selectedChannels.slice(0, MAX_CHANNEL_SELECT_VALUES))
+        ),
+        new LabelBuilder().setLabel("Ping role").setDescription("No role means no pings at all").setRoleSelectMenuComponent(
+            new RoleSelectMenuBuilder()
+                .setCustomId("role")
+                .setMinValues(0)
+                .setMaxValues(1)
+                .setRequired(false)
+                .setDefaultRoles(...(trackerRoleId ? [trackerRoleId] : []))
+        ),
+        new LabelBuilder().setLabel("Ping again after (hours)").setDescription("Quiet period before a single update can ping again (0 = always)").setTextInputComponent(
+            textInput({ id: "pingAfterHours", value: String(Math.round((tracker.updatePingAfterMs || 0) / 3600000)) })
+        ),
+        new LabelBuilder().setLabel("Universes (JSON)").setDescription("\"id\" or {\"id\", updateSet, updatePing, rootPlaceOnly} (rootPlaceOnly = no subplaces)").setTextInputComponent(
+            textInput({ id: "universes", value: formatTrackerAspect(distribution, "update"), style: TextInputStyle.Paragraph })
+        )
+    );
+    return modal;
+});
 
 module.exports = { startTracker, normalizeGame, getVisitMilestone, formatVisitMilestone };
