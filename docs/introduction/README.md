@@ -3,6 +3,7 @@ description: >-
   A Discord bot for wiki communities - it embeds MediaWiki pages and Roblox
   games, and every server configures its own wikis, commands and features with
   /panel.
+layout: landing
 ---
 
 # WikiGuy documentation
