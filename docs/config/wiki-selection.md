@@ -1,19 +1,6 @@
-# Wikis
+# Wiki selection
 
-## Wikilinks
-
-`[[Page]]` and `{{Template}}` are parsed by the message parser and shown as
-page embeds. `{{Name}}` expands to `Template:Name`, while `{{:Name}}` embeds the
-main-namespace page and `{{:Help:Name}}` embeds `Help:Name`.
-
-Interwiki links configured by the channel's wiki also work, for example
-`[[wikipedia:Chicken]]` or `[[commons:Main page]]`. The bot reads the source
-wiki's interwiki map and checks that the destination page exists before
-building the embed. Prefixes from `config.js` take precedence over interwiki
-prefixes.
-
-`[[User:Name]]` shows a user profile and `[[User:Name/subpage]]` embeds a user
-subpage.
+Which wikis a server can use, and how 4wiki chooses one for a message.
 
 ## Choosing the wiki
 

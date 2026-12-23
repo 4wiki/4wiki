@@ -8,16 +8,19 @@
 ## <i class="fa-gears">:gears:</i> Configuration <a href="#config" id="config"></a>
 
 * [Configuration](config/configuration.md)
-* [Wikis](config/wikis.md)
+* [Wiki selection](config/wiki-selection.md)
 * [Server panel](config/panel/README.md)
-  * [Permissions](config/panel/permissions.md)
-  * [User lookup](config/panel/user-lookup.md)
   * [Appearance](config/panel/appearance.md)
   * [Export, import and reset](config/panel/config-transfer.md)
 * [Commands and features](config/commands-and-features.md)
 
 ## <i class="fa-toolbox">:toolbox:</i> Utilities
 
+* [Embedding](configuration/panel/embedding/README.md)
+  * [Wiki embedding](configuration/panel/embedding/wiki-embedding.md)
+  * [User embedding](configuration/panel/embedding/user-embedding.md)
+  * [Roblox game embedding](configuration/panel/embedding/roblox-game-embedding.md)
+* [Interwiki](configuration/panel/interwiki.md)
 * [Trackers](configuration/panel/trackers/README.md)
   * [Visit tracker](configuration/panel/trackers/visit-tracker.md)
   * [Update tracker](configuration/panel/trackers/update-tracker.md)
@@ -26,7 +29,6 @@
   * [Talk watcher](configuration/panel/watchers/talk-watcher.md)
   * [Deletion watcher](configuration/panel/watchers/deletion-watcher.md)
   * [Twitter watcher](configuration/panel/watchers/twitter-watcher.md)
-* [Game shortcuts](configuration/panel/game-shortcuts.md)
 * [Upload](configuration/panel/upload.md)
 * [Contribution leaderboards](configuration/panel/contribution-leaderboards.md)
 * [Cosmetic](configuration/panel/cosmetic.md)

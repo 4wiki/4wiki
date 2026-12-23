@@ -1,8 +1,9 @@
-# Permissions
+# Interwiki
 
-Controls who may use interwiki links such as `[[mh:meta:Main Page]]` or
-`[[wikipedia:Chicken]]`. Only members with one of the selected roles can use
-them. With no roles selected, everyone can.
+Interwiki links point at another wiki with a prefix, for example
+`[[wikipedia:Chicken]]` or `[[mh:meta:Main Page]]`. This page controls who may
+use them: only members with one of the selected roles can, and with no roles
+selected everyone can.
 
 To find it in the admin panel, open **Miscellaneous bot settings... → Permissions**.
 

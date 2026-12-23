@@ -1,9 +1,10 @@
-# User lookup
+# User embedding
 
-Configures which MediaWiki groups appear on `/user` profiles. 4wiki reads the
-groups from the server's default wiki and lists them as checkboxes; unchecked
-groups are hidden. Excluding implicit groups hides groups the wiki considers
-implicit, such as automatically granted ones.
+`[[User:Name]]` shows a user profile and `[[User:Name/subpage]]` embeds a user
+subpage. This page controls which MediaWiki groups appear on those profiles:
+4wiki reads the groups from the server's default wiki and lists them as
+checkboxes; unchecked groups are hidden. Excluding implicit groups hides groups
+the wiki considers implicit, such as automatically granted ones.
 
 To find it in the admin panel, open **Miscellaneous bot settings... → User lookup**.
 

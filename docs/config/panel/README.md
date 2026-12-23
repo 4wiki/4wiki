@@ -16,7 +16,7 @@ Other members cannot open or submit the panel.
 | Control                                                        | What it opens                                                                                                                                                                                                                 |
 | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [**Profile**](./#profile)                                      | Nickname, bio, profile picture and banner for the bot in this server.                                                                                                                                                         |
-| [**Wiki configuration**](../wikis.md) | Default wiki, channel map, wiki catalogue and wiki removal. |
+| [**Wiki configuration**](../wiki-selection.md) | Default wiki, channel map, wiki catalogue and wiki removal. |
 | [**Customise features**](./#features)                          | Background feature toggles.                                                                                                                                                                                                   |
 | [**Commands**](./#commands)                                    | Slash command toggles.                                                                                                                                                                                                        |
 | [**More features bundled here...**](./#more-settings)          | Speedrun, Cosmetic, Game shortcuts, Visit tracker, Update tracker, Event tracker, Contribs, Upload, Talk watcher, Deletion watcher and Twitter watcher. Each entry only appears when that command or feature is enabled here. |
@@ -107,7 +107,7 @@ Open the feature editors from **More features bundled here...**, and the configu
 | [Talk watcher](../../configuration/panel/watchers/talk-watcher.md)         | Talk watcher     | New talk-page topics.                             |
 | [Deletion watcher](../../configuration/panel/watchers/deletion-watcher.md) | Deletion watcher | New deletion candidates.                          |
 | [Twitter watcher](../../configuration/panel/watchers/twitter-watcher.md)   | Twitter watcher  | Twitter/X posts relayed to Discord.               |
-| [Game shortcuts](../../configuration/panel/game-shortcuts.md)     | Game shortcuts   | Named shortcuts for `/game` and `[[game:...]]`.   |
+| [Game shortcuts](../../configuration/panel/embedding/roblox-game-embedding.md)     | Game shortcuts   | Named shortcuts for `/game` and `[[game:...]]`.   |
 | [Upload](../../configuration/panel/upload.md)                     | Upload           | Upload expiry, size limits and session reuse.     |
 | [Contribution leaderboards](../../configuration/panel/contribution-leaderboards.md)                 | Contribs         | Emoji used by the contribution score leaderboard. |
 | [Cosmetic](../../configuration/panel/cosmetic.md)                 | Cosmetic         | Wiki used for outfit lookups.                     |
@@ -124,8 +124,8 @@ Open these from **Miscellaneous bot settings...**.
 
 | Page                          | Entry       | Covers                                     |
 | ----------------------------- | ----------- | ------------------------------------------ |
-| [Permissions](permissions.md) | Permissions | Who can use interwiki links.               |
-| [User lookup](user-lookup.md) | User lookup | Which MediaWiki groups appear on profiles. |
+| [Interwiki](../../configuration/panel/interwiki.md) | Permissions | Who can use interwiki links.               |
+| [User embedding](../../configuration/panel/embedding/user-embedding.md) | User lookup | Which MediaWiki groups appear on profiles. |
 | [Appearance](appearance.md)   | Appearance  | Accent color for the bot's cards.          |
 
 ### Help
@@ -136,6 +136,6 @@ Open these from **Miscellaneous bot settings...**.
 
 ## Related pages
 
-* [Wikis](../wikis.md) - wikis, the wiki map and defaults.
+* [Wiki selection](../wiki-selection.md) - wikis, the wiki map and defaults.
 * [Visit tracker](../../configuration/panel/trackers/visit-tracker.md), [Update tracker](../../configuration/panel/trackers/update-tracker.md) and [Event tracker](../../configuration/panel/trackers/event-tracker.md) - Roblox trackers.
 * [Talk watcher](../../configuration/panel/watchers/talk-watcher.md), [Deletion watcher](../../configuration/panel/watchers/deletion-watcher.md) and [Twitter watcher](../../configuration/panel/watchers/twitter-watcher.md) - wiki and social watchers.

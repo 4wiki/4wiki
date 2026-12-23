@@ -1,19 +1,25 @@
-# Game shortcuts
+# Roblox game embedding
+
+`/game <name>` and `[[game:name]]` show a Roblox game card with the game's icon,
+details and a link. A name is resolved through the shortcut list first, then
+searched on Roblox and the first result is shown.
+
+To find it in the admin panel, open **More features bundled here... → Game shortcuts** (shown while **Roblox games** is enabled).
+
+## Game shortcuts
 
 Named aliases for Roblox games. When someone uses `/game doors` or
 `[[game:doors]]`, 4wiki looks the name up here and shows the game card for its
 place ID or link. A saved list replaces the `config.js` defaults for this
 server.
 
-To find it in the admin panel, open **More features bundled here... → Game shortcuts** (shown while **Roblox games** is enabled).
-
-## Fields
+### Fields
 
 | Field | Type | What to put in it |
 | --- | --- | --- |
 | **Shortcuts** | text (multiline) | One `name: place ID or game link` per line. |
 
-## Example
+### Example
 
 ```text
 crossroads: 1818
@@ -22,7 +28,7 @@ bedwars: https://www.roblox.com/games/6872265039
 untitled tag game: 4864117649
 ```
 
-## Rules
+### Rules
 
 - Quotes and commas are optional; the outer braces can be left off.
 - A name must start with a letter and may contain up to 32 letters, numbers,
@@ -36,7 +42,7 @@ with the first problem line and the entries that could still be read. Common
 hints: a missing quote around a name, a missing comma between entries, or a
 missing colon.
 
-## Defaults
+### Defaults
 
 `GAME_SHORTCUTS` in `config.js` holds the deployment defaults:
 
@@ -44,7 +50,8 @@ missing colon.
 { "crossroads": 1818 }
 ```
 
-A server's saved list replaces the whole default list, and an empty field restores it.
+A server's saved list replaces the whole default list, and an empty field
+restores it.
 
 ## Enabling the feature
 
