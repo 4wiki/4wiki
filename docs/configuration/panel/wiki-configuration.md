@@ -5,6 +5,10 @@ four parts: the default wiki select, the wiki map, the wiki catalogue as JSON,
 and a removal field. All four are validated together, so an error in any field
 leaves the saved configuration untouched.
 
+## Where to find it
+
+**Wiki configuration** in `/panel`.
+
 ## Default wiki
 
 The select sets the wiki used when no channel mapping matches. Its description
@@ -25,7 +29,7 @@ Maps a Discord channel or category ID to a wiki. One entry per line:
 ```
 
 - The left side is a Discord channel or category ID (17-20 digits).
-- The right side is a wiki **key**, **name** or **prefix**. Names are matched
+- The right side is a wiki **name** or **prefix**. Names are matched
   case-insensitively; if two wikis share a name, use the exact capitalisation.
 - Quotes and commas are optional.
 - The placeholder `000000000000000000: Wiki Name` is ignored when submitted
@@ -45,8 +49,8 @@ Each entry describes one wiki:
 
 | Field | Required | What to put in it |
 | --- | --- | --- |
-| outer key | yes | A label for the wiki. For a new wiki the bot derives the internal key from `name`; you never type the key. |
-| `name` | no | Display name. Defaults to the outer key. Two wikis cannot share a name. |
+| Entry name | yes | A label for the wiki. For a new wiki this is all you type; 4wiki derives the rest from `name`. |
+| `name` | no | Display name. Defaults to the entry name. Two wikis cannot share a name. |
 | `baseUrl` | yes | The wiki's address, without a trailing slash. |
 | `apiEndpoint` | no | Full `api.php` URL. Discovered from `baseUrl` when omitted. |
 | `articlePath` | no | URL used to open articles. Discovered from `baseUrl` when omitted. |
@@ -91,7 +95,7 @@ My Wiki:
 ```
 
 An entry is matched to an existing wiki by name (case-insensitive) or by its
-existing key, so an update does not create a duplicate.
+existing label, so an update does not create a duplicate.
 
 ### Prefix rules
 
@@ -105,10 +109,10 @@ The prefix is what `[[prefix:Page]]` uses.
 
 ## Remove wikis
 
-Comma-separated wiki names or keys:
+Comma-separated wiki names:
 
 ```text
-Old Wiki, doors-wiki
+Old Wiki, DOORS Wiki
 ```
 
 - A single value that matches a wiki name exactly is treated as one name, even

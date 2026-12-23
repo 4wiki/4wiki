@@ -5,6 +5,10 @@ feature is enabled. Every one of them saves for this server only.
 
 ## Visit tracker
 
+Watches Roblox universes for visit milestones and posts them in the selected
+channels. Each channel can track its own set of universes, with optional
+per-universe pings and milestone intervals.
+
 **More features bundled here... → Visit tracker**
 
 | Field | What to put in it |
@@ -42,6 +46,9 @@ The universe field accepts a plain list of IDs, or objects:
 
 ## Update tracker
 
+Watches the games for update announcements. Updates are batched and posted to
+the selected channels, with role pings limited by the quiet period.
+
 **More features bundled here... → Update tracker**
 
 | Field | What to put in it |
@@ -69,6 +76,10 @@ The universe field accepts a plain list of IDs, or objects:
 `rootPlaceOnly` can be set from either tracker editor.
 
 ## Event tracker
+
+Polls Roblox experience events and posts Discord announcements for new ones.
+Visibility, look-ahead and the grace period decide which events are followed
+and how long they stay posted.
 
 **More features bundled here... → Event tracker**
 
@@ -112,6 +123,9 @@ universes already mapped to each channel.
 
 ## Talk watcher
 
+Mirrors new talk-page topics from the selected wikis into one channel through
+a webhook. User talk, Blog talk and User blog talk are skipped.
+
 **More features bundled here... → Talk watcher**
 
 Only runs in the upload server (`UPLOAD.guildId`).
@@ -127,6 +141,9 @@ and User blog talk namespaces are not watched.
 
 ## Deletion watcher
 
+Checks a wiki's deletion category and posts new candidates with their reasons
+into a channel.
+
 **More features bundled here... → Deletion watcher**
 
 | Field | What to put in it |
@@ -138,6 +155,9 @@ and User blog talk namespaces are not watched.
 | **Deletion check interval (minutes)** | Positive number, at most 35791. |
 
 ## Twitter watcher
+
+Relays posts from the listed Twitter/X accounts into Discord channels, with
+optional keyword filters and skips for retweets, replies and quotes.
 
 **More features bundled here... → Twitter watcher**
 

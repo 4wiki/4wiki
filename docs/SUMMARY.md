@@ -20,7 +20,6 @@
   * [User lookup](configuration/panel/user-lookup.md)
   * [Appearance](configuration/panel/appearance.md)
   * [Export, import and reset](configuration/panel/config-transfer.md)
-  * [Troubleshooting](configuration/panel/troubleshooting.md)
 
 ## Commands and features
 
@@ -29,6 +28,7 @@
 ## Deployment
 
 * [Deployment](deployment/README.md)
+* [Troubleshooting](deployment/troubleshooting.md)
 
 ## Development
 

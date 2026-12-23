@@ -1,6 +1,14 @@
 # Export, import and reset
 
-The utility row under the panel holds these three actions.
+Moves a server's settings between servers and deployments, or starts over. The
+utility row under the panel holds three actions: **Export config** produces a
+self-contained code, **Import config** applies one, and **Reset to config.js**
+deletes everything saved and falls back to the deployment defaults.
+
+## Where to find it
+
+The utility row under the panel: **Export config**, **Import config** and
+**Reset to config.js**.
 
 ## Export config
 
@@ -54,5 +62,3 @@ The red **Reset to config.js** button asks for confirmation first. Confirming:
 
 This cannot be undone from the panel. Export the configuration first if you may
 want it back.
-
-[Back to Server panel overview](README.md)

@@ -1,12 +1,23 @@
 # Permissions
 
+Controls who may use interwiki links such as `[[mh:meta:Main Page]]` or
+`[[wikipedia:Chicken]]`. Only members with one of the selected roles can use
+them. With no roles selected, everyone can.
+
+## Where to find it
+
 **Miscellaneous bot settings... → Permissions**
+
+## Fields
 
 | Field | What to put in it |
 | --- | --- |
-| **Roles that can use interwiki** | Up to 25 roles allowed to use links such as `[[mh:meta:Main Page]]`. Leave it empty for `@everyone`. |
+| **Roles that can use interwiki** | Up to 25 roles allowed to use interwiki links. Leave it empty for `@everyone`. |
+
+## Example
+
+Select `@Wiki editors` and `@Moderators` to limit interwiki links to those
+roles. Select `@everyone`, or nothing, to allow everyone.
 
 Selecting `@everyone` stores an empty list, so the decision survives export and
 import.
-
-[Back to Server panel overview](README.md)

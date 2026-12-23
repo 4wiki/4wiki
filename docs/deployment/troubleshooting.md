@@ -1,6 +1,33 @@
 # Troubleshooting
 
-Errors from the panel and what they mean.
+Fixes for the problems people hit most often, plus what each panel error
+means. It sits in the docs under **Deployment**, next to the runtime notes.
+
+## Common problems
+
+### The bot does not answer slash commands
+
+Check that the bot is online and was invited with the `applications.commands`
+scope.
+
+A newly added server only has `/panel` until its first setting is saved.
+
+### Embeds show an error instead of the wiki page
+
+Check the wiki name or shortcut, and make sure the page exists on that wiki.
+
+Use `/panel` to review the wikis saved for the server.
+
+### Audio is not sent as a voice message
+
+Install FFmpeg and ffprobe, or point `FFMPEG_PATH` / `FFPROBE_PATH` at them.
+
+### `npm start` fails on startup
+
+Check that `.env` has a valid `DISCORD_TOKEN`, and that Node.js 22.13.0 or
+newer is installed.
+
+## Panel errors
 
 | What you see | What it means |
 | --- | --- |
@@ -14,7 +41,4 @@ Errors from the panel and what they mean.
 | `The upload size limits must be at most 2048 MB.` | Lower the file or total limit. |
 | `The max file size cannot be bigger than the max total size.` | Raise the total or lower the file limit. |
 | `The emoji must be a custom emoji or its numeric ID.` | Use `<:name:id>` or just the digits. |
-| `Unknown wiki key …` | Add the wiki first, then use its key. |
 | `Roblox game cards are disabled in this server.` | Enable **Roblox games** in the features modal. |
-
-[Back to Server panel overview](README.md)

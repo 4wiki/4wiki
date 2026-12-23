@@ -18,15 +18,15 @@ Other members cannot open or submit the panel.
 
 | Control | What it opens |
 | --- | --- |
-| **Profile** | Nickname, bio, profile picture and banner for the bot in this server. |
-| **Wiki configuration** | Default wiki, channel map, wiki catalogue and wiki removal. |
-| **Customise features** | Background feature toggles. |
-| **Commands** | Slash command toggles. |
-| **More features bundled here...** | Speedrun, Cosmetic, Game shortcuts, Visit tracker, Update tracker, Event tracker, Contribs, Upload, Talk watcher, Deletion watcher and Twitter watcher. Each entry only appears when that command or feature is enabled here. |
-| **Miscellaneous bot settings...** | Permissions, User lookup and Appearance. |
-| **Reset to config.js** | Deletes this server's saved settings after a confirmation. |
-| **Import config** | Applies a `WGC1.…` configuration code. |
-| **Export config** | Produces a `WGC1.…` configuration code. |
+| [**Profile**](#profile) | Nickname, bio, profile picture and banner for the bot in this server. |
+| [**Wiki configuration**](wiki-configuration.md) | Default wiki, channel map, wiki catalogue and wiki removal. |
+| [**Customise features**](#features) | Background feature toggles. |
+| [**Commands**](#commands) | Slash command toggles. |
+| [**More features bundled here...**](#more-settings) | Speedrun, Cosmetic, Game shortcuts, Visit tracker, Update tracker, Event tracker, Contribs, Upload, Talk watcher, Deletion watcher and Twitter watcher. Each entry only appears when that command or feature is enabled here. |
+| [**Miscellaneous bot settings...**](#more-settings) | Permissions, User lookup and Appearance. |
+| [**Reset to config.js**](config-transfer.md#reset-to-configjs) | Deletes this server's saved settings after a confirmation. |
+| [**Import config**](config-transfer.md#import-config) | Applies a `WGC1.…` configuration code. |
+| [**Export config**](config-transfer.md#export-config) | Produces a `WGC1.…` configuration code. |
 
 The headings above the panel buttons show the current state: nickname and bio,
 default and enabled wikis plus how many channels are mapped, enabled features
@@ -122,7 +122,7 @@ Open these from **More features bundled here...**.
 | [Game shortcuts](game-shortcuts.md) | Game shortcuts | Named shortcuts for `/game` and `[[game:...]]`. |
 | [Upload](upload.md) | Upload | Upload expiry, size limits and session reuse. |
 | [Contribs](contribs.md) | Contribs | Emoji used by the contribution score leaderboard. |
-| [Cosmetic](cosmetic.md) | Cosmetic | Wiki key used for outfit lookups. |
+| [Cosmetic](cosmetic.md) | Cosmetic | Wiki used for outfit lookups. |
 
 ### Miscellaneous settings
 
@@ -144,7 +144,7 @@ Open these from **Miscellaneous bot settings...**.
 
 | Page | Covers |
 | --- | --- |
-| [Troubleshooting](troubleshooting.md) | What each panel error means. |
+| [Troubleshooting](../../deployment/troubleshooting.md) | Common problems and what each panel error means. |
 
 ## Related pages
 

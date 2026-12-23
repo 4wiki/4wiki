@@ -1,7 +1,15 @@
 # Upload
 
+Controls the limits for `/upload`: how long an upload waits for approval, how
+large one file and the whole upload may be, and how long a MediaWiki login is
+reused. It only affects the upload server.
+
+## Where to find it
+
 **More features bundled here... → Upload** (upload server only, while `/upload`
 is enabled)
+
+## Fields
 
 | Field | What to put in it |
 | --- | --- |
@@ -10,7 +18,15 @@ is enabled)
 | **Max total size (MB)** | Positive number, at most 2048. |
 | **MediaWiki session reuse (minutes)** | Positive number. How long a login session is kept. |
 
-The defaults are 15 minutes, 100 MB, 200 MB and 10 minutes. All four values are
-required and are stored as milliseconds or bytes.
+## Example
 
-[Back to Server panel overview](README.md)
+The defaults are:
+
+| Setting | Value |
+| --- | --- |
+| Pending upload expiry | 15 minutes |
+| Max file size | 100 MB |
+| Max total size | 200 MB |
+| MediaWiki session reuse | 10 minutes |
+
+All four values are required and are stored as milliseconds or bytes.

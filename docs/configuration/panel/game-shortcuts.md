@@ -1,9 +1,22 @@
 # Game shortcuts
 
+Named aliases for Roblox games. When someone uses `/game doors` or
+`[[game:doors]]`, 4wiki looks the name up here and shows the game card for its
+place ID or link. A saved list replaces the `config.js` defaults for this
+server.
+
+## Where to find it
+
 **More features bundled here... → Game shortcuts** (shown while
 **Roblox games** is enabled)
 
-Named shortcuts for `/game` and `[[game:...]]`. One entry per line:
+## Fields
+
+| Field | What to put in it |
+| --- | --- |
+| **Shortcuts** | One `name: place ID or game link` per line. |
+
+## Example
 
 ```text
 crossroads: 1818
@@ -11,6 +24,8 @@ doors: 6516141723
 bedwars: https://www.roblox.com/games/6872265039
 untitled tag game: 4864117649
 ```
+
+## Rules
 
 - Quotes and commas are optional; the outer braces can be left off.
 - A name must start with a letter and may contain up to 32 letters, numbers,
@@ -23,5 +38,3 @@ If a line cannot be read nothing is saved, and the panel shows the text back
 with the first problem line and the entries that could still be read. Common
 hints: a missing quote around a name, a missing comma between entries, or a
 missing colon.
-
-[Back to Server panel overview](README.md)
