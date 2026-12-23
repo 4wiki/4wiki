@@ -138,35 +138,19 @@ Invite the bot and run `/panel` in your server. A newly added server only has `/
 {% endcolumn %}
 {% endcolumns %}
 
-{% columns %}
-{% column width="50%" %}
-## Browse the docs
+***
 
-| Page                                                                                            | What you will find                                                                           |
-| ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| [Getting started](getting-started.md)                                                           | Requirements, installation and the first run.                                                |
-| [Configuration](https://app.gitbook.com/o/uptz8xxfvpb01HgqUtHb/s/JboUJLZMscwiD0NxIMYq/)         | `config.js`, `.env`, per-server precedence and the main settings.                            |
-| [Wikis and shortcuts](https://app.gitbook.com/s/JboUJLZMscwiD0NxIMYq/wikis-and-shortcuts)       | Wikilinks, interwiki links, choosing a wiki and game shortcuts.                              |
-| [Server panel](../configuration/server-panel-overview/)                                         | `/panel`: profile, commands, features, watchers, trackers, backups and config import/export. |
-| [Commands and features](https://app.gitbook.com/o/uptz8xxfvpb01HgqUtHb/s/GWiLHorIsQyp6O1VXTqr/) | Slash commands, background features and inline syntax.                                       |
-| [Deployment](https://app.gitbook.com/o/uptz8xxfvpb01HgqUtHb/s/g6grkiicm3MJLYMeLmbk/)            | Web server, runtime data and server-exclusive features.                                      |
-| [Development](https://app.gitbook.com/o/uptz8xxfvpb01HgqUtHb/s/6DJMPDMzofjrhYtIsNUL/)           | Code layout, running the bot locally, tests and style.                                       |
-{% endcolumn %}
+<h3 align="center">From first install to a healthy server</h3>
 
-{% column width="50%" valign="middle" %}
-## Common tasks
+<p align="center">Follow it end to end, or pick up where you left off.</p>
 
-* **Set up a new server** - open the [Server panel](../configuration/server-panel-overview/) and save a default wiki first.
-* **Add or change a wiki** - see [Wikis and shortcuts](https://app.gitbook.com/s/JboUJLZMscwiD0NxIMYq/wikis-and-shortcuts).
-* **Send audio as a voice message** - see [Commands and features](https://app.gitbook.com/o/uptz8xxfvpb01HgqUtHb/s/GWiLHorIsQyp6O1VXTqr/).
-* **Run the bot yourself** - start at [Installation](installation.md).
-* **Change tracker or watcher behaviour** - see [Server panel](../configuration/server-panel-overview/) and [Deployment](https://app.gitbook.com/o/uptz8xxfvpb01HgqUtHb/s/g6grkiicm3MJLYMeLmbk/).
+<table data-card-wrap="false" data-view="cards"><thead><tr><th><select><option value="install" label="INSTALL" color="blue"></option><option value="setup" label="SET UP" color="blue"></option><option value="configure" label="CONFIGURE" color="blue"></option><option value="maintain" label="MAINTAIN" color="blue"></option></select></th><th></th><th></th><th></th><th></th><th></th><th></th><th></th></tr></thead><tbody><tr><td><span data-option="install">INSTALL</span></td><td><h4>Get the bot running</h4></td><td>Clone it, fill in the environment file, start it.</td><td><a data-mention href="getting-started.md">Getting started</a></td><td><a data-mention href="installation.md">Installation</a></td><td><a data-mention href="../configuration/README.md">Configuration</a></td><td><a data-mention href="../deployment/README.md">Deployment</a></td><td><a data-mention href="https://github.com/4wiki/4wiki">GitHub</a></td></tr><tr><td><span data-option="setup">SET UP</span></td><td><h4>Prepare your server</h4></td><td>Pick a wiki and enable what you need.</td><td><a data-mention href="../configuration/server-panel-overview/README.md">Server panel overview</a></td><td><a data-mention href="../configuration/server-panel-overview/wiki-configuration.md">Wiki configuration</a></td><td><a data-mention href="../configuration/server-panel-overview/permissions.md">Permissions</a></td><td><a data-mention href="../configuration/server-panel-overview/user-lookup.md">User lookup</a></td><td><a data-mention href="../configuration/server-panel-overview/appearance.md">Appearance</a></td></tr><tr><td><span data-option="configure">CONFIGURE</span></td><td><h4>Tune the features</h4></td><td>Trackers, watchers, games and uploads.</td><td><a data-mention href="../configuration/server-panel-overview/trackers-and-watchers.md">Trackers and watchers</a></td><td><a data-mention href="../configuration/server-panel-overview/game-shortcuts.md">Game shortcuts</a></td><td><a data-mention href="../configuration/server-panel-overview/upload.md">Upload</a></td><td><a data-mention href="../configuration/server-panel-overview/contribs.md">Contribs</a></td><td><a data-mention href="../configuration/server-panel-overview/cosmetic.md">Cosmetic</a></td></tr><tr><td><span data-option="maintain">MAINTAIN</span></td><td><h4>Keep it healthy</h4></td><td>Move settings, fix problems, keep building.</td><td><a data-mention href="../configuration/server-panel-overview/troubleshooting.md">Troubleshooting</a></td><td><a data-mention href="../configuration/server-panel-overview/config-transfer.md">Export, import and reset</a></td><td><a data-mention href="../commands/README.md">Commands and features</a></td><td><a data-mention href="../deployment/README.md">Deployment</a></td><td><a data-mention href="../development/README.md">Development</a></td></tr></tbody></table>
+
+***
 
 ## About the project
 
 These docs are for server admins setting the bot up, and for developers working on it. 4wiki runs on Node.js 22.13.0 or newer and is released under the MIT license. It talks to Discord, MediaWiki wikis and Roblox.
-{% endcolumn %}
-{% endcolumns %}
 
 <h2 align="center">Built for wiki communities</h2>
 
