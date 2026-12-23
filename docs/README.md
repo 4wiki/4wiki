@@ -37,14 +37,6 @@ layout:
 
 Install 4wiki, run `/panel` to pick a wiki, then read [Configuration](https://app.gitbook.com/o/uptz8xxfvpb01HgqUtHb/s/JboUJLZMscwiD0NxIMYq/) when you want to tune the deployment defaults.
 
-{% hint style="info" icon="sparkle" %}
-**Pick your wiki first**
-
-Tell the assistant what your community covers and it points you at the right settings.
-
-<button type="button" class="button primary" data-action="ask" data-icon="gitbook-assistant">What is your community about?</button>
-{% endhint %}
-
 With 4wiki running, use the Guide for setup and the Reference for commands.
 
 <a href="deployment/README.md" class="button primary" data-icon="book-open">Guide</a> <a href="configuration/commands-and-features.md" class="button secondary" data-icon="terminal">Reference</a>
