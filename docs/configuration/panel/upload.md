@@ -4,10 +4,7 @@ Controls the limits for `/upload`: how long an upload waits for approval, how
 large one file and the whole upload may be, and how long a MediaWiki login is
 reused. It only affects the upload server.
 
-## Where to find it
-
-**More features bundled here... → Upload** (upload server only, while `/upload`
-is enabled)
+To find it in the admin panel, open **More features bundled here... → Upload** (upload server only, while `/upload` is enabled).
 
 ## Fields
 

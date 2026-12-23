@@ -4,10 +4,7 @@ Sets the emoji shown next to contribution scores in `/contribs` leaderboards.
 The emoji is only visual: the scores themselves come from the wiki's
 ContributionScores extension.
 
-## Where to find it
-
-**More features bundled here... → Contribs** (while the contribution score
-feature is enabled)
+To find it in the admin panel, open **More features bundled here... → Contribs** (while the contribution score feature is enabled).
 
 ## Fields
 

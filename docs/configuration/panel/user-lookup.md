@@ -5,9 +5,7 @@ groups from the server's default wiki and lists them as checkboxes; unchecked
 groups are hidden. Excluding implicit groups hides groups the wiki considers
 implicit, such as automatically granted ones.
 
-## Where to find it
-
-**Miscellaneous bot settings... → User lookup**
+To find it in the admin panel, open **Miscellaneous bot settings... → User lookup**.
 
 ## Fields
 

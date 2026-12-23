@@ -5,9 +5,7 @@ four parts: the default wiki select, the wiki map, the wiki catalogue as JSON,
 and a removal field. All four are validated together, so an error in any field
 leaves the saved configuration untouched.
 
-## Where to find it
-
-**Wiki configuration** in `/panel`.
+To find it in the admin panel, open **Wiki configuration**.
 
 ## Default wiki
 

@@ -5,10 +5,7 @@ utility row under the panel holds three actions: **Export config** produces a
 self-contained code, **Import config** applies one, and **Reset to config.js**
 deletes everything saved and falls back to the deployment defaults.
 
-## Where to find it
-
-The utility row under the panel: **Export config**, **Import config** and
-**Reset to config.js**.
+To find it in the admin panel, use the utility row under the panel: **Export config**, **Import config** and **Reset to config.js**.
 
 ## Export config
 

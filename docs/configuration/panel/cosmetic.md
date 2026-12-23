@@ -4,10 +4,7 @@ Chooses which wiki `/cosmetic` reads outfit names from. When someone looks up an
 outfit, 4wiki searches that wiki's pages, so the wiki must already be enabled
 for the server.
 
-## Where to find it
-
-**More features bundled here... → Cosmetic** (cosmetic server only, while
-`/cosmetic` is enabled)
+To find it in the admin panel, open **More features bundled here... → Cosmetic** (cosmetic server only, while `/cosmetic` is enabled).
 
 ## Fields
 

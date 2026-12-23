@@ -4,9 +4,7 @@ Controls who may use interwiki links such as `[[mh:meta:Main Page]]` or
 `[[wikipedia:Chicken]]`. Only members with one of the selected roles can use
 them. With no roles selected, everyone can.
 
-## Where to find it
-
-**Miscellaneous bot settings... → Permissions**
+To find it in the admin panel, open **Miscellaneous bot settings... → Permissions**.
 
 ## Fields
 

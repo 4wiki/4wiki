@@ -5,10 +5,7 @@ Named aliases for Roblox games. When someone uses `/game doors` or
 place ID or link. A saved list replaces the `config.js` defaults for this
 server.
 
-## Where to find it
-
-**More features bundled here... → Game shortcuts** (shown while
-**Roblox games** is enabled)
+To find it in the admin panel, open **More features bundled here... → Game shortcuts** (shown while **Roblox games** is enabled).
 
 ## Fields
 
