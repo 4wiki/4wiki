@@ -3,7 +3,7 @@
 const { getModalCommands, getAvailableFeatures, hasAdminAccess, firstUploadedFile, getEventChannelDistribution, getExportableSections, exportGroupId, formatWikiKeyList, normalizeEmojiId, getOwnedTrackerDistribution, mergeAspectChannels, trackerUniversesEdited, eventChannelsUnchanged, applyTrackerAspect, resolveDeletionChannelSelection, isHttpUrl, PLACEHOLDER_WIKI_MAP, PLACEHOLDER_DISTRIBUTION, MAX_TIMER_MS, MAX_INTERVAL_MINUTES, MAX_DATE_MS, EXPORT_SECTIONS, userGroupSnapshots, SPEEDRUN_GAMES } = require("./shared.js");
 const { buildExportView, refreshPanel } = require("./render.js");
 const { MODAL_PREFIX, RESET_ID, issuedModals } = require("./ids.js");
-const { ADD_WIKI_TEMPLATE, ADD_WIKI_PREFILL, parseKeyValueLayout, formatWikiMap, formatWikiCatalogue, parseJsonFragment, parseGameShortcuts, parseWikiMap, getTrackerDisplayDistribution, trackerUnionEntries, parseTrackerEntries } = require("./parsers.js");
+const { ADD_WIKI_TEMPLATE, ADD_WIKI_PREFILL, parseKeyValueLayout, formatWikiMap, formatWikiCatalogue, parseJsonFragment, resolveWikiUrls, parseGameShortcuts, parseWikiMap, getTrackerDisplayDistribution, trackerUnionEntries, parseTrackerEntries } = require("./parsers.js");
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, PermissionFlagsBits, TextDisplayBuilder } = require("discord.js");
 
 const { setServerOverrides, getServerFeature, getDefaultWikiKey, getServerProfile, getServerWikis, resolveWikiKey, getServerWikiMap, getWatcherChannel, getTrackerConfig, getEventTrackerConfig, normalizeCategoryTitle, getUserLookupConfig, getGameShortcuts, removeWiki, getRemovedWikiKeys, setWikiMap, getServerConfig, getSavedConfig, isServerConfigured, applyServerProfile } = require("../../functions/serverConfig.js");
@@ -252,7 +252,7 @@ async function applyNewWikis(guildId, raw, setDefault, { dryRun = false } = {}) 
     // field length; an unchanged (possibly truncated) value must not be parsed.
     if (raw.trim() === formatWikiCatalogue(guildId).slice(0, 4000).trim()) return {};
 
-    const parsedResult = parseJsonFragment(raw);
+    const parsedResult = parseJsonFragment(raw, { restoreSchemes: false });
     if (parsedResult.error) {
         // give the submitted text back so it isn't lost.
         const preview = raw.length > 1200 ? `${raw.slice(0, 1200)}...` : raw;
@@ -327,7 +327,11 @@ async function applyNewWikis(guildId, raw, setDefault, { dryRun = false } = {}) 
         preparedNames.add(name.toLowerCase());
 
         const existing = catalogue[targetKey];
-        const baseUrl = String(wiki.baseUrl || existing?.baseUrl || "").trim().replace(/\/+$/, "");
+        // the scheme is optional in the field: it keeps the existing wiki's
+        // scheme (http stays http) and defaults to https for new wikis.
+        const resolvedUrls = resolveWikiUrls(wiki, existing);
+        const { baseUrl } = resolvedUrls;
+        let { apiEndpoint, articlePath } = resolvedUrls;
         if (!isHttpUrl(baseUrl)) {
             return { error: `\`${name}\`: baseUrl must be an http(s) URL.` };
         }
@@ -354,11 +358,8 @@ async function applyNewWikis(guildId, raw, setDefault, { dryRun = false } = {}) 
         const emojiInput = wiki.emoji !== undefined && wiki.emoji !== null ? String(wiki.emoji).trim() : "";
         const emoji = emojiInput || existing?.emoji || "";
 
-        // apiEndpoint and articlePath default to the existing values only while
-        // the base URL is unchanged; otherwise they would point at the old host.
-        const baseChanged = !existing || existing.baseUrl !== baseUrl;
-        let apiEndpoint = String(wiki.apiEndpoint || (!baseChanged ? existing?.apiEndpoint : "") || "").trim();
-        let articlePath = String(wiki.articlePath || (!baseChanged ? existing?.articlePath : "") || "").trim();
+        // apiEndpoint and articlePath were resolved with the base URL above:
+        // they keep the existing values while it is unchanged.
         if (!apiEndpoint || !articlePath) {
             const discovered = await discoverWikiEndpoints(baseUrl);
             if (!discovered) {
