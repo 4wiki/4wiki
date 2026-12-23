@@ -1,0 +1,58 @@
+# Export, import and reset
+
+The utility row under the panel holds these three actions.
+
+## Export config
+
+**Export config** opens a list of sections that have saved settings. Only the
+checked sections are included.
+
+| Section | Includes |
+| --- | --- |
+| Wikis | Enabled wikis, default wiki, wiki map |
+| Custom wikis | Custom wiki presets added or removed with `/admin` |
+| Commands | Per-command toggles |
+| Features | Background feature toggles |
+| Game shortcuts | Named shortcuts for `/game` |
+| Speedrun | Games and button emoji |
+| Profile & permissions | Nickname, bio, images, user lookup, interwiki access |
+| Upload | Upload limits and expiry |
+| Tracker | Visit/update/event tracker settings and ping roles |
+| Watchers | Deletion, talk page and Twitter settings |
+| Cosmetic & contribs | Cosmetic wiki and contribs emoji |
+| Appearance | Accent color |
+
+The result looks like:
+
+```text
+WGC1.eyJ2IjoyLCJjIjp7fX0.0f3a9c…
+```
+
+The code is a self-contained snapshot (`WGC1.` + compressed data + checksum),
+so it does not change when the server's settings change later. It can be shared
+between servers and deployments.
+
+## Import config
+
+**Import config** opens a single field:
+
+| Field | What to put in it |
+| --- | --- |
+| **Configuration code** | A complete `WGC1.…` code. |
+
+The import is sanitized to known settings with valid types; unknown keys are
+dropped. A damaged, incomplete or unsupported code is rejected and nothing is
+saved. Imported command settings are re-registered immediately.
+
+## Reset to config.js
+
+The red **Reset to config.js** button asks for confirmation first. Confirming:
+
+- deletes every saved setting for this server,
+- re-registers the commands from the `config.js` defaults,
+- re-applies the default profile.
+
+This cannot be undone from the panel. Export the configuration first if you may
+want it back.
+
+[Back to More settings](more-settings.md)
