@@ -24,7 +24,7 @@ joins a server.
 | `/upload` | Registered only in `UPLOAD.guildId`. |
 
 `/panel` and `/setup` open the server panel described in
-[Server panel](../server-panel/README.md).
+[Server panel overview](../configuration/server-panel-overview/README.md).
 
 ## Background features
 

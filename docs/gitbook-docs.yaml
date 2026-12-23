@@ -23,12 +23,6 @@ site:
           content:
             directory: ./configuration
             language: en
-        - type: space
-          key: space-server-panel
-          title: Server panel
-          path: server-panel
-          content:
-            directory: ./server-panel
     - type: section
       key: section-reference
       title: Reference

@@ -39,4 +39,4 @@ merged in this order, highest first:
 
 See [Wikis and shortcuts](wikis-and-shortcuts.md) for wiki-specific behaviour.
 Most of these values can also be changed from the
-[Server panel](../server-panel/README.md).
+[Server panel overview](server-panel-overview/README.md).

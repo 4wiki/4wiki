@@ -20,4 +20,4 @@ whole documentation site, see the [Introduction](README.md).
 
 - [Configuration](../configuration/README.md) for `config.js` and `.env`
   settings.
-- [Server panel](../server-panel/README.md) to set the bot up per server.
+- [Server panel overview](../configuration/server-panel-overview/README.md) to set the bot up per server.

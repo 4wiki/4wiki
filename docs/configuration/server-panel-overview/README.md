@@ -1,4 +1,4 @@
-# Server panel
+# Server panel overview
 
 `/panel` (also available as `/setup`) is where a server configures the bot. It
 opens an ephemeral panel with a button or select for every setting, and each

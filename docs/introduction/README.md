@@ -139,7 +139,7 @@ npm start
 
 Invite the bot and run `/panel` in your server. A newly added server only has `/panel` until its first setting is saved - pick a wiki and enable what you need there.
 
-<a href="https://app.gitbook.com/o/uptz8xxfvpb01HgqUtHb/s/MAAOGBPl1qQPihUBmz4C/" class="button primary">Server panel</a>
+<a href="../configuration/server-panel-overview/README.md" class="button primary">Server panel</a>
 {% endstep %}
 {% endstepper %}
 {% endcolumn %}
@@ -154,7 +154,7 @@ Invite the bot and run `/panel` in your server. A newly added server only has `/
 | [Getting started](getting-started.md)                                                              | Requirements, installation and the first run.                                                |
 | [Configuration](https://app.gitbook.com/o/uptz8xxfvpb01HgqUtHb/s/JboUJLZMscwiD0NxIMYq/)         | `config.js`, `.env`, per-server precedence and the main settings.                            |
 | [Wikis and shortcuts](https://app.gitbook.com/s/JboUJLZMscwiD0NxIMYq/wikis-and-shortcuts)       | Wikilinks, interwiki links, choosing a wiki and game shortcuts.                              |
-| [Server panel](https://app.gitbook.com/o/uptz8xxfvpb01HgqUtHb/s/MAAOGBPl1qQPihUBmz4C/)          | `/panel`: profile, commands, features, watchers, trackers, backups and config import/export. |
+| [Server panel](../configuration/server-panel-overview/README.md)          | `/panel`: profile, commands, features, watchers, trackers, backups and config import/export. |
 | [Commands and features](https://app.gitbook.com/o/uptz8xxfvpb01HgqUtHb/s/GWiLHorIsQyp6O1VXTqr/) | Slash commands, background features and inline syntax.                                       |
 | [Deployment](https://app.gitbook.com/o/uptz8xxfvpb01HgqUtHb/s/g6grkiicm3MJLYMeLmbk/)            | Web server, runtime data and server-exclusive features.                                      |
 | [Development](https://app.gitbook.com/o/uptz8xxfvpb01HgqUtHb/s/6DJMPDMzofjrhYtIsNUL/)           | Code layout, running the bot locally, tests and style.                                       |
@@ -163,11 +163,11 @@ Invite the bot and run `/panel` in your server. A newly added server only has `/
 {% column width="50%" valign="middle" %}
 ## Common tasks
 
-* **Set up a new server** - open the [Server panel](https://app.gitbook.com/o/uptz8xxfvpb01HgqUtHb/s/MAAOGBPl1qQPihUBmz4C/) and save a default wiki first.
+* **Set up a new server** - open the [Server panel](../configuration/server-panel-overview/README.md) and save a default wiki first.
 * **Add or change a wiki** - see [Wikis and shortcuts](https://app.gitbook.com/s/JboUJLZMscwiD0NxIMYq/wikis-and-shortcuts).
 * **Send audio as a voice message** - see [Commands and features](https://app.gitbook.com/o/uptz8xxfvpb01HgqUtHb/s/GWiLHorIsQyp6O1VXTqr/).
 * **Run the bot yourself** - start at [Installation](installation.md).
-* **Change tracker or watcher behaviour** - see [Server panel](https://app.gitbook.com/o/uptz8xxfvpb01HgqUtHb/s/MAAOGBPl1qQPihUBmz4C/) and [Deployment](https://app.gitbook.com/o/uptz8xxfvpb01HgqUtHb/s/g6grkiicm3MJLYMeLmbk/).
+* **Change tracker or watcher behaviour** - see [Server panel](../configuration/server-panel-overview/README.md) and [Deployment](https://app.gitbook.com/o/uptz8xxfvpb01HgqUtHb/s/g6grkiicm3MJLYMeLmbk/).
 
 ## About the project
 
