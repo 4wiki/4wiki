@@ -1,6 +1,6 @@
 const fs = require("fs");
 const path = require("path");
-const { AttachmentBuilder, ChannelSelectMenuBuilder, GuildScheduledEventEntityType, GuildScheduledEventPrivacyLevel, GuildScheduledEventStatus, LabelBuilder, MessageFlags, PermissionFlagsBits, RadioGroupBuilder, RadioGroupOptionBuilder, RoleSelectMenuBuilder, TextDisplayBuilder, TextInputStyle } = require("discord.js");
+const { AttachmentBuilder, ChannelSelectMenuBuilder, GuildScheduledEventEntityType, GuildScheduledEventPrivacyLevel, GuildScheduledEventStatus, LabelBuilder, MediaGalleryBuilder, MediaGalleryItemBuilder, MessageFlags, PermissionFlagsBits, RadioGroupBuilder, RadioGroupOptionBuilder, RoleSelectMenuBuilder, TextDisplayBuilder, TextInputStyle } = require("discord.js");
 const { COMMANDS, UPLOAD } = require("../config.js");
 const { getServerFeature, getTrackerRoleId, getEventTrackerConfig, getTrackerConfig, getConfiguredGuildIds, getTrackerRoutes, getEventTrackerRoutes, getServerConfig } = require("./serverConfig.js");
 const { newContainer } = require("./container.js");
@@ -314,12 +314,7 @@ function queueAnnouncement(record, destinationId, entry) {
 }
 
 async function sendPendingAnnouncement(destination, entry) {
-    let image = entry.mediaId ? await getEventImage(entry.mediaId) : null;
-    // many events have no custom thumbnail: fall back to the game icon.
-    if (!image?.buffer) {
-        const icon = await getUniverseIconImage(entry.universeId);
-        if (icon?.buffer) image = icon;
-    }
+    const image = await getEventImageWithFallback(entry.mediaId, entry.universeId);
     const files = image?.buffer
         ? [new AttachmentBuilder(image.buffer, { name: image.name })]
         : [];
@@ -511,6 +506,25 @@ async function getUniverseIconImage(universeId) {
     }
 }
 
+// the image shown for an event: its own thumbnail, or the game icon when the
+// event has none. shared by the announcement gallery and the Discord event cover.
+async function getEventImageWithFallback(mediaId, universeId) {
+    let image = mediaId ? await getEventImage(mediaId) : null;
+    if (!image?.buffer) {
+        const icon = await getUniverseIconImage(universeId);
+        if (icon?.buffer) image = icon;
+    }
+    return image;
+}
+
+// discord scheduled events take their cover as a base64 data uri; the content
+// type is set from the file name so png and jpeg uploads are both accepted.
+function imageDataUri(image) {
+    if (!image?.buffer) return null;
+    const mime = /\.jpe?g$/i.test(image.name || "") ? "image/jpeg" : "image/png";
+    return `data:${mime};base64,${image.buffer.toString("base64")}`;
+}
+
 function toUnixSeconds(value) {
     const ms = new Date(value).getTime();
     return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
@@ -527,6 +541,14 @@ function getEventTime(event) {
         startUtc: event.eventTime?.startUtc || event.startTime || null,
         endUtc: event.eventTime?.endUtc || event.endTime || null
     };
+}
+
+// the event's own thumbnail, when it has one.
+function getEventMediaId(event) {
+    const mediaId = Array.isArray(event.thumbnails)
+        ? (event.thumbnails.find(media => media.rank === 0) || event.thumbnails[0])?.mediaId
+        : event.thumbnails?.mediaId;
+    return mediaId || null;
 }
 
 function escapeMarkdown(value) {
@@ -560,7 +582,7 @@ function isEventLive(startUtc, endUtc, now) {
     return Number.isFinite(start) && start <= now && (!Number.isFinite(end) || end > now);
 }
 
-function getScheduledEventOptions(event) {
+function getScheduledEventOptions(event, image = null) {
     const { startUtc, endUtc } = getEventTime(event);
     const start = new Date(startUtc);
     // external events require an end time; fall back to a two-hour event.
@@ -570,7 +592,7 @@ function getScheduledEventOptions(event) {
         ? requestedEnd
         : fallbackEnd;
 
-    return {
+    const options = {
         name: truncate(event.title || event.displayTitle || "Roblox event", 100),
         scheduledStartTime: start,
         scheduledEndTime: end,
@@ -585,6 +607,10 @@ function getScheduledEventOptions(event) {
         ),
         reason: `Roblox event ${event.id}`
     };
+    // the cover is the same image the announcement gallery shows.
+    const cover = imageDataUri(image);
+    if (cover) options.image = cover;
+    return options;
 }
 
 // only upcoming or still-running roblox events can have a discord scheduled
@@ -622,11 +648,26 @@ function getGuildEventMap(record, guildId) {
     return record.discordEvents[guildId];
 }
 
+// mapping values remember the scheduled event id and the source image last
+// applied to its cover; older state files stored just the id string.
+function readEventMapping(mapping, eventId) {
+    const value = mapping[eventId];
+    if (typeof value === "string") return { id: value, image: null };
+    if (value && typeof value === "object" && typeof value.id === "string") {
+        return { id: value.id, image: value.image || null };
+    }
+    return null;
+}
+
+function writeEventMapping(mapping, eventId, id, image = null) {
+    mapping[eventId] = { id, image: image || null };
+}
+
 // runs on every poll, including the first one. a discord event is matched by
 // its persisted id first and by its roblox event link second, so a lost state
 // file or a reschedule can never produce a duplicate. only mismatched details
-// are edited; unchanged events are left alone.
-async function reconcileDiscordEvents(guild, events, mapping) {
+// (or a changed cover image) are edited; unchanged events are left alone.
+async function reconcileDiscordEvents(guild, events, mapping, universeId) {
     let existing;
     try {
         existing = await fetchScheduledEventsCached(guild);
@@ -648,10 +689,13 @@ async function reconcileDiscordEvents(guild, events, mapping) {
     for (const event of events) {
         if (!needsScheduledEvent(event, now, guildConfig)) continue;
 
-        const options = getScheduledEventOptions(event);
+        // the cover is the same image the announcement gallery shows.
+        const image = await getEventImageWithFallback(getEventMediaId(event), universeId);
+        const imageKey = image?.buffer ? image.url : null;
+        const options = getScheduledEventOptions(event, image);
         const location = options.entityMetadata.location;
-        const mapped = byId.get(mapping[event.id]);
-        const discordEvent = mapped || byLocation.get(location);
+        const mapped = readEventMapping(mapping, event.id);
+        const discordEvent = (mapped && byId.get(mapped.id)) || byLocation.get(location);
 
         if (!discordEvent) {
             // can't recreate an event whose start time has already passed.
@@ -665,9 +709,12 @@ async function reconcileDiscordEvents(guild, events, mapping) {
                     const loc = ev.entityMetadata?.location;
                     if (loc) byLocation.set(loc, ev);
                 }
-                const existingFresh = fresh.get(mapping[event.id]) || [...fresh.values()].find(e => e.entityMetadata?.location === location);
+                const existingFresh = (mapped && fresh.get(mapped.id)) ||
+                    [...fresh.values()].find(e => e.entityMetadata?.location === location);
                 if (existingFresh) {
-                    if (mapping[event.id] !== existingFresh.id) mapping[event.id] = existingFresh.id;
+                    if (!mapped || mapped.id !== existingFresh.id) {
+                        writeEventMapping(mapping, event.id, existingFresh.id, mapped?.image || null);
+                    }
                     continue;
                 }
             } catch (error) {
@@ -675,7 +722,7 @@ async function reconcileDiscordEvents(guild, events, mapping) {
             }
             try {
                 const created = await guild.scheduledEvents.create(options);
-                mapping[event.id] = created.id;
+                writeEventMapping(mapping, event.id, created.id, imageKey);
                 byId.set(created.id, created);
                 byLocation.set(location, created);
                 // keep the cached collection in sync so the next check reuses it.
@@ -688,7 +735,10 @@ async function reconcileDiscordEvents(guild, events, mapping) {
         }
 
         // adopt an existing event when the state file lost its mapping.
-        if (mapping[event.id] !== discordEvent.id) mapping[event.id] = discordEvent.id;
+        const current = readEventMapping(mapping, event.id);
+        if (!current || current.id !== discordEvent.id) {
+            writeEventMapping(mapping, event.id, discordEvent.id, current?.image || null);
+        }
         // discord won't let us edit events that already started or ended, with
         // one exception: an active event whose roblox time moved into the
         // future can have its scheduled time corrected.
@@ -696,9 +746,12 @@ async function reconcileDiscordEvents(guild, events, mapping) {
             const movedToFuture = options.scheduledStartTime.getTime() > Date.now();
             if (discordEvent.status !== GuildScheduledEventStatus.Active || !movedToFuture) continue;
         }
-        if (!scheduledEventNeedsUpdate(discordEvent, options)) continue;
+        const mappedImage = readEventMapping(mapping, event.id)?.image || null;
+        const imageNeedsUpdate = imageKey !== null && mappedImage !== imageKey;
+        if (!scheduledEventNeedsUpdate(discordEvent, options) && !imageNeedsUpdate) continue;
         try {
             await guild.scheduledEvents.edit(discordEvent.id, options);
+            if (imageKey) writeEventMapping(mapping, event.id, discordEvent.id, imageKey);
             scheduledEventsCache.delete(guild.id);
             byId.set(discordEvent.id, {
                 ...discordEvent,
@@ -743,21 +796,18 @@ function buildEventComponents(event, status, imageUrl, pingRoleId, guildId = nul
     const content = truncate(lines.join("\n"), Math.max(1, 3950 - statusLine.length));
 
     const components = [new TextDisplayBuilder().setContent(statusLine)];
+    const container = newContainer(guildId)
+        .addTextDisplayComponents((textDisplay) => textDisplay.setContent(content));
     if (imageUrl) {
-        components.push(newContainer(guildId)
-            .addSectionComponents((section) => section
-                .addTextDisplayComponents((textDisplay) => textDisplay.setContent(content))
-                .setThumbnailAccessory((thumbnail) => thumbnail
+        container.addMediaGalleryComponents(
+            new MediaGalleryBuilder().addItems(
+                new MediaGalleryItemBuilder()
                     .setURL(imageUrl)
-                    .setDescription(`${title} event thumbnail`)
-                )
+                    .setDescription(truncate(`${title} event image`, 1024))
             )
         );
-    } else {
-        components.push(newContainer(guildId)
-            .addTextDisplayComponents((textDisplay) => textDisplay.setContent(content))
-        );
     }
+    components.push(container);
 
     return components;
 }
@@ -837,21 +887,19 @@ async function checkEventTracker(client, game, extraGames = []) {
         const now = Date.now();
         for (const event of events) {
             const { startUtc, endUtc } = getEventTime(event);
-            const mediaId = Array.isArray(event.thumbnails)
-                ? (event.thumbnails.find(media => media.rank === 0) || event.thumbnails[0])?.mediaId
-                : event.thumbnails?.mediaId;
+            const mediaId = getEventMediaId(event);
             const isLive = isEventLive(startUtc, endUtc, now);
-
-            snapshot[event.id] = {
+            const current = {
                 startUtc,
                 endUtc,
                 title: event.title || event.displayTitle || "",
                 subtitle: event.subtitle || event.displaySubtitle || "",
                 description: event.description || event.displayDescription || "",
                 category: getEventCategory(event),
-                mediaId: mediaId || null,
+                mediaId,
                 startedAnnounced: isLive
             };
+            snapshot[event.id] = current;
 
             // first look at a universe (or a fresh state file) is a baseline:
             // historical events are recorded silently, not announced.
@@ -859,13 +907,22 @@ async function checkEventTracker(client, game, extraGames = []) {
 
             const previous = previousEvents[event.id];
             const justStarted = Boolean(previous) && !previous.startedAnnounced && isLive;
-            const datesChanged = Boolean(previous) &&
-                (previous.startUtc !== startUtc || previous.endUtc !== endUtc);
+            // anything visible on the card changing counts as an update: name,
+            // description or details, image, category, or the dates.
+            const changed = Boolean(previous) && (
+                previous.startUtc !== current.startUtc ||
+                previous.endUtc !== current.endUtc ||
+                previous.title !== current.title ||
+                previous.subtitle !== current.subtitle ||
+                previous.description !== current.description ||
+                previous.category !== current.category ||
+                (previous.mediaId || null) !== current.mediaId
+            );
             const status = !previous
                 ? "New event"
                 : justStarted
                     ? "Event started"
-                    : datesChanged
+                    : changed
                         ? "Event updated"
                         : null;
             if (!status) continue;
@@ -884,7 +941,7 @@ async function checkEventTracker(client, game, extraGames = []) {
             const vis = normalizeVisibility(guildConfig.visibility);
             const visibleSet = visibilityEvents.get(vis);
             const guildEvents = visibleSet ? events.filter(e => visibleSet.has(e.id)) : events;
-            await reconcileDiscordEvents(guild, guildEvents, getGuildEventMap(record, guild.id));
+            await reconcileDiscordEvents(guild, guildEvents, getGuildEventMap(record, guild.id), universeId);
         }
 
         // queue each announcement per destination using that destination's own
