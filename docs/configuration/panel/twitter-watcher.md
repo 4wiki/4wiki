@@ -1,0 +1,23 @@
+# Twitter watcher
+
+Relays posts from the listed Twitter/X accounts into Discord channels, with
+optional keyword filters and skips for retweets, replies and quotes.
+
+To find it in the admin panel, open **More features bundled here... → Twitter watcher**.
+
+Enable **Twitter watcher** in `/panel` → **Customise features** (or
+`FEATURES.twitterWatch = true` in `config.js`). There is no slash command; the
+watcher posts on its own.
+
+## Fields
+
+| Field | What to put in it |
+| --- | --- |
+| **Target Discord channels** | Up to 25 text, announcement or thread channels. |
+| **Twitter/X handles** | Comma-separated names, with or without `@`. Example: `doorswiki, lsplash` |
+| **Check interval (minutes)** | Positive number, at most 35791. |
+| **Keyword blacklist** | Comma-separated words, or `re:pattern` regular expressions (case-insensitive). Optional. |
+| **Skip post types** | Check retweets, replies and/or quotes to leave them out. |
+
+An invalid regular expression is rejected before saving. Deployment defaults
+can come from the `TWITTER_WATCH_*` variables in `.env`.

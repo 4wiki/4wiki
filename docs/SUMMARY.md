@@ -19,7 +19,12 @@
 
 ## Utilities
 
-* [Trackers and watchers](configuration/panel/trackers-and-watchers.md)
+* [Visit tracker](configuration/panel/visit-tracker.md)
+* [Update tracker](configuration/panel/update-tracker.md)
+* [Event tracker](configuration/panel/event-tracker.md)
+* [Talk watcher](configuration/panel/talk-watcher.md)
+* [Deletion watcher](configuration/panel/deletion-watcher.md)
+* [Twitter watcher](configuration/panel/twitter-watcher.md)
 * [Game shortcuts](configuration/panel/game-shortcuts.md)
 * [Upload](configuration/panel/upload.md)
 * [Contribs](configuration/panel/contribs.md)
