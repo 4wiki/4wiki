@@ -31,7 +31,7 @@ layout:
 
 <button type="button" class="button secondary" data-action="ask" data-query="How do I get started with 4wiki?" data-icon="rocket-launch">Get started</button><button type="button" class="button secondary" data-action="ask" data-query="How do I configure 4wiki?" data-icon="gear">Configure</button><button type="button" class="button secondary" data-action="ask" data-query="What commands does 4wiki have?" data-icon="terminal">Commands</button><button type="button" class="button secondary" data-action="ask" data-query="How do I contribute to 4wiki?" data-icon="code-pull-request">Contribute</button>
 
-<table data-view="cards"><thead><tr><th></th><th></th><th></th><th data-hidden data-card-target data-type="content-ref"></th></tr></thead><tbody><tr><td><h4><i class="fa-book" style="color:$primary;">:book:</i></h4></td><td><strong>Guide</strong></td><td>Install the bot, configure it, and learn the server panel.</td><td><a href="deployment/README.md">Deployment</a></td></tr><tr><td><h4><i class="fa-terminal" style="color:$primary;">:terminal:</i></h4></td><td><strong>Reference</strong></td><td>Slash commands, background features and deployment notes.</td><td><a href="https://app.gitbook.com/o/uptz8xxfvpb01HgqUtHb/s/GWiLHorIsQyp6O1VXTqr/">Commands and features</a></td></tr><tr><td><h4><i class="fa-code" style="color:$primary;">:code:</i></h4></td><td><strong>Contributing</strong></td><td>Code layout, running the bot locally, tests and style.</td><td><a href="https://app.gitbook.com/o/uptz8xxfvpb01HgqUtHb/s/6DJMPDMzofjrhYtIsNUL/">Development</a></td></tr></tbody></table>
+<table data-view="cards"><thead><tr><th></th><th></th><th></th><th data-hidden data-card-target data-type="content-ref"></th></tr></thead><tbody><tr><td><h4><i class="fa-book" style="color:$primary;">:book:</i></h4></td><td><strong>Guide</strong></td><td>Install the bot, configure it, and learn the server panel.</td><td><a href="deployment/README.md">Deployment</a></td></tr><tr><td><h4><i class="fa-terminal" style="color:$primary;">:terminal:</i></h4></td><td><strong>Reference</strong></td><td>Slash commands, background features and deployment notes.</td><td><a href="configuration/commands-and-features.md">Commands and features</a></td></tr><tr><td><h4><i class="fa-code" style="color:$primary;">:code:</i></h4></td><td><strong>Contributing</strong></td><td>Code layout, running the bot locally, tests and style.</td><td><a href="https://app.gitbook.com/o/uptz8xxfvpb01HgqUtHb/s/6DJMPDMzofjrhYtIsNUL/">Development</a></td></tr></tbody></table>
 
 ## New here?
 
@@ -47,7 +47,7 @@ Tell the assistant what your community covers and it points you at the right set
 
 With 4wiki running, use the Guide for setup and the Reference for commands.
 
-<a href="deployment/README.md" class="button primary" data-icon="book-open">Guide</a> <a href="https://app.gitbook.com/o/uptz8xxfvpb01HgqUtHb/s/GWiLHorIsQyp6O1VXTqr/" class="button secondary" data-icon="terminal">Reference</a>
+<a href="deployment/README.md" class="button primary" data-icon="book-open">Guide</a> <a href="configuration/commands-and-features.md" class="button secondary" data-icon="terminal">Reference</a>
 
 
 ***

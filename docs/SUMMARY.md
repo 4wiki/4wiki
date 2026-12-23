@@ -20,10 +20,7 @@
   * [User lookup](configuration/panel/user-lookup.md)
   * [Appearance](configuration/panel/appearance.md)
   * [Export, import and reset](configuration/panel/config-transfer.md)
-
-## Commands and features
-
-* [Commands and features](commands/README.md)
+* [Commands and features](configuration/commands-and-features.md)
 
 ## Deployment
 
