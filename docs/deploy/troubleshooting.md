@@ -5,27 +5,12 @@ means. It sits in the docs under **Deployment**, next to the runtime notes.
 
 ## Common problems
 
-### The bot does not answer slash commands
-
-Check that the bot is online and was invited with the `applications.commands`
-scope.
-
-A newly added server only has `/panel` until its first setting is saved.
-
-### Embeds show an error instead of the wiki page
-
-Check the wiki name or shortcut, and make sure the page exists on that wiki.
-
-Use `/panel` to review the wikis saved for the server.
-
-### Audio is not sent as a voice message
-
-Install FFmpeg and ffprobe, or point `FFMPEG_PATH` / `FFPROBE_PATH` at them.
-
-### `npm start` fails on startup
-
-Check that `.env` has a valid `DISCORD_TOKEN`, and that Node.js 22.13.0 or
-newer is installed.
+| Problem | What to check |
+| --- | --- |
+| The bot does not answer slash commands | Check that the bot is online and was invited with the `applications.commands` scope. A newly added server only has `/panel` until its first setting is saved. |
+| Embeds show an error instead of the wiki page | Check the wiki name or shortcut, and make sure the page exists on that wiki. Use `/panel` to review the wikis saved for the server. |
+| Audio is not sent as a voice message | Install FFmpeg and ffprobe, or point `FFMPEG_PATH` / `FFPROBE_PATH` at them. |
+| `npm start` fails on startup | Check that `.env` has a valid `DISCORD_TOKEN`, and that Node.js 22.13.0 or newer is installed. |
 
 ## Panel errors
 
