@@ -1,6 +1,13 @@
 # Table of contents
 
-* [4wiki documentation](README.md)
+* [Landing](README.md)
+
+## Group 1
+
+* [Page 1](group-1/page-1.md)
+
+***
+
 * [Getting started](introduction/getting-started.md)
 * [Installation](introduction/installation.md)
 * [Configuration](configuration/README.md)
