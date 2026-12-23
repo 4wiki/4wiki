@@ -34,14 +34,14 @@ server can override them with `/panel`.
 | [`inlineText`](wikis.md) | on | Parses inline wiki syntax in messages. |
 | `voiceMessages` | on | Sends audio files as Discord voice messages. |
 | [`robloxGame`](panel/game-shortcuts.md) | off | Enables `/game` and `[[game:...]]`. |
-| [`visitTracker`](panel/visit-tracker.md) | off | Roblox visit/update tracking. |
-| [`eventTracker`](panel/event-tracker.md) | off | Roblox experience events. |
-| [`discordEvents`](panel/event-tracker.md#creating-discord-events) | off | Discord scheduled events. |
-| [`deletionWatch`](panel/deletion-watcher.md) | off | Deletion-candidate watcher. |
-| [`talkWatch`](panel/talk-watcher.md) | off | Talk-page watcher. |
+| [`visitTracker`](panel/trackers-and-watchers/visit-tracker.md) | off | Roblox visit/update tracking. |
+| [`eventTracker`](panel/trackers-and-watchers/event-tracker.md) | off | Roblox experience events. |
+| [`discordEvents`](panel/trackers-and-watchers/event-tracker.md#creating-discord-events) | off | Discord scheduled events. |
+| [`deletionWatch`](panel/trackers-and-watchers/deletion-watcher.md) | off | Deletion-candidate watcher. |
+| [`talkWatch`](panel/trackers-and-watchers/talk-watcher.md) | off | Talk-page watcher. |
 | [`uploads`](panel/upload.md) | off | Wiki file uploads. |
 | [`contributionScores`](panel/contribs.md) | off | Contribution score leaderboard. |
-| [`twitterWatch`](panel/twitter-watcher.md) | off | Twitter/X watcher. |
+| [`twitterWatch`](panel/trackers-and-watchers/twitter-watcher.md) | off | Twitter/X watcher. |
 
 ## Inline syntax
 

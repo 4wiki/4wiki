@@ -119,12 +119,12 @@ Open the feature editors from **More features bundled here...**, and the configu
 
 | Page | Entry | Covers |
 | --- | --- | --- |
-| [Visit tracker](visit-tracker.md) | Visit tracker | Roblox visit milestones per channel. |
-| [Update tracker](update-tracker.md) | Update tracker | Roblox update announcements. |
-| [Event tracker](event-tracker.md) | Event tracker | Roblox experience events and Discord events. |
-| [Talk watcher](talk-watcher.md) | Talk watcher | New talk-page topics. |
-| [Deletion watcher](deletion-watcher.md) | Deletion watcher | New deletion candidates. |
-| [Twitter watcher](twitter-watcher.md) | Twitter watcher | Twitter/X posts relayed to Discord. |
+| [Visit tracker](trackers-and-watchers/visit-tracker.md) | Visit tracker | Roblox visit milestones per channel. |
+| [Update tracker](trackers-and-watchers/update-tracker.md) | Update tracker | Roblox update announcements. |
+| [Event tracker](trackers-and-watchers/event-tracker.md) | Event tracker | Roblox experience events and Discord events. |
+| [Talk watcher](trackers-and-watchers/talk-watcher.md) | Talk watcher | New talk-page topics. |
+| [Deletion watcher](trackers-and-watchers/deletion-watcher.md) | Deletion watcher | New deletion candidates. |
+| [Twitter watcher](trackers-and-watchers/twitter-watcher.md) | Twitter watcher | Twitter/X posts relayed to Discord. |
 | [Game shortcuts](game-shortcuts.md) | Game shortcuts | Named shortcuts for `/game` and `[[game:...]]`. |
 | [Upload](upload.md) | Upload | Upload expiry, size limits and session reuse. |
 | [Contribs](contribs.md) | Contribs | Emoji used by the contribution score leaderboard. |
@@ -155,7 +155,7 @@ Open these from **Miscellaneous bot settings...**.
 ## Related pages
 
 - [Wiki configuration](wiki-configuration.md) - wikis, the wiki map and defaults.
-- [Visit tracker](visit-tracker.md), [Update tracker](update-tracker.md) and
-  [Event tracker](event-tracker.md) - Roblox trackers.
-- [Talk watcher](talk-watcher.md), [Deletion watcher](deletion-watcher.md) and
-  [Twitter watcher](twitter-watcher.md) - wiki and social watchers.
+- [Visit tracker](trackers-and-watchers/visit-tracker.md), [Update tracker](trackers-and-watchers/update-tracker.md) and
+  [Event tracker](trackers-and-watchers/event-tracker.md) - Roblox trackers.
+- [Talk watcher](trackers-and-watchers/talk-watcher.md), [Deletion watcher](trackers-and-watchers/deletion-watcher.md) and
+  [Twitter watcher](trackers-and-watchers/twitter-watcher.md) - wiki and social watchers.
