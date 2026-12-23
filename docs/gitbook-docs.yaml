@@ -1,0 +1,60 @@
+$schema: https://api.gitbook.com/gitbook-docs.yaml
+version: 1
+site:
+  title: WikiGuy
+  structure:
+    - type: section
+      key: section-guide
+      title: Guide
+      path: guide
+      default: true
+      children:
+        - type: space
+          key: space-getting-started
+          title: Getting started
+          path: getting-started
+          default: true
+          content:
+            directory: ./getting-started
+        - type: space
+          key: space-configuration
+          title: Configuration
+          path: configuration
+          content:
+            directory: ./configuration
+        - type: space
+          key: space-server-panel
+          title: Server panel
+          path: server-panel
+          content:
+            directory: ./server-panel
+    - type: section
+      key: section-reference
+      title: Reference
+      path: reference
+      children:
+        - type: space
+          key: space-commands
+          title: Commands and features
+          path: commands
+          default: true
+          content:
+            directory: ./commands
+        - type: space
+          key: space-deployment
+          title: Deployment
+          path: deployment
+          content:
+            directory: ./deployment
+    - type: section
+      key: section-contributing
+      title: Contributing
+      path: contributing
+      children:
+        - type: space
+          key: space-development
+          title: Development
+          path: development
+          default: true
+          content:
+            directory: ./development

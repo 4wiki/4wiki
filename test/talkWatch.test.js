@@ -1,0 +1,52 @@
+const assert = require("node:assert/strict");
+const test = require("node:test");
+
+const {
+    buildRecentChangesParams,
+    extractSectionWikitext,
+    isNewTopic,
+    parseSignatureTimestamp,
+    sectionNameFromSummary
+} = require("../functions/watchers/talkWatch.js");
+
+test("talk watcher recognizes new topics but gives reply tags precedence", () => {
+    const comment = "/* Tips &amp; tricks */ new section";
+    assert.equal(isNewTopic({ tags: ["discussiontools-newtopic"] }), true);
+    assert.equal(isNewTopic({ comment }), true);
+    assert.equal(isNewTopic({ comment, tags: ["discussiontools-newtopic", "discussiontools-reply"] }), false);
+    assert.equal(isNewTopic({ comment: "/* Tips */ fixed a typo" }), false);
+    assert.equal(sectionNameFromSummary({ comment }), "Tips & tricks");
+    assert.equal(sectionNameFromSummary({ comment: "/* Tips */ fixed a typo" }), null);
+});
+
+test("talk watcher scans forward from its checkpoint, including custom talk namespaces", () => {
+    const params = buildRecentChangesParams([1, 101], Date.parse("2026-11-20T01:13:00Z"));
+    assert.equal(params.get("rcnamespace"), "1|101");
+    assert.equal(params.get("rcstart"), "2026-11-20T01:13:00.000Z");
+    assert.equal(params.get("rcdir"), "newer");
+    assert.equal(params.has("rcend"), false);
+});
+
+test("topic extraction prefers exact headings and stops at the next peer heading", () => {
+    const wikitext = [
+        "== AB ==",
+        "Different topic",
+        "== A-B ==",
+        "Opening post",
+        "=== Details ===",
+        "Nested content",
+        "== Next topic ==",
+        "Unrelated post"
+    ].join("\r\n");
+
+    assert.equal(extractSectionWikitext(wikitext, "A-B"), "Opening post\n=== Details ===\nNested content");
+    assert.equal(extractSectionWikitext(wikitext, "Unknown topic"), null);
+});
+
+test("signature timestamps account for meridiem and time zones and fall back to the revision", () => {
+    const fallback = "2026-11-20T05:00:00Z";
+    assert.equal(parseSignatureTimestamp("1:13 PM, November 20, 2026 (UTC+02:30)", fallback),
+        Date.parse("2026-11-20T10:43:00Z") / 1000);
+    assert.equal(parseSignatureTimestamp("unrecognized signature", fallback), Date.parse(fallback) / 1000);
+    assert.equal(parseSignatureTimestamp("", "invalid revision"), null);
+});
