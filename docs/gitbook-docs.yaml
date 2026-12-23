@@ -22,6 +22,7 @@ site:
           path: configuration
           content:
             directory: ./configuration
+            language: en
         - type: space
           key: space-server-panel
           title: Server panel
