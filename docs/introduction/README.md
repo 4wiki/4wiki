@@ -11,7 +11,7 @@ layout:
   cover:
     visible: true
     size: hero
-    mask: radial
+    mask: none
   title:
     visible: true
   description:
