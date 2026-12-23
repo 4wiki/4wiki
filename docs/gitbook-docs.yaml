@@ -21,6 +21,7 @@ site:
           path: getting-started
           content:
             directory: ./getting-started
+            language: en
         - type: space
           key: space-configuration
           title: Configuration
