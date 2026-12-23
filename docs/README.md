@@ -33,8 +33,6 @@ layout:
 
 <table data-view="cards"><thead><tr><th></th><th></th><th></th><th data-hidden data-card-target data-type="content-ref"></th></tr></thead><tbody><tr><td><h4><i class="fa-book" style="color:$primary;">:book:</i></h4></td><td><strong>Guide</strong></td><td>Install the bot, configure it, and learn the server panel.</td><td><a href="introduction/getting-started.md">getting-started.md</a></td></tr><tr><td><h4><i class="fa-terminal" style="color:$primary;">:terminal:</i></h4></td><td><strong>Reference</strong></td><td>Slash commands, background features and deployment notes.</td><td><a href="https://app.gitbook.com/o/uptz8xxfvpb01HgqUtHb/s/GWiLHorIsQyp6O1VXTqr/">Commands and features</a></td></tr><tr><td><h4><i class="fa-code" style="color:$primary;">:code:</i></h4></td><td><strong>Contributing</strong></td><td>Code layout, running the bot locally, tests and style.</td><td><a href="https://app.gitbook.com/o/uptz8xxfvpb01HgqUtHb/s/6DJMPDMzofjrhYtIsNUL/">Development</a></td></tr></tbody></table>
 
-{% columns %}
-{% column width="50%" %}
 ## New here?
 
 Install 4wiki, run `/panel` to pick a wiki, then read [Configuration](https://app.gitbook.com/o/uptz8xxfvpb01HgqUtHb/s/JboUJLZMscwiD0NxIMYq/) when you want to tune the deployment defaults.
@@ -94,49 +92,7 @@ Check that `.env` has a valid `DISCORD_TOKEN`, and that Node.js 22.13.0 or newer
 With 4wiki running, use the Guide for setup and the Reference for commands.
 
 <a href="introduction/getting-started.md" class="button primary" data-icon="book-open">Guide</a> <a href="https://app.gitbook.com/o/uptz8xxfvpb01HgqUtHb/s/GWiLHorIsQyp6O1VXTqr/" class="button secondary" data-icon="terminal">Reference</a>
-{% endcolumn %}
 
-{% column width="50%" %}
-{% stepper %}
-{% step %}
-#### Install 4wiki
-
-Clone the repository, install dependencies and create your environment file.
-
-{% code overflow="wrap" %}
-```bash
-git clone https://github.com/4wiki/4wiki.git
-cd 4wiki
-npm install
-cp .env.example .env
-```
-{% endcode %}
-
-<a href="introduction/installation.md" class="button primary">Installation guide</a><a href="https://github.com/4wiki/4wiki" class="button secondary">GitHub</a>
-{% endstep %}
-
-{% step %}
-#### Start the bot
-
-Set `DISCORD_TOKEN` in `.env`, then run the bot. Node.js 22.13.0 or newer is required.
-
-{% code overflow="wrap" %}
-```bash
-npm start
-```
-{% endcode %}
-{% endstep %}
-
-{% step %}
-#### Set up your server
-
-Invite the bot and run `/panel` in your server. A newly added server only has `/panel` until its first setting is saved - pick a wiki and enable what you need there.
-
-<a href="configuration/panel/" class="button primary">Server panel</a>
-{% endstep %}
-{% endstepper %}
-{% endcolumn %}
-{% endcolumns %}
 
 ***
 

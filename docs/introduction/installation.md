@@ -1,19 +1,25 @@
 # Installation
 
-## 1. Clone the repository
+{% stepper %}
+{% step %}
+#### Clone the repository
 
 ```bash
 git clone https://github.com/4wiki/4wiki.git
 cd 4wiki
 ```
+{% endstep %}
 
-## 2. Install dependencies
+{% step %}
+#### Install dependencies
 
 ```bash
 npm install
 ```
+{% endstep %}
 
-## 3. Create the environment file
+{% step %}
+#### Create the environment file
 
 ```bash
 cp .env.example .env
@@ -29,8 +35,10 @@ Open `.env` and set at least:
 
 Optional Twitter/X watcher overrides (`TWITTER_WATCH_*`) are documented in
 `.env.example` itself.
+{% endstep %}
 
-## 4. Start the bot
+{% step %}
+#### Start the bot
 
 ```bash
 npm start
@@ -38,10 +46,21 @@ npm start
 
 `npm start` runs `index.js`. The web server is only started when `WEB_SERVER`
 is not `false`; in that case `PORT` is not required.
+{% endstep %}
+
+{% step %}
+#### Set up your server
+
+Invite the bot and run `/panel` in a server. A newly added server only has
+`/panel` until its first setting is saved - pick a wiki and enable what you
+need there.
+
+<a href="../configuration/panel/README.md" class="button primary">Server panel</a>
+{% endstep %}
+{% endstepper %}
 
 ## Next steps
 
 - Read [Configuration](../configuration/README.md) for `config.js` and the
   `.env` settings.
-- Invite the bot and run `/panel` in a server to set it up. A newly added server
-  only has `/panel` until its first setting is saved.
+- See [Getting started](getting-started.md) for requirements and the first run.
