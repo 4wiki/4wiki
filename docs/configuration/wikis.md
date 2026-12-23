@@ -1,4 +1,4 @@
-# Wikis and shortcuts
+# Wikis
 
 ## Wikilinks
 
@@ -20,18 +20,6 @@ subpage.
 Each channel can be mapped to a wiki with `WIKI_MAP`. Without a match, the wiki
 marked `default: true` is used; if none is marked, the first wiki is used. A
 server can replace its map with the **Wiki configuration** editor in `/panel`.
-
-## Game shortcuts
-
-`GAME_SHORTCUTS` maps names to Roblox place IDs or game links:
-
-```js
-{ "crossroads": 1818 }
-```
-
-Then `[[game:crossroads]]` and `/game crossroads` both work. A name that is not
-a shortcut is searched on Roblox and the first result is shown. Servers can
-override the list with **Game shortcuts** in `/panel`.
 
 ## Adding a wiki
 

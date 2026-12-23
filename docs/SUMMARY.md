@@ -8,7 +8,7 @@
 ## Configuration
 
 * [Configuration](configuration/README.md)
-* [Wikis and shortcuts](configuration/wikis-and-shortcuts.md)
+* [Wikis](configuration/wikis.md)
 * [Server panel](configuration/panel/README.md)
   * [Wiki configuration](configuration/panel/wiki-configuration.md)
   * [Permissions](configuration/panel/permissions.md)

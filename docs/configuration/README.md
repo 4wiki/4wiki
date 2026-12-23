@@ -144,4 +144,4 @@ config.js FEATURES:  robloxGame = false
 
 Keep Discord IDs as strings (`"123456789012345678"`): JavaScript numbers lose precision past 2^53.
 
-See [Wikis and shortcuts](wikis-and-shortcuts.md) for wiki-specific behaviour. Most of these values can also be changed from the [Server panel overview](panel/).
+See [Wikis](wikis.md) for wiki-specific behaviour. Most of these values can also be changed from the [Server panel overview](panel/).

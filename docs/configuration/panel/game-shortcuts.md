@@ -36,6 +36,16 @@ with the first problem line and the entries that could still be read. Common
 hints: a missing quote around a name, a missing comma between entries, or a
 missing colon.
 
+## Defaults
+
+`GAME_SHORTCUTS` in `config.js` holds the deployment defaults:
+
+```js
+{ "crossroads": 1818 }
+```
+
+A server's saved list replaces the whole default list, and an empty field restores it.
+
 ## Enabling the feature
 
 Enable **Roblox games** in `/panel` → **Customise features**, or set

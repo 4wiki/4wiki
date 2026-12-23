@@ -15,11 +15,11 @@ server can override them with `/panel`.
 | --- | --- |
 | [`/speedrun`](panel/README.md#speedrun-configuration) | Speedrun helpers and presets. |
 | [`/contribs`](panel/contribs.md) | Contribution scores for a wiki. |
-| [`/wiki`](wikis-and-shortcuts.md) | Wiki page lookup. |
+| [`/wiki`](wikis.md) | Wiki page lookup. |
 | [`/game`](panel/game-shortcuts.md) | Roblox game card, with shortcut autocomplete and Roblox search fallback. |
-| [`/parse`](wikis-and-shortcuts.md) | Parses wiki text. |
+| [`/parse`](wikis.md) | Parses wiki text. |
 | [`/user`](panel/user-lookup.md) | User profile lookup. |
-| [`/random`](wikis-and-shortcuts.md) | Random wiki page. |
+| [`/random`](wikis.md) | Random wiki page. |
 | [`/cosmetic`](panel/cosmetic.md) | Registered only in `COSMETIC.guildId`. |
 | [`/admin`](panel/config-transfer.md) | Administrative helpers. |
 | [`/upload`](panel/upload.md) | Registered only in `UPLOAD.guildId`. |
@@ -31,7 +31,7 @@ server can override them with `/panel`.
 
 | Feature | Default | Purpose |
 | --- | --- | --- |
-| [`inlineText`](wikis-and-shortcuts.md) | on | Parses inline wiki syntax in messages. |
+| [`inlineText`](wikis.md) | on | Parses inline wiki syntax in messages. |
 | `voiceMessages` | on | Sends audio files as Discord voice messages. |
 | [`robloxGame`](panel/game-shortcuts.md) | off | Enables `/game` and `[[game:...]]`. |
 | [`visitTracker`](panel/visit-tracker.md) | off | Roblox visit/update tracking. |
@@ -46,12 +46,12 @@ server can override them with `/panel`.
 ## Inline syntax
 
 * `[[Page]]`, `[[User:Name]]`, `[[File:Song.mp3]]` - see
-  [Wikis and shortcuts](wikis-and-shortcuts.md).
+  [Wikis](wikis.md).
 * `[[game:...]]` - see [Game shortcuts](panel/game-shortcuts.md).
 * `{{Template}}`, `{{:Page}}`, `{{Help:Name}}` - see
-  [Wikis and shortcuts](wikis-and-shortcuts.md).
+  [Wikis](wikis.md).
 * Interwiki prefixes, for example `[[wikipedia:Chicken]]` - see
-  [Wikis and shortcuts](wikis-and-shortcuts.md).
+  [Wikis](wikis.md).
 
 Audio files are converted to opus with ffmpeg. When ffmpeg is unavailable, or
 voice messages are disabled, the usual file card is posted instead.
