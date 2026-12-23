@@ -195,11 +195,11 @@ const GAME_PREFIX = "game";
 const MAX_INLINE_GAMES = 3;
 
 // splits the inline syntax of a message into wiki page requests and game
-// embeds. [[game:<place id, roblox link or shortcut>]] behaves like /game and
-// takes precedence over a page embed of the same name: while the robloxGame
-// feature is on, the game: prefix is reserved for game cards (an unknown name
-// answers with the game error instead of searching a page). with the feature
-// off, [[game:...]] is an ordinary page link again.
+// embeds. [[game:<place id, roblox link, shortcut or game name>]] behaves like
+// /game and takes precedence over a page embed of the same name: while the
+// robloxGame feature is on, the game: prefix is reserved for game cards (an
+// unknown name is searched on roblox instead of searching a page). with the
+// feature off, [[game:...]] is an ordinary page link again.
 function getInlineRequests(messageContent, channel) {
     const pageRequests = [];
     const gameInputs = [];

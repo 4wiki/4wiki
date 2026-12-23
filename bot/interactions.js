@@ -5,7 +5,7 @@ const { handleFileRequest } = require("../functions/file.js");
 const { handleContribScoresRequest } = require("../functions/contribs.js");
 const { handleSpeedrunRequest, SB64_VARIABLES, SB64_DEFAULTS, SR_CATEGORY_IDS, SR_VARIABLES, SR_DEFAULTS, UTG_VARIABLES } = require("../integrations/speedrun/speedrun.js");
 const { findOutfit, getOutfitChoices, buildOutfitResponse } = require("../exclusive/utgwiki/cosmetic.js");
-const { parsePlaceId, resolveGameInput, fetchRobloxGame, buildGameMessage, fetchUniversePlaces, fetchPlaceIcon, buildPlaceDetailsMessage } = require("../functions/robloxGame.js");
+const { resolveGameInput, searchRobloxGames, fetchRobloxGame, buildGameMessage, fetchUniversePlaces, fetchPlaceIcon, buildPlaceDetailsMessage } = require("../functions/robloxGame.js");
 const { handleAdminInteraction, buildModal } = require("./adminPanel.js");
 const { handleUploadInteraction } = require("../exclusive/doorswiki/uploadfile.js");
 const { getWikiChoicesFor } = require("./commands.js");
@@ -926,11 +926,13 @@ async function handleInteraction(interaction) {
         }
 
         // /game autocompletes the shortcut names configured for this server.
+        // when nothing matches what was typed, the roblox search results for
+        // it become the suggestions instead.
         if (interaction.commandName === 'game' && focused.name === 'game') {
             // a stale registration may still ask while the feature is off.
             if (!getServerFeature(interaction.guildId, 'robloxGame')) return interaction.respond([]).catch(() => {});
             const prefix = String(focused.value || '').trim().toLowerCase().replace(/^game:/, '');
-            const choices = Object.entries(getGameShortcuts(interaction.guildId))
+            const shortcuts = Object.entries(getGameShortcuts(interaction.guildId))
                 .filter(([name]) => name.toLowerCase().includes(prefix))
                 .slice(0, 25)
                 .map(([name, value]) => ({
@@ -938,6 +940,20 @@ async function handleInteraction(interaction) {
                     value: name.slice(0, 100),
                     description: `Game shortcut for ${value}`.slice(0, 100)
                 }));
+            if (shortcuts.length > 0 || prefix.length < 2) {
+                return interaction.respond(shortcuts).catch(() => {});
+            }
+            // a short timeout keeps the answer inside discord's window.
+            const games = await searchRobloxGames(prefix, { limit: 25, timeoutMs: 2500 }).catch(() => []);
+            const choices = games.map(game => ({
+                name: game.name.slice(0, 100),
+                // the place id is what /game needs, so it skips another search.
+                value: game.placeId,
+                description: [
+                    game.creatorName ? `by ${game.creatorName}` : null,
+                    game.playerCount > 0 ? `${game.playerCount} playing` : null
+                ].filter(Boolean).join(' · ').slice(0, 100)
+            }));
             return interaction.respond(choices).catch(() => {});
         }
 
@@ -1134,14 +1150,18 @@ async function handleInteraction(interaction) {
             return interaction.reply({ content: 'Roblox game cards are disabled in this server.', flags: MessageFlags.Ephemeral }).catch(() => {});
         }
         const input = resolveGameInput(interaction.options.getString('game'), getGameShortcuts(interaction.guildId));
-        if (!parsePlaceId(input)) {
-            return interaction.reply({ content: 'Give me a Roblox game link, a place ID (e.g. `16732694052`) or a configured shortcut.', flags: MessageFlags.Ephemeral }).catch(() => {});
+        if (!input) {
+            return interaction.reply({ content: 'Give me a Roblox game name, game link, place ID (e.g. `16732694052`) or a configured shortcut.', flags: MessageFlags.Ephemeral }).catch(() => {});
         }
         try {
             if (!interaction.deferred && !interaction.replied) await interaction.deferReply();
             const game = await fetchRobloxGame(input);
             if (game.error) {
-                return interaction.editReply({ content: `No Roblox game found for place ID \`${game.placeId}\`.`, components: [] }).catch(() => {});
+                // a name that roblox search had no game for is echoed back; an
+                // id that resolved to nothing shows the id itself.
+                const shown = String(game.placeId ?? game.query ?? input).slice(0, 1900);
+                const label = game.query !== undefined ? "" : "place ID ";
+                return interaction.editReply({ content: `No Roblox game found for ${label}\`${shown}\`.`, components: [] }).catch(() => {});
             }
             const response = await interaction.editReply(buildGameMessage(game, interaction.guildId));
             trackCardOwner(response, interaction.user.id);
