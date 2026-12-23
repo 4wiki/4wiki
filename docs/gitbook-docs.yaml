@@ -10,34 +10,9 @@ site:
       children:
         - type: space
           key: space-introduction
-          title: Introduction
-          path: introduction
+          title: Documentation
+          path: docs
           default: true
           content:
-            directory: ./introduction
+            directory: .
             language: en
-        - type: space
-          key: space-configuration
-          title: Configuration
-          path: configuration
-          content:
-            directory: ./configuration
-            language: en
-        - type: space
-          key: space-commands
-          title: Commands and features
-          path: commands
-          content:
-            directory: ./commands
-        - type: space
-          key: space-deployment
-          title: Deployment
-          path: deployment
-          content:
-            directory: ./deployment
-        - type: space
-          key: space-development
-          title: Development
-          path: development
-          content:
-            directory: ./development

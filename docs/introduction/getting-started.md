@@ -1,7 +1,7 @@
 # Getting started
 
 This page covers the requirements and the first run. For an overview of the
-whole documentation site, see the [Introduction](README.md).
+whole documentation site, see the [Introduction](../README.md).
 
 ## Requirements
 
