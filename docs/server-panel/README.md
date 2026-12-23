@@ -1,47 +1,116 @@
 # Server panel
 
-`/panel` (also available as `/setup`) opens an ephemeral Components V2 panel for
-the current server. Members with the **Manage Server** permission and the user
-IDs in `ADMIN_USER_IDS` can use it.
+`/panel` (also available as `/setup`) is where a server configures the bot. It
+opens an ephemeral panel with a button or select for every setting, and each
+one opens a modal form. Changes apply to that server only and are saved to
+`data/server-config.json`.
 
-## Sections
+## Who can open it
 
-- **Profile** - nickname, bio, profile picture and banner in one modal. Images
-  use Discord's File Upload component and are applied with
-  `guild.members.editMe()`, so they only affect that server.
-- **Commands** - one checkbox per command.
-- **Customise features** - one checkbox per background feature (`inlineText`,
-  `voiceMessages`, `robloxGame`, `visitTracker`, `eventTracker`,
-  `discordEvents`, `deletionWatch`, `talkWatch`, `uploads`).
-- **Speedrun presets** - presets for `CONECORP` and `untitled tag game`.
-- **Watcher** - deletion-watcher channel, wiki, category and ping role; talk
-  watcher channel and intervals.
-- **Upload** - upload limits and expiry for the upload server.
-- **Tracker** - Roblox visit/update tracker: channels, ping role, milestone
-  interval, ping-after and batch window.
-- **Event tracker** - visibility, grace period, ping role, channels, interval,
-  look-ahead, distribution, Discord events and max pages.
-- **Wiki configuration** - default wiki, the wiki map, adding wikis as JSON and
-  removing wiki keys, all in one modal.
-- **Game shortcuts** - JSON mapping shortcut names to place IDs or game links.
+The command works in servers only. It needs either:
 
-Server-locked features only appear where they can run: upload and the talk-page
-watcher in `UPLOAD.guildId`, Discord scheduled events in `TRACKER.guildId`, and
-`/cosmetic` plus the untitled tag game preset in `COSMETIC.guildId`.
+- the **Manage Server** permission, or
+- a user ID listed in `ADMIN_USER_IDS`.
 
-## Storage and backups
+Other members cannot open or submit the panel.
 
-Settings live in `data/server-config.json`, which is gitignored. Writes are
-atomic (temporary file plus rename). On startup and every 12 hours the file is
-copied to `data/backups/`, keeping the newest `CONFIG_BACKUP.retention` copies
-(30 by default). A missing or corrupt file is restored from the newest readable
-backup. When the bot leaves a server its settings are archived to
-`data/archive/`, and restored if the bot is added back.
+## How the panel is laid out
 
-## Export and import
+| Control | What it opens |
+| --- | --- |
+| **Profile** | Nickname, bio, profile picture and banner for the bot in this server. |
+| **Wiki configuration** | Default wiki, channel map, wiki catalogue and wiki removal. |
+| **Customise features** | Background feature toggles. |
+| **Commands** | Slash command toggles. |
+| **More features bundled here...** | Speedrun, Cosmetic, Game shortcuts, Visit tracker, Update tracker, Event tracker, Contribs, Upload, Talk watcher, Deletion watcher and Twitter watcher. Each entry only appears when that command or feature is enabled here. |
+| **Miscellaneous bot settings...** | Permissions, User lookup and Appearance. |
+| **Reset to config.js** | Deletes this server's saved settings after a confirmation. |
+| **Import config** | Applies a `WGC1.…` configuration code. |
+| **Export config** | Produces a `WGC1.…` configuration code. |
 
-- **Export config** produces a `WGC1.…` code containing a snapshot of the
-  server's configuration.
-- **Import config** applies such a code to the current server. Damaged or
-  unsupported codes are rejected, and imported values are sanitized to known
-  settings with valid types.
+The headings above the panel buttons show the current state: nickname and bio,
+default and enabled wikis plus how many channels are mapped, enabled features
+and enabled commands.
+
+## Forms, saving and expiry
+
+- A modal belongs to the server it was opened in and expires after **15
+  minutes**. An old form is rejected with "This form is out of date or belongs
+  to another server. Please reopen it from /panel."
+- Saving returns you to the panel with a note under the heading, for example
+  `Saved 2 wikis.` or `Wiki map saved.`
+- If nothing changed, the panel usually says so instead of writing a new value.
+- Some changes re-register the server's slash commands immediately.
+
+## Profile
+
+The **Profile** modal changes how the bot looks in this server.
+
+| Field | What to put in it | Example |
+| --- | --- | --- |
+| **Nickname** | The bot's nickname here. Leave it empty to remove it. | `DOORS Wiki Helper` |
+| **Bio** | Short text shown in the panel and applied to the bot's profile. Leave it empty to remove it. | `Editing help for the DOORS Wiki` |
+| **Remove profile picture** | Check to clear the saved picture. | |
+| **Profile picture** | Optional image upload. A new file replaces the current picture. | |
+| **Banner** | Optional image upload. A new file replaces the current banner. | |
+
+Changing the nickname needs the **Change Nickname** permission; if Discord
+rejects the update, check **Manage Nicknames** too. An empty nickname or bio
+removes that value, and uploaded images replace the old ones.
+
+## Commands
+
+The **Commands** modal lists every command available in this server as a
+checkbox. Checked commands are registered; unchecked ones are not.
+
+- `/panel` and `/setup` are always available and are not toggles.
+- `/game` is controlled by the **Roblox games** feature, not here.
+- `/upload` is only listed while **Uploads** is enabled, and only in the upload
+  server.
+- `/contribs` is only listed while **Contribution score leaderboard** is
+  enabled.
+- Server-locked commands only appear in the server where they can run.
+- `/speedrun` stays listed even when disabled so it can be enabled again.
+
+Saving the modal re-registers the server's commands. A disabled command is
+really absent from the server, not just hidden.
+
+## Features
+
+The **Customise features** modal has one checkbox per background feature. Long
+lists continue in "Enabled features (more)" groups.
+
+| Feature | What it enables | `config.js` default |
+| --- | --- | --- |
+| Inline text | Replies to `[[Page]]` and `{{Template}}` messages. | on |
+| Voice messages | Sends audio files as voice messages instead of file cards. | on |
+| Roblox games | `/game` and `[[game:...]]` game cards. | off |
+| Visit tracker | Roblox visit milestone posts. | off |
+| Update tracker | Roblox game update announcements. | off |
+| Event tracker | Roblox experience events. | off |
+| Create Discord events for new game events | Mirrors Roblox events as Discord scheduled events. | off |
+| Contribution score leaderboard | `/contribs`. Requires the wiki's ContributionScores extension. | off |
+| Deletion watcher | Posts new pages in the deletion category. | off |
+| Talk page watcher | Mirrors new talk page topics. | off |
+| Twitter watcher | Forwards Twitter/X posts to Discord channels. | off |
+| Uploads | `/upload`. | off |
+
+A server's saved values override these defaults. Toggling features also
+re-registers commands, and `/upload` only exists while **Uploads** is on.
+
+## Speedrun configuration
+
+Open it from **More features bundled here...** while `/speedrun` is enabled.
+
+| Field | What to put in it |
+| --- | --- |
+| **Games shown in /speedrun** | Check `sb64`, `sr`, `abj`, `utg` and/or `ufg`. Only checked games get subcommands. |
+| **Button emoji ID** | A custom emoji mention such as `<:timer:123456789012345678>` or its numeric ID. Empty uses the default. |
+
+## Related pages
+
+- [Wiki configuration](wiki-configuration.md) - wikis, the wiki map and defaults.
+- [Trackers and watchers](trackers-and-watchers.md) - visit, update and event
+  trackers, talk/deletion/Twitter watchers.
+- [More settings](more-settings.md) - game shortcuts, uploads, contribs,
+  cosmetic, permissions, user lookup, appearance and config transfer.
