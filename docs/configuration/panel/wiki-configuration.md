@@ -22,8 +22,8 @@ shows the wiki's address.
 Maps a Discord channel or category ID to a wiki. One entry per line:
 
 ```text
-123456789012345678: doors,
-987654321098765432: untitled tag game
+123456789012345678: Doors,
+987654321098765432: Untitled Tag Game
 ```
 
 - The left side is a Discord channel or category ID (17-20 digits).
