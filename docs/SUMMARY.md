@@ -3,7 +3,6 @@
 ## Introduction
 
 * [Landing](README.md)
-* [Getting started](introduction/getting-started.md)
 * [Installation](introduction/installation.md)
 
 ## Configuration

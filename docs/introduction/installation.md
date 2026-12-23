@@ -63,4 +63,5 @@ need there.
 
 - Read [Configuration](../configuration/README.md) for `config.js` and the
   `.env` settings.
-- See [Getting started](getting-started.md) for requirements and the first run.
+- See [Deployment](../deployment/README.md) for requirements and runtime
+  details.
