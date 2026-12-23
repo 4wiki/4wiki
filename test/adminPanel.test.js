@@ -110,6 +110,13 @@ test("deletion category titles accept the prefix and spaces or underscores, and 
     assert.equal(normalizeCategoryTitle(null, "Category:Fallback"), "Category:Fallback");
 });
 
+test("voice messages are enabled by default in the features modal", () => {
+    const checkboxGroup = labels("features").find(component => component.component?.type === 22)?.component;
+    const voiceMessages = checkboxGroup.options.find(option => option.value === "voiceMessages");
+    assert.ok(voiceMessages, "voice messages should be listed with the features");
+    assert.equal(voiceMessages.default, true);
+});
+
 test("the permissions modal has no user select anymore", () => {
     const components = labels("permissions");
     const labelsOnly = components.filter(component => component.component);

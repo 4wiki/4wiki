@@ -1,5 +1,6 @@
 const { fetch, assertJsonResponse, encodeWikiTitle } = require("./utils/index.js");
 const { getBotUserAgent } = require("../bot/name.js");
+const { getServerFeature } = require("./serverConfig.js");
 const { newContainer } = require("./container.js");
 const { isAudioFile, audioExtension, downloadAudio, prepareVoiceMessage, sendVoiceMessage } = require("./voiceMessage.js");
 const { AttachmentBuilder, MediaGalleryBuilder, MediaGalleryItemBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, TextDisplayBuilder } = require("discord.js");
@@ -105,6 +106,9 @@ function buildFileButtonRow(title, wikiConfig) {
  *   channel could not be reached and the normal file card should be used.
  */
 async function handleAudioFile(interaction, wikiConfig, { url, mime, title }) {
+    // voice messages can be turned off per server: the normal file card is used then.
+    if (!getServerFeature(interaction.guildId, "voiceMessages")) return null;
+
     const channel = interaction.channel
         ?? (interaction.channelId && interaction.client?.channels
             ? await interaction.client.channels.fetch(interaction.channelId).catch(() => null)

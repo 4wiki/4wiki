@@ -53,6 +53,7 @@ const EXPORT_SECTIONS = {
 // short explanations for the features checkbox group.
 const FEATURE_LABELS = {
     inlineText: "Inline text",
+    voiceMessages: "Voice messages",
     robloxGame: "Roblox games",
     visitTracker: "Visit tracker",
     updateTracker: "Update tracker",
@@ -67,6 +68,7 @@ const FEATURE_LABELS = {
 
 const FEATURE_DESCRIPTIONS = {
     inlineText: "Reply to [[Page]] and {{Template}} messages",
+    voiceMessages: "Send audio files as voice messages instead of file cards",
     robloxGame: "Show Roblox game cards from /game and [[game:...]]",
     visitTracker: "Post Roblox visit milestones",
     updateTracker: "Post game update announcements",
@@ -81,7 +83,7 @@ const FEATURE_DESCRIPTIONS = {
 
 // display order, with updateTracker right after visitTracker.
 const FEATURE_ORDER = [
-    "inlineText", "robloxGame", "visitTracker", "updateTracker", "eventTracker",
+    "inlineText", "voiceMessages", "robloxGame", "visitTracker", "updateTracker", "eventTracker",
     "discordEvents", "contributionScores", "deletionWatch", "talkWatch", "twitterWatch", "uploads"
 ];
 
