@@ -1,15 +1,15 @@
 # Table of contents
 
+## Introduction
+
 * [Landing](README.md)
-
-## Group 1
-
-* [Page 1](group-1/page-1.md)
+* [Getting started](introduction/getting-started.md)
+* [Installation](introduction/installation.md)
 
 ***
 
-* [Getting started](introduction/getting-started.md)
-* [Installation](introduction/installation.md)
+## Configuration
+
 * [Configuration](configuration/README.md)
 * [Wikis and shortcuts](configuration/wikis-and-shortcuts.md)
 * [Server panel overview](configuration/server-panel-overview/README.md)
@@ -24,6 +24,21 @@
   * [Appearance](configuration/server-panel-overview/appearance.md)
   * [Export, import and reset](configuration/server-panel-overview/config-transfer.md)
   * [Troubleshooting](configuration/server-panel-overview/troubleshooting.md)
+
+***
+
+## Commands and features
+
 * [Commands and features](commands/README.md)
+
+***
+
+## Deployment
+
 * [Deployment](deployment/README.md)
+
+***
+
+## Development
+
 * [Development](development/README.md)
