@@ -148,10 +148,6 @@ Invite the bot and run `/panel` in your server. A newly added server only has `/
 
 ***
 
-## About the project
-
-These docs are for server admins setting the bot up, and for developers working on it. 4wiki runs on Node.js 22.13.0 or newer and is released under the MIT license. It talks to Discord, MediaWiki wikis and Roblox.
-
 <h2 align="center">Built for wiki communities</h2>
 
 <p align="center">Join in: read the source, report an issue, or send your first pull request.</p>
