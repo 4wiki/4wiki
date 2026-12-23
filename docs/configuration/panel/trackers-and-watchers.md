@@ -3,6 +3,20 @@
 These editors appear under **More features bundled here...** only while their
 feature is enabled. Every one of them saves for this server only.
 
+None of these editors has a slash command of its own: they configure
+background features. Enable the matching feature in `/panel` → **Customise
+features** (or set `FEATURES.<name>` in `config.js`), then configure it here.
+The features post on their own.
+
+| Editor | Feature to enable |
+| --- | --- |
+| Visit tracker | **Visit tracker** |
+| Update tracker | **Update tracker** |
+| Event tracker | **Event tracker**, plus **Create Discord events for new game events** for Discord scheduled events |
+| Talk watcher | **Talk page watcher** |
+| Deletion watcher | **Deletion watcher** |
+| Twitter watcher | **Twitter watcher** |
+
 ## Visit tracker
 
 Watches Roblox universes for visit milestones and posts them in the selected

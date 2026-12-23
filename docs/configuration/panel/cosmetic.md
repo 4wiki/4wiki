@@ -21,3 +21,13 @@ untitled-tag-game
 ```
 
 The value is matched against the wikis saved for the server. An unknown wiki is rejected.
+
+## Enabling the feature
+
+Enable `/cosmetic` in `/panel` → **Commands**. It is only registered in the
+cosmetic server (`COSMETIC.guildId`).
+
+## Using the command
+
+`/cosmetic outfit name:<outfit>` looks up an outfit. Add `game` to filter by
+`Legacy` or `Recode`, and `ephemeral` to keep the reply private.

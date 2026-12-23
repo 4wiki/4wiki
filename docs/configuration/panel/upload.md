@@ -29,3 +29,16 @@ The defaults are:
 | MediaWiki session reuse | 10 minutes |
 
 All four values are required and are stored as milliseconds or bytes.
+
+## Enabling the feature
+
+Enable **Uploads** in `/panel` → **Customise features**, and enable the
+`/upload` command in **Commands**. The command is only registered in the upload
+server (`UPLOAD.guildId`), and needs `WIKI_BOT_USERNAME` /
+`WIKI_BOT_PASSWORD` (or per-wiki overrides) in `.env`.
+
+## Using the command
+
+Run `/upload` in the upload server and attach the file in the form that opens.
+The optional `name` sets the file name: use `-` to generate it automatically,
+and a `File:` prefix is removed.

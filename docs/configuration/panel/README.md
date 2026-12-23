@@ -113,16 +113,18 @@ These editors live in the two selects at the bottom of the panel and in the
 utility row. They are available whenever the matching command or feature is
 enabled.
 
-### Feature editors
+### Utilities
 
-Open these from **More features bundled here...**.
+Open the feature editors from **More features bundled here...**, and the configuration actions from the utility row.
 
 | Page | Entry | Covers |
 | --- | --- | --- |
+| [Trackers and watchers](trackers-and-watchers.md) | Visit/Update/Event tracker, Talk/Deletion/Twitter watcher | Background features: Roblox trackers and wiki watchers. |
 | [Game shortcuts](game-shortcuts.md) | Game shortcuts | Named shortcuts for `/game` and `[[game:...]]`. |
 | [Upload](upload.md) | Upload | Upload expiry, size limits and session reuse. |
 | [Contribs](contribs.md) | Contribs | Emoji used by the contribution score leaderboard. |
 | [Cosmetic](cosmetic.md) | Cosmetic | Wiki used for outfit lookups. |
+| [Export, import and reset](config-transfer.md) | Export config, Import config, Reset to config.js | Moving settings between servers and starting over. |
 
 ### Miscellaneous settings
 
@@ -133,12 +135,6 @@ Open these from **Miscellaneous bot settings...**.
 | [Permissions](permissions.md) | Permissions | Who can use interwiki links. |
 | [User lookup](user-lookup.md) | User lookup | Which MediaWiki groups appear on profiles. |
 | [Appearance](appearance.md) | Appearance | Accent color for the bot's cards. |
-
-### Utility row
-
-| Page | Buttons | Covers |
-| --- | --- | --- |
-| [Export, import and reset](config-transfer.md) | Export config, Import config, Reset to config.js | Moving settings between servers and starting over. |
 
 ### Help
 

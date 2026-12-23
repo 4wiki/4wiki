@@ -19,3 +19,14 @@ To find it in the admin panel, open **More features bundled here... → Contribs
 ```
 
 The bare ID `123456789012345678` works too.
+
+## Enabling the feature
+
+Enable **Contribution score leaderboard** in `/panel` → **Customise features**,
+and enable the `/contribs` command in **Commands**. The wiki must have the
+ContributionScores extension.
+
+## Using the command
+
+`/contribs wiki:<wiki>` shows the scores. Add `category` for `Last 7 days`,
+`Last 30 days` or `All time`, and `ephemeral` to keep the reply private.

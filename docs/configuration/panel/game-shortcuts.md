@@ -35,3 +35,14 @@ If a line cannot be read nothing is saved, and the panel shows the text back
 with the first problem line and the entries that could still be read. Common
 hints: a missing quote around a name, a missing comma between entries, or a
 missing colon.
+
+## Enabling the feature
+
+Enable **Roblox games** in `/panel` → **Customise features**, or set
+`FEATURES.robloxGame = true` in `config.js`. This editor only appears while it
+is on.
+
+## Using the command
+
+Use `/game <name>` in Discord, or `[[game:name]]` in a message. The name is
+matched against the shortcut list first, then against Roblox search.
