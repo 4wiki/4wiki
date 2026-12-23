@@ -8,7 +8,7 @@ To find it in the admin panel, open **Miscellaneous bot settings... → Appearan
 
 ## Fields
 
-| Field | What to put in it |
-| --- | --- |
-| **Accent color for all container cards** | Optional color. Empty means no accent color. |
+| Field | Type | What to put in it |
+| --- | --- | --- |
+| **Accent color for all container cards** | color picker | Optional color. Empty means no accent color. |
 

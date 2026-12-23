@@ -12,12 +12,12 @@ tracker posts milestones on its own.
 
 ## Fields
 
-| Field | What to put in it |
-| --- | --- |
-| **Channels** | Up to 25 channels that should receive visit milestones. A channel needs a route to appear. |
-| **Ping role** | Optional role pinged for visit milestones. Falls back to the update tracker's role. |
-| **Visit milestone interval** | A positive number: post a milestone every N visits. |
-| **Universes (JSON)** | The Roblox universes to track, one entry per line or a JSON array. |
+| Field | Type | What to put in it |
+| --- | --- | --- |
+| **Channels** | multiselect (channel select) | Up to 25 channels that should receive visit milestones. A channel needs a route to appear. |
+| **Ping role** | role select | Optional role pinged for visit milestones. Falls back to the update tracker's role. |
+| **Visit milestone interval** | integer | A positive number: post a milestone every N visits. |
+| **Universes (JSON)** | text (JSON) | The Roblox universes to track, one entry per line or a JSON array. |
 
 The universe field accepts a plain list of IDs, or objects:
 

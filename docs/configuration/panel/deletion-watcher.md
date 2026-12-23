@@ -11,10 +11,10 @@ watcher posts notices on its own.
 
 ## Fields
 
-| Field | What to put in it |
-| --- | --- |
-| **Wiki to watch** | The wiki whose category is checked. |
-| **Deletion category** | Category name. Empty uses `Candidates for deletion`. The `Category:` prefix is optional, and spaces or underscores are normalized. Max 255 characters. |
-| **Ping role** | Mentioned silently in notices. If the role is not mentionable, the bot needs **Mention Everyone**. |
-| **Deletion watcher channel** | Text, announcement, forum, or thread channel for notices. Empty turns posting off. |
-| **Deletion check interval (minutes)** | Positive number, at most 35791. |
+| Field | Type | What to put in it |
+| --- | --- | --- |
+| **Wiki to watch** | select | The wiki whose category is checked. |
+| **Deletion category** | text | Category name. Empty uses `Candidates for deletion`. The `Category:` prefix is optional, and spaces or underscores are normalized. Max 255 characters. |
+| **Ping role** | role select | Mentioned silently in notices. If the role is not mentionable, the bot needs **Mention Everyone**. |
+| **Deletion watcher channel** | channel select | Text, announcement, forum, or thread channel for notices. Empty turns posting off. |
+| **Deletion check interval (minutes)** | integer | Positive number, at most 35791. |

@@ -8,9 +8,9 @@ To find it in the admin panel, open **More features bundled here... → Contribs
 
 ## Fields
 
-| Field | What to put in it |
-| --- | --- |
-| **Score emoji ID** | A custom emoji mention such as `<:star:123456789012345678>` or its numeric ID. Empty uses the default. |
+| Field | Type | What to put in it |
+| --- | --- | --- |
+| **Score emoji ID** | text (emoji ID) | A custom emoji mention such as `<:star:123456789012345678>` or its numeric ID. Empty uses the default. |
 
 ## Example
 

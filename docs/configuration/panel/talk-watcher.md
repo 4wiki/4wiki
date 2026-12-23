@@ -13,11 +13,11 @@ It only runs in the upload server (`UPLOAD.guildId`).
 
 ## Fields
 
-| Field | What to put in it |
-| --- | --- |
-| **Talk page watcher channel ID** | A channel, forum post or thread ID (17-20 digits). Empty turns posting off. |
-| **Talk check interval (minutes)** | Positive number, at most 35791. |
-| **Talk pages to watch** | One or more wikis. Empty means the default wiki. |
+| Field | Type | What to put in it |
+| --- | --- | --- |
+| **Talk page watcher channel ID** | text (channel ID) | A channel, forum post or thread ID (17-20 digits). Empty turns posting off. |
+| **Talk check interval (minutes)** | integer | Positive number, at most 35791. |
+| **Talk pages to watch** | multiselect (wiki select) | One or more wikis. Empty means the default wiki. |
 
 ## Requirements
 

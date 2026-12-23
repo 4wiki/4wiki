@@ -11,12 +11,12 @@ tracker posts updates on its own.
 
 ## Fields
 
-| Field | What to put in it |
-| --- | --- |
-| **Channels** | Up to 25 channels that should receive update announcements. |
-| **Ping role** | Role pinged for updates. No role means no pings at all. |
-| **Ping again after (hours)** | Quiet period before the same update can ping again. `0` always pings. |
-| **Universes (JSON)** | Same shape as the visit list, with update keys. |
+| Field | Type | What to put in it |
+| --- | --- | --- |
+| **Channels** | multiselect (channel select) | Up to 25 channels that should receive update announcements. |
+| **Ping role** | role select | Role pinged for updates. No role means no pings at all. |
+| **Ping again after (hours)** | integer | Quiet period before the same update can ping again. `0` always pings. |
+| **Universes (JSON)** | text (JSON) | Same shape as the visit list, with update keys. |
 
 ```json
 [

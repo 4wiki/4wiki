@@ -45,16 +45,16 @@ accepted, and `https://` may be left off URL fields.
 
 Each entry describes one wiki:
 
-| Field | Required | What to put in it |
-| --- | --- | --- |
-| Entry name | yes | A label for the wiki. For a new wiki this is all you type; 4wiki derives the rest from `name`. |
-| `name` | no | Display name. Defaults to the entry name. Two wikis cannot share a name. |
-| `baseUrl` | yes | The wiki's address, without a trailing slash. |
-| `apiEndpoint` | no | Full `api.php` URL. Discovered from `baseUrl` when omitted. |
-| `articlePath` | no | URL used to open articles. Discovered from `baseUrl` when omitted. |
-| `prefix` | no | Short prefix for inline links such as `[[p:Page]]`. Defaults to the lowercased name. |
-| `emoji` | no | Custom emoji ID shown on the wiki's buttons. |
-| `default` | no | `true` makes it the default wiki, unless the select chooses another. |
+| Field | Type | Required | What to put in it |
+| --- | --- | --- | --- |
+| Entry name | text | yes | A label for the wiki. For a new wiki this is all you type; 4wiki derives the rest from `name`. |
+| `name` | text | no | Display name. Defaults to the entry name. Two wikis cannot share a name. |
+| `baseUrl` | text (URL) | yes | The wiki's address, without a trailing slash. |
+| `apiEndpoint` | text (URL) | no | Full `api.php` URL. Discovered from `baseUrl` when omitted. |
+| `articlePath` | text (URL) | no | URL used to open articles. Discovered from `baseUrl` when omitted. |
+| `prefix` | text | no | Short prefix for inline links such as `[[p:Page]]`. Defaults to the lowercased name. |
+| `emoji` | text (emoji ID) | no | Custom emoji ID shown on the wiki's buttons. |
+| `default` | checkbox (boolean) | no | `true` makes it the default wiki, unless the select chooses another. |
 
 ### Example: add a minimal wiki
 

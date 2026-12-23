@@ -9,10 +9,10 @@ To find it in the admin panel, open **Miscellaneous bot settings... → User loo
 
 ## Fields
 
-| Field | What to put in it |
-| --- | --- |
-| **Exclude implicit groups** | Check to hide groups the wiki reports as implicit. |
-| **Groups to show** | Check the MediaWiki groups shown on user profiles. Unchecked groups are hidden. |
+| Field | Type | What to put in it |
+| --- | --- | --- |
+| **Exclude implicit groups** | checkbox | Check to hide groups the wiki reports as implicit. |
+| **Groups to show** | multiselect (checkbox group) | Check the MediaWiki groups shown on user profiles. Unchecked groups are hidden. |
 
 ## Example
 

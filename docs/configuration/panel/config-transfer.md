@@ -41,9 +41,9 @@ between servers and deployments.
 
 **Import config** opens a single field:
 
-| Field | What to put in it |
-| --- | --- |
-| **Configuration code** | A complete `WGC1.…` code. |
+| Field | Type | What to put in it |
+| --- | --- | --- |
+| **Configuration code** | text (multiline) | A complete `WGC1.…` code. |
 
 The import is sanitized to known settings with valid types; unknown keys are
 dropped. A damaged, incomplete or unsupported code is rejected and nothing is

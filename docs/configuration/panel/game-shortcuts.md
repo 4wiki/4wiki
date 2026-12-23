@@ -9,9 +9,9 @@ To find it in the admin panel, open **More features bundled here... → Game sho
 
 ## Fields
 
-| Field | What to put in it |
-| --- | --- |
-| **Shortcuts** | One `name: place ID or game link` per line. |
+| Field | Type | What to put in it |
+| --- | --- | --- |
+| **Shortcuts** | text (multiline) | One `name: place ID or game link` per line. |
 
 ## Example
 

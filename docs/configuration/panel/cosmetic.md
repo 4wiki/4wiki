@@ -10,9 +10,9 @@ To find it in the admin panel, open **More features bundled here... → Cosmetic
 
 ## Fields
 
-| Field                            | What to put in it                                                               |
-| -------------------------------- | ------------------------------------------------------------------------------- |
-| **Wiki used for outfit lookups** | The short name of an existing wiki, lowercase. Defaults to `untitled-tag-game`. |
+| Field | Type | What to put in it |
+| --- | --- | --- |
+| **Wiki used for outfit lookups** | text | The short name of an existing wiki, lowercase. Defaults to `untitled-tag-game`. |
 
 ## Example
 

@@ -46,13 +46,13 @@ and enabled commands.
 
 The **Profile** modal changes how the bot looks in this server.
 
-| Field | What to put in it | Example |
-| --- | --- | --- |
-| **Nickname** | The bot's nickname here. Leave it empty to remove it. | `DOORS Wiki Helper` |
-| **Bio** | Short text shown in the panel and applied to the bot's profile. Leave it empty to remove it. | `Editing help for the DOORS Wiki` |
-| **Remove profile picture** | Check to clear the saved picture. | |
-| **Profile picture** | Optional image upload. A new file replaces the current picture. | |
-| **Banner** | Optional image upload. A new file replaces the current banner. | |
+| Field | Type | What to put in it | Example |
+| --- | --- | --- | --- |
+| **Nickname** | text | The bot's nickname here. Leave it empty to remove it. | `DOORS Wiki Helper` |
+| **Bio** | text (multiline) | Short text shown in the panel and applied to the bot's profile. Leave it empty to remove it. | `Editing help for the DOORS Wiki` |
+| **Remove profile picture** | checkbox | Check to clear the saved picture. | |
+| **Profile picture** | file upload | Optional image upload. A new file replaces the current picture. | |
+| **Banner** | file upload | Optional image upload. A new file replaces the current banner. | |
 
 Changing the nickname needs the **Change Nickname** permission; if Discord
 rejects the update, check **Manage Nicknames** too. An empty nickname or bio
@@ -102,10 +102,10 @@ re-registers commands, and `/upload` only exists while **Uploads** is on.
 
 Open it from **More features bundled here...** while `/speedrun` is enabled.
 
-| Field | What to put in it |
-| --- | --- |
-| **Games shown in /speedrun** | Check `sb64`, `sr`, `abj`, `utg` and/or `ufg`. Only checked games get subcommands. |
-| **Button emoji ID** | A custom emoji mention such as `<:timer:123456789012345678>` or its numeric ID. Empty uses the default. |
+| Field | Type | What to put in it |
+| --- | --- | --- |
+| **Games shown in /speedrun** | multiselect (checkbox group) | Check `sb64`, `sr`, `abj`, `utg` and/or `ufg`. Only checked games get subcommands. |
+| **Button emoji ID** | text (emoji ID) | A custom emoji mention such as `<:timer:123456789012345678>` or its numeric ID. Empty uses the default. |
 
 ## More settings
 

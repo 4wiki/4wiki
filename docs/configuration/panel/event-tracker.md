@@ -12,13 +12,13 @@ tracker posts announcements on its own.
 
 ## Fields
 
-| Field | What to put in it |
-| --- | --- |
-| **Visibility** | `Public` or `Private`. |
-| **Grace period after an event ends (days)** | `0` or more. How long a finished event is still posted. |
-| **Ping role** | Optional role pinged for event posts. |
-| **Channels** | Up to 25 channels for event announcements. |
-| **Advanced** | One `key: value,` per line for the less common settings. |
+| Field | Type | What to put in it |
+| --- | --- | --- |
+| **Visibility** | radio | `Public` or `Private`. |
+| **Grace period after an event ends (days)** | integer | `0` or more. How long a finished event is still posted. |
+| **Ping role** | role select | Optional role pinged for event posts. |
+| **Channels** | multiselect (channel select) | Up to 25 channels for event announcements. |
+| **Advanced** | text (multiline) | One `key: value,` per line for the less common settings. |
 
 ## Advanced layout
 

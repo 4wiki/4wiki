@@ -10,12 +10,12 @@ To find it in the admin panel, open **More features bundled here... → Upload**
 
 ## Fields
 
-| Field                                 | What to put in it                                                  |
-| ------------------------------------- | ------------------------------------------------------------------ |
-| **Pending upload expiry (minutes)**   | Positive number, at most 35791.                                    |
-| **Max file size (MB)**                | Positive number, at most 2048, and no larger than the total limit. |
-| **Max total size (MB)**               | Positive number, at most 2048.                                     |
-| **MediaWiki session reuse (minutes)** | Positive number. How long a login session is kept.                 |
+| Field | Type | What to put in it |
+| --- | --- | --- |
+| **Pending upload expiry (minutes)** | integer | Positive number, at most 35791. |
+| **Max file size (MB)** | integer | Positive number, at most 2048, and no larger than the total limit. |
+| **Max total size (MB)** | integer | Positive number, at most 2048. |
+| **MediaWiki session reuse (minutes)** | integer | Positive number. How long a login session is kept. |
 
 ## Example
 

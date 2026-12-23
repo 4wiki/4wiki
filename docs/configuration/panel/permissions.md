@@ -8,9 +8,9 @@ To find it in the admin panel, open **Miscellaneous bot settings... → Permissi
 
 ## Fields
 
-| Field | What to put in it |
-| --- | --- |
-| **Roles that can use interwiki** | Up to 25 roles allowed to use interwiki links. Leave it empty for `@everyone`. |
+| Field | Type | What to put in it |
+| --- | --- | --- |
+| **Roles that can use interwiki** | multiselect (role select) | Up to 25 roles allowed to use interwiki links. Leave it empty for `@everyone`. |
 
 ## Example
 
