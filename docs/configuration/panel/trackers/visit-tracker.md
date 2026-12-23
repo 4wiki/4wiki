@@ -1,4 +1,12 @@
+---
+description: Posts visit milestones
+tags:
+  - roblox
+---
+
 # Visit tracker
+
+{% include "../../../.gitbook/includes/roblox-feature-callout.md" %}
 
 Watches Roblox universes for visit milestones and posts them in the selected channels. Each channel can track its own set of universes, with optional per-universe pings and milestone intervals.
 

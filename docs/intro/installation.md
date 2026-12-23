@@ -58,4 +58,4 @@ Invite the bot and run `/panel` in a server. A newly added server only has `/pan
 ## Next steps
 
 * Read [Configuration](../config/configuration.md) for `config.js` and the `.env` settings.
-* See [Deployment](../deploy/deployment.md) for requirements and runtime details.
+* See [Deployment](../dev/deployment.md) for requirements and runtime details.

@@ -2,7 +2,11 @@
 hidden: true
 ---
 
-# Cosmetic
+# Cosmetic querying
+
+{% hint style="info" %}
+This command is only available for the [untitled tag game wiki](https://dsc.gg/utgwiki) server.
+{% endhint %}
 
 Chooses which wiki `/cosmetic` reads outfit names from. When someone looks up an outfit, 4wiki searches that wiki's pages, so the wiki must already be enabled for the server.
 
@@ -10,8 +14,8 @@ To find it in the admin panel, open **More features bundled here... → Cosmetic
 
 ## Fields
 
-| Field | Type | What to put in it |
-| --- | --- | --- |
+| Field                            | Type | What to put in it                                                               |
+| -------------------------------- | ---- | ------------------------------------------------------------------------------- |
 | **Wiki used for outfit lookups** | text | The short name of an existing wiki, lowercase. Defaults to `untitled-tag-game`. |
 
 ## Example
@@ -24,10 +28,8 @@ The value is matched against the wikis saved for the server. An unknown wiki is 
 
 ## Enabling the feature
 
-Enable `/cosmetic` in `/panel` → **Commands**. It is only registered in the
-cosmetic server (`COSMETIC.guildId`).
+Enable `/cosmetic` in `/panel` → **Commands**. It is only registered in the cosmetic server (`COSMETIC.guildId`).
 
 ## Using the command
 
-`/cosmetic outfit name:<outfit>` looks up an outfit. Add `game` to filter by
-`Legacy` or `Recode`, and `ephemeral` to keep the reply private.
+`/cosmetic outfit name:<outfit>` looks up an outfit. Add `game` to filter by `Legacy` or `Recode`, and `ephemeral` to keep the reply private.

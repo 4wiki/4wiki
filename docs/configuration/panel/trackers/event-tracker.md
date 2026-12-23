@@ -1,4 +1,12 @@
+---
+description: Posts Roblox experience events
+tags:
+  - roblox
+---
+
 # Event tracker
+
+{% include "../../../.gitbook/includes/roblox-feature-callout.md" %}
 
 Polls Roblox experience events and posts Discord announcements for new ones. Visibility, look-ahead and the grace period decide which events are followed and how long they stay posted.
 

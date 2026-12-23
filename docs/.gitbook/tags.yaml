@@ -1,0 +1,9 @@
+- tag: roblox
+  label: Roblox feature
+  note: Used to show that this is a Roblox feature and is not for generic use
+  color: blue
+- tag: experimental
+  label: Experimental
+  note: Used to mark something as beta
+  icon: flask
+  color: $success

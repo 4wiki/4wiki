@@ -1,6 +1,10 @@
+---
+description: Mirror new talk page topics
+---
+
 # Talk watcher
 
-Mirrors new talk-page topics from the selected wikis into one channel through a webhook. User talk, Blog talk and User blog talk are skipped.
+Mirrors new talk-page topics from the selected wikis into one channel through a webhook. User talk, Blog talk and User blog talk namespaces are skipped.
 
 To find it in the admin panel, open **More features bundled here... → Talk watcher**.
 

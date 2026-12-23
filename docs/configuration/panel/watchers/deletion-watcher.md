@@ -1,3 +1,7 @@
+---
+description: Posts new pages in a deletion category
+---
+
 # Deletion watcher
 
 Checks a wiki's deletion category and posts new candidates with their reasons into a channel.

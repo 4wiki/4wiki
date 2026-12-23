@@ -3,6 +3,7 @@
 ## Introduction <a href="#intro" id="intro"></a>
 
 * [4wiki documentation](README.md "Landing")
+* [Repository](https://github.com/4wiki/4wiki)
 * [Installation](intro/installation.md)
 
 ## <i class="fa-gears">:gears:</i> Configuration <a href="#config" id="config"></a>
@@ -29,12 +30,12 @@
   * [Talk watcher](configuration/panel/watchers/talk-watcher.md)
   * [Deletion watcher](configuration/panel/watchers/deletion-watcher.md)
   * [Twitter watcher](configuration/panel/watchers/twitter-watcher.md)
-* [Upload](configuration/panel/upload.md)
+* [Uploading files](configuration/panel/upload.md)
 * [Contribution leaderboards](configuration/panel/contribution-leaderboards.md)
-* [Cosmetic](configuration/panel/cosmetic.md)
+* [Cosmetic querying](configuration/panel/cosmetic.md)
 
-## <i class="fa-terminal">:terminal:</i> For nerds <a href="#deploy" id="deploy"></a>
+## <i class="fa-code">:code:</i> For nerds <a href="#dev" id="dev"></a>
 
-* [Deployment](deploy/deployment.md)
-* [Development](deploy/development.md)
-* [Troubleshooting](deploy/troubleshooting.md)
+* [Deployment](dev/deployment.md)
+* [Development](dev/development.md)
+* [Troubleshooting](dev/troubleshooting.md)
