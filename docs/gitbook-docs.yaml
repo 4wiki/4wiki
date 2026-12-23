@@ -32,13 +32,13 @@ site:
           key: space-commands
           title: Commands and features
           path: commands
-          default: true
           content:
             directory: ./commands
         - type: space
           key: space-deployment
           title: Deployment
           path: deployment
+          default: true
           content:
             directory: ./deployment
     - type: section
