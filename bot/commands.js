@@ -189,7 +189,7 @@ const commands = [
         options: [
             {
                 name: 'game',
-                description: 'A Roblox game link, place ID or shortcut',
+                description: 'A Roblox game name, link, place ID or shortcut',
                 type: 3, // string
                 required: true,
                 autocomplete: true

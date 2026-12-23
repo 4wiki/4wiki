@@ -1,3 +1,4 @@
+const crypto = require("crypto");
 const { fetch } = require("./utils/index.js");
 const { newContainer } = require("./container.js");
 const { getServerFeature, getGameShortcuts } = require("./serverConfig.js");
@@ -31,10 +32,63 @@ function resolveGameInput(input, shortcuts = {}) {
     return match ? String(match[1]).trim() : value;
 }
 
-async function fetchJson(url) {
-    const response = await fetch(url, { signal: AbortSignal.timeout(10000) });
+async function fetchJson(url, timeoutMs = 10000) {
+    const response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
     if (!response.ok) throw new Error(`Roblox API returned HTTP ${response.status} (${url})`);
     return response.json();
+}
+
+// omni-search results are cached briefly: autocomplete fires on every
+// keystroke, and the same query often repeats.
+const SEARCH_CACHE_TTL_MS = 60 * 1000;
+const searchCache = new Map();
+
+// roblox's omni-search covers what a shortcut list cannot: any game by name.
+// returns the matching games, best first, each { placeId, universeId, name,
+// creatorName, playerCount }. the session id is an analytics token, so any
+// uuid will do.
+async function searchRobloxGames(query, { limit = 25, timeoutMs = 10000 } = {}) {
+    const text = String(query ?? "").trim();
+    if (!text) return [];
+    const cacheKey = text.toLowerCase();
+    const cached = searchCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < SEARCH_CACHE_TTL_MS) {
+        return cached.games.slice(0, limit);
+    }
+
+    const params = new URLSearchParams({
+        searchQuery: text,
+        sessionId: crypto.randomUUID(),
+        pageType: "games"
+    });
+    const json = await fetchJson(`https://apis.roblox.com/search-api/omni-search?${params}`, timeoutMs);
+    const groups = Array.isArray(json?.searchResults) ? json.searchResults : [];
+    const games = [];
+    const seen = new Set();
+    for (const group of groups) {
+        const contents = Array.isArray(group?.contents) ? group.contents : [];
+        for (const content of contents) {
+            const placeId = content?.rootPlaceId ? String(content.rootPlaceId) : null;
+            if (!placeId || seen.has(placeId)) continue;
+            seen.add(placeId);
+            games.push({
+                placeId,
+                universeId: content.universeId ? String(content.universeId) : null,
+                name: String(content.name || `Place ${placeId}`).trim(),
+                creatorName: String(content.creatorName || "").trim(),
+                playerCount: Number(content.playerCount) || 0
+            });
+        }
+    }
+
+    searchCache.set(cacheKey, { at: Date.now(), games });
+    while (searchCache.size > 100) searchCache.delete(searchCache.keys().next().value);
+    return games.slice(0, limit);
+}
+
+async function searchRobloxGame(query) {
+    const games = await searchRobloxGames(query, { limit: 1 });
+    return games[0]?.placeId || null;
 }
 
 // thumbnails and the place list are nice-to-have: their failure must not take
@@ -71,11 +125,19 @@ function viewGameButton(url) {
         .setURL(url);
 }
 
-// resolves a place id or link to everything the /game card shows.
-// returns { error: "invalid" } or { error: "not_found", placeId } on failure.
+// resolves a place id, link or game name to everything the /game card shows.
+// returns { error: "invalid" } or { error: "not_found", placeId|query } on failure.
 async function fetchRobloxGame(input) {
-    const placeId = parsePlaceId(input);
-    if (!placeId) return { error: "invalid" };
+    const text = String(input ?? "").trim();
+    if (!text) return { error: "invalid" };
+
+    // a name that is not a shortcut, id or link is searched on roblox, and the
+    // first game result stands in for it.
+    let placeId = parsePlaceId(text);
+    if (!placeId) {
+        placeId = await searchRobloxGame(text);
+        if (!placeId) return { error: "not_found", query: text };
+    }
 
     const universeJson = await fetchJson(`https://apis.roblox.com/universes/v1/places/${placeId}/universe`);
     const universeId = universeJson?.universeId;
@@ -376,4 +438,4 @@ registerPanelModal("gameshortcuts", (guild, { modal, formatGameShortcuts }) => {
     return modal;
 });
 
-module.exports = { parsePlaceId, resolveGameInput, fetchRobloxGame, buildGameMessage, fetchUniversePlaces, fetchPlaceIcon, buildPlaceDetailsMessage };
+module.exports = { parsePlaceId, resolveGameInput, searchRobloxGame, searchRobloxGames, fetchRobloxGame, buildGameMessage, fetchUniversePlaces, fetchPlaceIcon, buildPlaceDetailsMessage };
