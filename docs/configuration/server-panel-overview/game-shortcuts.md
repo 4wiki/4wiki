@@ -24,4 +24,4 @@ with the first problem line and the entries that could still be read. Common
 hints: a missing quote around a name, a missing comma between entries, or a
 missing colon.
 
-[Back to More settings](more-settings.md)
+[Back to Server panel overview](README.md)

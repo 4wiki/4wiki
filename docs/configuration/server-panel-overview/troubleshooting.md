@@ -17,4 +17,4 @@ Errors from the panel and what they mean.
 | `Unknown wiki key …` | Add the wiki first, then use its key. |
 | `Roblox game cards are disabled in this server.` | Enable **Roblox games** in the features modal. |
 
-[Back to More settings](more-settings.md)
+[Back to Server panel overview](README.md)

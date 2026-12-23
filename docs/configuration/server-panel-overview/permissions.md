@@ -9,4 +9,4 @@
 Selecting `@everyone` stores an empty list, so the decision survives export and
 import.
 
-[Back to More settings](more-settings.md)
+[Back to Server panel overview](README.md)

@@ -55,4 +55,4 @@ The red **Reset to config.js** button asks for confirmation first. Confirming:
 This cannot be undone from the panel. Export the configuration first if you may
 want it back.
 
-[Back to More settings](more-settings.md)
+[Back to Server panel overview](README.md)

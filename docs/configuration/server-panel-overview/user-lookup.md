@@ -12,4 +12,4 @@ fallback (bureaucrat, sysop, interface-admin, bot, rollbacker, patroller,
 autopatrolled, checkuser, oversight, confirmed). Four checkbox groups of ten are
 shown at most. Groups that are hidden but not listed right now stay hidden.
 
-[Back to More settings](more-settings.md)
+[Back to Server panel overview](README.md)

@@ -13,4 +13,4 @@ is enabled)
 The defaults are 15 minutes, 100 MB, 200 MB and 10 minutes. All four values are
 required and are stored as milliseconds or bytes.
 
-[Back to More settings](more-settings.md)
+[Back to Server panel overview](README.md)

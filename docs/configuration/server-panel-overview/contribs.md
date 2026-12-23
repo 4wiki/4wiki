@@ -7,4 +7,4 @@ feature is enabled)
 | --- | --- |
 | **Score emoji ID** | A custom emoji mention such as `<:star:123456789012345678>` or its numeric ID. Empty uses the default. |
 
-[Back to More settings](more-settings.md)
+[Back to Server panel overview](README.md)

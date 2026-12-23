@@ -9,4 +9,4 @@
 
 An unknown key is rejected with "Unknown wiki key".
 
-[Back to More settings](more-settings.md)
+[Back to Server panel overview](README.md)
