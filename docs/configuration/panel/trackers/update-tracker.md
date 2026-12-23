@@ -1,7 +1,8 @@
 ---
 description: Posts game update announcements
 tags:
-  - roblox
+  - tag: roblox
+    primary: true
 ---
 
 # Update tracker

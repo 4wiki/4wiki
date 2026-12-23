@@ -1,7 +1,8 @@
 ---
 description: Posts visit milestones
 tags:
-  - roblox
+  - tag: roblox
+    primary: true
 ---
 
 # Visit tracker

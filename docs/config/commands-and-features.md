@@ -6,36 +6,13 @@ Commands are registered per server, not globally. A command, wiki preset or spee
 
 ## Slash commands
 
-| Command                                             | What it does                                                             |
-| --------------------------------------------------- | ------------------------------------------------------------------------ |
-| [`/speedrun`](panel/#speedrun-configuration)        | Speedrun helpers and presets.                                            |
-| [`/contribs`](../configuration/panel/contribution-leaderboards.md)   | Contribution scores for a wiki.                                          |
-| [`/wiki`](wiki-selection.md)                                 | Wiki page lookup.                                                        |
-| [`/game`](../configuration/panel/embedding/roblox-game-embedding.md) | Roblox game card, with shortcut autocomplete and Roblox search fallback. |
-| [`/parse`](wiki-selection.md)                                | Parses wiki text.                                                        |
-| [`/user`](../configuration/panel/embedding/user-embedding.md)                     | User profile lookup.                                                     |
-| [`/random`](wiki-selection.md)                               | Random wiki page.                                                        |
-| [`/cosmetic`](../configuration/panel/cosmetic.md)   | Registered only in `COSMETIC.guildId`.                                   |
-| [`/admin`](panel/config-transfer.md)                | Administrative helpers.                                                  |
-| [`/upload`](../configuration/panel/upload.md)       | Registered only in `UPLOAD.guildId`.                                     |
+<table><thead><tr><th width="305">Command</th><th width="100" align="center">Default</th><th>What it does</th></tr></thead><tbody><tr><td><a href="panel/#speedrun-configuration"><code>/speedrun</code></a></td><td align="center"></td><td>Speedrun helpers and presets.</td></tr><tr><td><a href="../configuration/panel/contribution-leaderboards.md"><code>/contribs</code></a></td><td align="center"></td><td>Contribution scores for a wiki.</td></tr><tr><td><a href="wiki-selection.md"><code>/wiki</code></a></td><td align="center">✓</td><td>Wiki page lookup.</td></tr><tr><td><a href="../configuration/panel/embedding/roblox-game-embedding.md"><code>/game</code></a></td><td align="center"></td><td>Roblox game card, with shortcut autocomplete and Roblox search fallback.</td></tr><tr><td><a href="wiki-selection.md"><code>/parse</code></a></td><td align="center"></td><td>Parses wiki text.</td></tr><tr><td><a href="../configuration/panel/embedding/user-embedding.md"><code>/user</code></a></td><td align="center"></td><td>User profile lookup.</td></tr><tr><td><a href="wiki-selection.md"><code>/random</code></a></td><td align="center"></td><td>Random wiki page.</td></tr><tr><td><a href="../configuration/panel/cosmetic.md"><code>/cosmetic</code></a></td><td align="center"></td><td>Registered only in <code>COSMETIC.guildId</code>.</td></tr><tr><td><a href="panel/config-transfer.md"><code>/admin</code></a></td><td align="center"></td><td>Administrative helpers.</td></tr><tr><td><a href="../configuration/panel/upload.md"><code>/upload</code></a></td><td align="center"></td><td>Registered only in <code>UPLOAD.guildId</code>.</td></tr></tbody></table>
 
 `/panel` and `/setup` open the server panel described in [Server panel overview](panel/).
 
 ## Background features
 
-| Feature                                                                            | Default | Purpose                                      |
-| ---------------------------------------------------------------------------------- | ------- | -------------------------------------------- |
-| [`inlineText`](wiki-selection.md)                                                           | on      | Parses inline wiki syntax in messages.       |
-| `voiceMessages`                                                                    | on      | Sends audio files as Discord voice messages. |
-| [`robloxGame`](../configuration/panel/embedding/roblox-game-embedding.md)                           | off     | Enables `/game` and `[[game:...]]`.          |
-| [`visitTracker`](../configuration/panel/trackers/visit-tracker.md)                          | off     | Roblox visit/update tracking.                |
-| [`eventTracker`](../configuration/panel/trackers/event-tracker.md)                          | off     | Roblox experience events.                    |
-| [`discordEvents`](../configuration/panel/trackers/event-tracker.md#creating-discord-events) | off     | Discord scheduled events.                    |
-| [`deletionWatch`](../configuration/panel/watchers/deletion-watcher.md)                      | off     | Deletion-candidate watcher.                  |
-| [`talkWatch`](../configuration/panel/watchers/talk-watcher.md)                              | off     | Talk-page watcher.                           |
-| [`uploads`](../configuration/panel/upload.md)                                      | off     | Wiki file uploads.                           |
-| [`contributionScores`](../configuration/panel/contribution-leaderboards.md)                         | off     | Contribution score leaderboard.              |
-| [`twitterWatch`](../configuration/panel/watchers/twitter-watcher.md)                        | off     | Twitter/X watcher.                           |
+<table><thead><tr><th>Feature</th><th width="99.800048828125" align="center" valign="middle">Default</th><th>Purpose</th></tr></thead><tbody><tr><td><a href="wiki-selection.md"><code>inlineText</code></a></td><td align="center" valign="middle">✓</td><td>Parses inline wiki syntax in messages.</td></tr><tr><td><code>voiceMessages</code></td><td align="center" valign="middle">✓</td><td>Sends audio files as Discord voice messages.</td></tr><tr><td><a href="../configuration/panel/embedding/roblox-game-embedding.md"><code>robloxGame</code></a></td><td align="center" valign="middle"></td><td>Enables <code>/game</code> and <code>[[game:...]]</code>.</td></tr><tr><td><a href="../configuration/panel/trackers/visit-tracker.md"><code>visitTracker</code></a></td><td align="center" valign="middle"></td><td>Roblox visit/update tracking.</td></tr><tr><td><a href="../configuration/panel/trackers/event-tracker.md"><code>eventTracker</code></a></td><td align="center" valign="middle"></td><td>Roblox experience events.</td></tr><tr><td><a href="../configuration/panel/trackers/event-tracker.md#creating-discord-events"><code>discordEvents</code></a></td><td align="center" valign="middle"></td><td>Discord scheduled events.</td></tr><tr><td><a href="../configuration/panel/watchers/deletion-watcher.md"><code>deletionWatch</code></a></td><td align="center" valign="middle"></td><td>Deletion-candidate watcher.</td></tr><tr><td><a href="../configuration/panel/watchers/talk-watcher.md"><code>talkWatch</code></a></td><td align="center" valign="middle"></td><td>Talk-page watcher.</td></tr><tr><td><a href="../configuration/panel/upload.md"><code>uploads</code></a></td><td align="center" valign="middle"></td><td>Wiki file uploads.</td></tr><tr><td><a href="../configuration/panel/contribution-leaderboards.md"><code>contributionScores</code></a></td><td align="center" valign="middle"></td><td>Contribution score leaderboard.</td></tr><tr><td><a href="../configuration/panel/watchers/twitter-watcher.md"><code>twitterWatch</code></a></td><td align="center" valign="middle"></td><td>Twitter/X watcher.</td></tr></tbody></table>
 
 ## Inline syntax
 

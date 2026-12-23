@@ -1,7 +1,8 @@
 ---
 description: Posts Roblox experience events
 tags:
-  - roblox
+  - tag: roblox
+    primary: true
 ---
 
 # Event tracker

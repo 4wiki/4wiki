@@ -1,5 +1,5 @@
 - tag: roblox
-  label: Roblox feature
+  label: Roblox
   note: Used to show that this is a Roblox feature and is not for generic use
   color: blue
 - tag: experimental

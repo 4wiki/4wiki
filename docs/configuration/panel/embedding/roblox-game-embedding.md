@@ -1,6 +1,7 @@
 ---
 tags:
-  - roblox
+  - tag: roblox
+    primary: true
 ---
 
 # Roblox game embedding
