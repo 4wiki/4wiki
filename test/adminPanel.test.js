@@ -134,3 +134,21 @@ test("export and import keep the deletion category and ping role", () => {
     assert.equal(imported.deletionCategory, "Category:Pages for deletion");
     assert.equal(imported.deletionRoleId, "123456789012345678");
 });
+
+test("the upload server's feature picker continues after Discord's ten-option limit", () => {
+    const { UPLOAD } = require("../config.js");
+    const groups = buildModal("features", { id: UPLOAD.guildId }).toJSON().components.map(label => label.component);
+    assert.deepEqual(groups.map(group => group.custom_id), ["features", "features1"]);
+    assert.equal(groups[0].options.length, 10);
+    assert.ok(groups[1].options.length > 0 && groups[1].options.length <= 10);
+
+    const options = groups.flatMap(group => group.options);
+    assert.equal(new Set(options.map(option => option.value)).size, options.length);
+    assert.ok(groups[1].options.some(option => option.value === "uploads"));
+    assert.ok(options.some(option => option.value === "talkWatch"));
+    for (const feature of ["robloxGame", "visitTracker", "updateTracker", "eventTracker"]) {
+        assert.match(options.find(option => option.value === feature)?.description ?? "", /Roblox/);
+    }
+    assert.ok(!labels("features").flatMap(label => label.component.options)
+        .some(option => option.value === "uploads" || option.value === "talkWatch"));
+});
