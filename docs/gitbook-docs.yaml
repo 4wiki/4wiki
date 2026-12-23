@@ -23,11 +23,6 @@ site:
           content:
             directory: ./configuration
             language: en
-    - type: section
-      key: section-reference
-      title: Reference
-      path: reference
-      children:
         - type: space
           key: space-commands
           title: Commands and features
@@ -38,18 +33,11 @@ site:
           key: space-deployment
           title: Deployment
           path: deployment
-          default: true
           content:
             directory: ./deployment
-    - type: section
-      key: section-contributing
-      title: Contributing
-      path: contributing
-      children:
         - type: space
           key: space-development
           title: Development
           path: development
-          default: true
           content:
             directory: ./development
