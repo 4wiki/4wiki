@@ -31,7 +31,7 @@ layout:
 
 <button type="button" class="button secondary" data-action="ask" data-query="How do I get started with WikiGuy?" data-icon="rocket-launch">Get started</button><button type="button" class="button secondary" data-action="ask" data-query="How do I configure WikiGuy?" data-icon="gear">Configure</button><button type="button" class="button secondary" data-action="ask" data-query="What commands does WikiGuy have?" data-icon="terminal">Commands</button><button type="button" class="button secondary" data-action="ask" data-query="How do I contribute to WikiGuy?" data-icon="code-pull-request">Contribute</button>
 
-<table data-view="cards"><thead><tr><th></th><th></th><th></th><th data-hidden data-card-target data-type="content-ref"></th></tr></thead><tbody><tr><td><h4><i class="fa-book" style="color:$primary;">:book:</i></h4></td><td><strong>Guide</strong></td><td>Install the bot, configure it, and learn the server panel.</td><td><a href="https://app.gitbook.com/s/z6ePbbQPVr0vHyPqMSHu/">Getting started</a></td></tr><tr><td><h4><i class="fa-terminal" style="color:$primary;">:terminal:</i></h4></td><td><strong>Reference</strong></td><td>Slash commands, background features and deployment notes.</td><td><a href="https://app.gitbook.com/s/GWiLHorIsQyp6O1VXTqr/">Commands and features</a></td></tr><tr><td><h4><i class="fa-code" style="color:$primary;">:code:</i></h4></td><td><strong>Contributing</strong></td><td>Code layout, running the bot locally, tests and style.</td><td><a href="https://app.gitbook.com/s/6DJMPDMzofjrhYtIsNUL/">Development</a></td></tr></tbody></table>
+<table data-view="cards"><thead><tr><th></th><th></th><th></th><th data-hidden data-card-target data-type="content-ref"></th></tr></thead><tbody><tr><td><h4><i class="fa-book" style="color:$primary;">:book:</i></h4></td><td><strong>Guide</strong></td><td>Install the bot, configure it, and learn the server panel.</td><td><a href="installation.md">Getting started</a></td></tr><tr><td><h4><i class="fa-terminal" style="color:$primary;">:terminal:</i></h4></td><td><strong>Reference</strong></td><td>Slash commands, background features and deployment notes.</td><td><a href="https://app.gitbook.com/s/GWiLHorIsQyp6O1VXTqr/">Commands and features</a></td></tr><tr><td><h4><i class="fa-code" style="color:$primary;">:code:</i></h4></td><td><strong>Contributing</strong></td><td>Code layout, running the bot locally, tests and style.</td><td><a href="https://app.gitbook.com/s/6DJMPDMzofjrhYtIsNUL/">Development</a></td></tr></tbody></table>
 
 {% columns %}
 {% column width="50%" %}
@@ -93,7 +93,7 @@ Check that `.env` has a valid `DISCORD_TOKEN`, and that Node.js 22.13.0 or newer
 
 With WikiGuy running, use the Guide for setup and the Reference for commands.
 
-<a href="https://app.gitbook.com/s/z6ePbbQPVr0vHyPqMSHu/" class="button primary" data-icon="book-open">Guide</a> <a href="https://app.gitbook.com/s/GWiLHorIsQyp6O1VXTqr/" class="button secondary" data-icon="terminal">Reference</a>
+<a href="installation.md" class="button primary" data-icon="book-open">Guide</a> <a href="https://app.gitbook.com/s/GWiLHorIsQyp6O1VXTqr/" class="button secondary" data-icon="terminal">Reference</a>
 {% endcolumn %}
 
 {% column width="50%" %}
@@ -112,7 +112,7 @@ cp .env.example .env
 ```
 {% endcode %}
 
-<a href="https://app.gitbook.com/s/z6ePbbQPVr0vHyPqMSHu/installation" class="button primary">Installation guide</a><a href="https://github.com/4wiki/4wiki" class="button secondary">GitHub</a>
+<a href="installation.md" class="button primary">Installation guide</a><a href="https://github.com/4wiki/4wiki" class="button secondary">GitHub</a>
 {% endstep %}
 
 {% step %}
@@ -144,7 +144,7 @@ Invite the bot and run `/panel` in your server. A newly added server only has `/
 
 | Page                                                                                      | What you will find                                                                           |
 | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| [Getting started](https://app.gitbook.com/s/z6ePbbQPVr0vHyPqMSHu/)                        | Requirements, installation and the first run.                                                |
+| [Getting started](installation.md)                        | Requirements, installation and the first run.                                                |
 | [Configuration](https://app.gitbook.com/s/JboUJLZMscwiD0NxIMYq/)                          | `config.js`, `.env`, per-server precedence and the main settings.                            |
 | [Wikis and shortcuts](https://app.gitbook.com/s/JboUJLZMscwiD0NxIMYq/wikis-and-shortcuts) | Wikilinks, interwiki links, choosing a wiki and game shortcuts.                              |
 | [Server panel](https://app.gitbook.com/s/MAAOGBPl1qQPihUBmz4C/)                           | `/panel`: profile, commands, features, watchers, trackers, backups and config import/export. |
@@ -159,7 +159,7 @@ Invite the bot and run `/panel` in your server. A newly added server only has `/
 * **Set up a new server** - open the [Server panel](https://app.gitbook.com/s/MAAOGBPl1qQPihUBmz4C/) and save a default wiki first.
 * **Add or change a wiki** - see [Wikis and shortcuts](https://app.gitbook.com/s/JboUJLZMscwiD0NxIMYq/wikis-and-shortcuts).
 * **Send audio as a voice message** - see [Commands and features](https://app.gitbook.com/s/GWiLHorIsQyp6O1VXTqr/).
-* **Run the bot yourself** - start at [Installation](https://app.gitbook.com/s/z6ePbbQPVr0vHyPqMSHu/installation).
+* **Run the bot yourself** - start at [Installation](installation.md).
 * **Change tracker or watcher behaviour** - see [Server panel](https://app.gitbook.com/s/MAAOGBPl1qQPihUBmz4C/) and [Deployment](https://app.gitbook.com/s/g6grkiicm3MJLYMeLmbk/).
 
 ## About the project

@@ -1,5 +1,15 @@
 # Installation
 
+This page covers the requirements and the first run.
+
+## Requirements
+
+- Node.js 22.13.0 or newer
+- FFmpeg and ffprobe on the `PATH` (or pointed at with `FFMPEG_PATH` /
+  `FFPROBE_PATH`) if audio should be sent as voice messages
+- A Discord application and bot token from the
+  [Discord Developer Portal](https://discord.com/developers/applications)
+
 ## 1. Clone the repository
 
 ```bash

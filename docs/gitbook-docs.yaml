@@ -17,13 +17,6 @@ site:
             directory: ./introduction
             language: en
         - type: space
-          key: space-getting-started
-          title: Getting started
-          path: getting-started
-          content:
-            directory: ./getting-started
-            language: en
-        - type: space
           key: space-configuration
           title: Configuration
           path: configuration
