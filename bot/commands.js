@@ -1,7 +1,7 @@
 const { WIKIS, COSMETIC, UPLOAD } = require("../config.js");
 const { LabelBuilder } = require("discord.js");
 const { registerPanelModal } = require("./panel/registry.js");
-const { checkboxGroup } = require("./panel/fields.js");
+const { checkboxGroup, MAX_CHECKBOX_OPTIONS } = require("./panel/fields.js");
 const { getEnabledWikiKeys, getServerWikis, getServerCommandEnabled, isSpeedrunGameEnabled, getServerFeature, isServerConfigured, getDefaultWikiKey } = require("../functions/serverConfig.js");
 const { uploadCommand } = require("../exclusive/doorswiki/uploadfile.js");
 const { hasContributionScores } = require("../functions/contribs.js");
@@ -517,19 +517,29 @@ registerPanelModal("commands", (guild, { modal, getModalCommands }) => {
 });
 
 registerPanelModal("features", (guild, { modal, getAvailableFeatures, FEATURE_LABELS, FEATURE_DESCRIPTIONS }) => {
-    modal.setTitle("Features").addLabelComponents(
-        new LabelBuilder().setLabel("Enabled features").setCheckboxGroupComponent(
-            checkboxGroup({
-                id: "features",
-                options: getAvailableFeatures(guild.id).map(name => ({
-                    label: FEATURE_LABELS[name] || name,
-                    value: name,
-                    description: FEATURE_DESCRIPTIONS[name],
-                    default: getServerFeature(guild.id, name)
-                }))
-            })
-        )
-    );
+    const names = getAvailableFeatures(guild.id);
+    // a checkbox group holds at most 10 options, so the features are split
+    // over several groups (same id scheme as the handler that reads them).
+    const labels = [];
+    for (let index = 0; index < names.length; index += MAX_CHECKBOX_OPTIONS) {
+        const group = names.slice(index, index + MAX_CHECKBOX_OPTIONS);
+        labels.push(
+            new LabelBuilder()
+                .setLabel(index === 0 ? "Enabled features" : "Enabled features (more)")
+                .setCheckboxGroupComponent(
+                    checkboxGroup({
+                        id: index === 0 ? "features" : `features${index / MAX_CHECKBOX_OPTIONS}`,
+                        options: group.map(name => ({
+                            label: FEATURE_LABELS[name] || name,
+                            value: name,
+                            description: FEATURE_DESCRIPTIONS[name],
+                            default: getServerFeature(guild.id, name)
+                        }))
+                    })
+                )
+        );
+    }
+    modal.setTitle("Features").addLabelComponents(labels);
     return modal;
 });
 
