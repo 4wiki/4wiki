@@ -1,6 +1,6 @@
 $schema: https://api.gitbook.com/gitbook-docs.yaml
 site:
-  title: WikiGuy
+  title: 4wiki
   structure:
     - type: section
       key: section-guide
