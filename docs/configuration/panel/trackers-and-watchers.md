@@ -135,6 +135,24 @@ When `distribution` is set it wins over the channel select. Without it, the
 channel select re-routes the existing distribution without losing the
 universes already mapped to each channel.
 
+### Creating Discord events
+
+When enabled, 4wiki also mirrors each Roblox event as a Discord scheduled event
+in the server's event calendar. It remembers which Discord event belongs to
+which Roblox event, so a resync never creates a duplicate: changed titles,
+times or cover images are updated, and unchanged events are left alone.
+
+Turn it on in either place:
+
+- check **Create Discord events for new game events** in `/panel` →
+  **Customise features** (the `discordEvents` feature), or
+- set `createDiscordEvents: true` in the Advanced layout above.
+
+The bot needs **Create Events** and **Manage Events** in the server. Events are
+created with server-only privacy and an external location that points at the
+Roblox event page. In this deployment the calendar is managed in the tracker
+server (`TRACKER.guildId`).
+
 ## Talk watcher
 
 Mirrors new talk-page topics from the selected wikis into one channel through
