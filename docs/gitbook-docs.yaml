@@ -15,6 +15,7 @@ site:
           default: true
           content:
             directory: ./introduction
+            language: en
         - type: space
           key: space-getting-started
           title: Getting started
