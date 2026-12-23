@@ -6,7 +6,7 @@ const { parsePlaceId } = require("../../functions/robloxGame.js");
 const ADD_WIKI_TEMPLATE = {
     "example-wiki": {
         name: "Example Wiki",
-        baseUrl: "https://example.com",
+        baseUrl: "example.com",
         prefix: "example"
     }
 };
@@ -17,7 +17,9 @@ function formatLooseJson(value) {
     return JSON.stringify(value, null, 2)
         .replace(/"([A-Za-z0-9_$-]+)":/g, "$1:")
         .replace(/: "([^"\\]*)"/g, ": $1")
-        .replace(/(:\s*)https?:\/\//g, "$1");
+        // only URL fields lose their scheme: other values (such as a wiki name)
+        // must come back exactly as they were.
+        .replace(/^(\s*"?(?:baseUrl|apiEndpoint|articlePath)"?\s*:\s*)https?:\/\//gim, "$1");
 }
 
 // the field shows the entries without the outer braces; the parser adds them.
@@ -202,8 +204,7 @@ function normalizeLooseJson(text) {
     return out;
 }
 
-// quotes bare string values (leaves numbers, booleans, objects and arrays) and
-// restores https:// for URL fields that were shown without it.
+// quotes bare string values (leaves numbers, booleans, objects and arrays).
 function quoteBareValues(text) {
     return String(text).split(/\r?\n/).map(line => {
         const match = line.match(/^(\s*)([A-Za-z0-9_$-]+|"[^"]+")\s*:\s*(.*?)(,?)(\s*)$/);
@@ -217,8 +218,11 @@ function quoteBareValues(text) {
         const quoted = value.startsWith('"') && value.endsWith('"');
         const inner = quoted ? value.slice(1, -1) : value;
 
-        if (isUrlKey && !/^[a-z][a-z0-9+.-]*:\/\//i.test(inner)) {
-            value = `"https://${inner}"`;
+        if (isUrlKey) {
+            // quote URLs so the loose parser keeps their "://" together; a
+            // missing scheme is restored later (restoreUrlSchemes, or the wiki
+            // editor, which knows the existing wiki's scheme).
+            value = `"${inner}"`;
         } else if (!quoted) {
             if (/^\d{15,}$/.test(value)) {
                 // snowflake IDs must stay strings; numbers lose precision.
@@ -268,6 +272,37 @@ function restoreUrlSchemes(value) {
     return out;
 }
 
+// adds the scheme that was left off an entered URL: the existing value's
+// scheme first, so an http:// wiki isn't silently switched to https://, then
+// https. an explicit scheme always wins.
+function resolveUrlInput(value, existingValue) {
+    const raw = String(value ?? "").trim();
+    if (!raw) return "";
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(raw)) return raw;
+    const existingScheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(String(existingValue ?? "").trim())?.[1];
+    return `${existingScheme || "https"}://${raw.replace(/^\/+/, "")}`;
+}
+
+// resolves one wiki entry's URL fields against its saved version: a scheme
+// that was left off keeps the existing wiki's (http stays http), the saved
+// spelling is kept when nothing changed, and apiEndpoint/articlePath stay with
+// the old host only while the base URL is unchanged.
+function resolveWikiUrls(wiki, existing) {
+    const baseInput = String(wiki?.baseUrl ?? "").trim() || existing?.baseUrl || "";
+    let baseUrl = resolveUrlInput(baseInput, existing?.baseUrl).replace(/\/+$/, "");
+    const savedBase = existing ? resolveUrlInput(existing.baseUrl).replace(/\/+$/, "") : "";
+    const baseChanged = !existing || savedBase !== baseUrl;
+    if (!baseChanged && /^https?:\/\//i.test(String(existing.baseUrl || ""))) {
+        baseUrl = String(existing.baseUrl).trim();
+    }
+    return {
+        baseUrl,
+        baseChanged,
+        apiEndpoint: resolveUrlInput(String(wiki?.apiEndpoint ?? "").trim() || (!baseChanged ? existing?.apiEndpoint : ""), existing?.apiEndpoint),
+        articlePath: resolveUrlInput(String(wiki?.articlePath ?? "").trim() || (!baseChanged ? existing?.articlePath : ""), existing?.articlePath)
+    };
+}
+
 // splits braces, brackets and commas onto their own lines (outside strings) so
 // the line-based tolerant passes also work for one-line input.
 function expandForEditing(text) {
@@ -300,7 +335,9 @@ function expandForEditing(text) {
 //   "en": { ... },
 //   "zh": { ... }
 // indentation, unquoted keys/values and trailing commas don't matter.
-function parseJsonFragment(raw) {
+// restoreSchemes adds https:// to scheme-less URL fields; the wiki editor turns
+// it off because it resolves schemes against the existing wiki instead.
+function parseJsonFragment(raw, { restoreSchemes = true } = {}) {
     const text = String(raw || "").trim();
 
     const prepare = source => {
@@ -327,7 +364,8 @@ function parseJsonFragment(raw) {
     let lastError = null;
     for (const candidate of candidates) {
         try {
-            return { value: restoreUrlSchemes(JSON.parse(candidate)) };
+            const value = JSON.parse(candidate);
+            return { value: restoreSchemes ? restoreUrlSchemes(value) : value };
         } catch (error) {
             lastError = error;
         }
@@ -602,5 +640,5 @@ function formatWikiCatalogue(guildId) {
 }
 
 module.exports = {
-    ADD_WIKI_TEMPLATE, ADD_WIKI_PREFILL, formatLooseJson, stripOuterBraces, formatGameShortcuts, countBraces, parseLayoutValue, parseKeyValueLayout, formatWikiMap, normalizeLooseJson, quoteBareValues, closeOpenBraces, restoreUrlSchemes, expandForEditing, parseJsonFragment, describeJsonError, validateGameShortcuts, splitShortcutEntries, parseGameShortcuts, parseWikiMap, toEntryList, entryUniverseId, entryObject, foldLegacyTrackerRoutes, getTrackerDisplayDistribution, trackerUnionEntries, formatTrackerAspect, parseTrackerEntries, formatWikiCatalogue
+    ADD_WIKI_TEMPLATE, ADD_WIKI_PREFILL, formatLooseJson, stripOuterBraces, formatGameShortcuts, countBraces, parseLayoutValue, parseKeyValueLayout, formatWikiMap, normalizeLooseJson, quoteBareValues, closeOpenBraces, restoreUrlSchemes, resolveUrlInput, resolveWikiUrls, expandForEditing, parseJsonFragment, describeJsonError, validateGameShortcuts, splitShortcutEntries, parseGameShortcuts, parseWikiMap, toEntryList, entryUniverseId, entryObject, foldLegacyTrackerRoutes, getTrackerDisplayDistribution, trackerUnionEntries, formatTrackerAspect, parseTrackerEntries, formatWikiCatalogue
 };
