@@ -35,36 +35,6 @@ Copy `config_example.js` to `config.js` to start from the example. Settings are 
 
 ## Examples
 
-### Add a wiki and map channels to it
-
-```js
-const WIKIS = {
-    "wikipedia-en": {
-        name: "English Wikipedia",
-        baseUrl: "https://en.wikipedia.org",
-        apiEndpoint: "https://en.wikipedia.org/w/api.php",
-        articlePath: "https://en.wikipedia.org/wiki/",
-        prefix: "wikipedia",
-        default: true
-    },
-    "example-wiki": {
-        name: "Example Wiki",
-        baseUrl: "https://wiki.example.com",
-        apiEndpoint: "https://wiki.example.com/w/api.php",
-        articlePath: "https://wiki.example.com/wiki/",
-        prefix: "example",
-        emoji: "123456789012345678"
-    }
-};
-
-const WIKI_MAP = {
-    "123456789012345678": "example-wiki", // a channel ID
-    "987654321098765432": "wikipedia-en"  // a category ID
-};
-```
-
-`emoji` is optional, and `default: true` marks the fallback wiki when a channel has no mapping.
-
 ### Set per-server defaults
 
 ```js

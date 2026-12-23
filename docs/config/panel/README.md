@@ -16,7 +16,7 @@ Other members cannot open or submit the panel.
 | Control                                                        | What it opens                                                                                                                                                                                                                 |
 | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [**Profile**](./#profile)                                      | Nickname, bio, profile picture and banner for the bot in this server.                                                                                                                                                         |
-| [**Wiki configuration**](wiki-configuration.md)                | Default wiki, channel map, wiki catalogue and wiki removal.                                                                                                                                                                   |
+| [**Wiki configuration**](../wikis.md) | Default wiki, channel map, wiki catalogue and wiki removal. |
 | [**Customise features**](./#features)                          | Background feature toggles.                                                                                                                                                                                                   |
 | [**Commands**](./#commands)                                    | Slash command toggles.                                                                                                                                                                                                        |
 | [**More features bundled here...**](./#more-settings)          | Speedrun, Cosmetic, Game shortcuts, Visit tracker, Update tracker, Event tracker, Contribs, Upload, Talk watcher, Deletion watcher and Twitter watcher. Each entry only appears when that command or feature is enabled here. |
@@ -136,6 +136,6 @@ Open these from **Miscellaneous bot settings...**.
 
 ## Related pages
 
-* [Wiki configuration](wiki-configuration.md) - wikis, the wiki map and defaults.
+* [Wikis](../wikis.md) - wikis, the wiki map and defaults.
 * [Visit tracker](../../configuration/panel/visit-tracker.md), [Update tracker](../../configuration/panel/update-tracker.md) and [Event tracker](../../configuration/panel/event-tracker.md) - Roblox trackers.
 * [Talk watcher](../../configuration/panel/talk-watcher.md), [Deletion watcher](../../configuration/panel/deletion-watcher.md) and [Twitter watcher](../../configuration/panel/twitter-watcher.md) - wiki and social watchers.

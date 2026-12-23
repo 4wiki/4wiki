@@ -10,7 +10,6 @@
 * [Configuration](config/configuration.md)
 * [Wikis](config/wikis.md)
 * [Server panel](config/panel/README.md)
-  * [Wiki configuration](config/panel/wiki-configuration.md)
   * [Permissions](config/panel/permissions.md)
   * [User lookup](config/panel/user-lookup.md)
   * [Appearance](config/panel/appearance.md)
