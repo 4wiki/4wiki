@@ -124,6 +124,11 @@ Open the feature editors from **More features bundled here...**, and the configu
 | [Upload](upload.md) | Upload | Upload expiry, size limits and session reuse. |
 | [Contribs](contribs.md) | Contribs | Emoji used by the contribution score leaderboard. |
 | [Cosmetic](cosmetic.md) | Cosmetic | Wiki used for outfit lookups. |
+
+### Server panel
+
+| Page | Buttons | Covers |
+| --- | --- | --- |
 | [Export, import and reset](config-transfer.md) | Export config, Import config, Reset to config.js | Moving settings between servers and starting over. |
 
 ### Miscellaneous settings

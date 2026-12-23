@@ -14,6 +14,7 @@
   * [Permissions](configuration/panel/permissions.md)
   * [User lookup](configuration/panel/user-lookup.md)
   * [Appearance](configuration/panel/appearance.md)
+  * [Export, import and reset](configuration/panel/config-transfer.md)
 * [Commands and features](configuration/commands-and-features.md)
 
 ## Utilities
@@ -23,7 +24,6 @@
 * [Upload](configuration/panel/upload.md)
 * [Contribs](configuration/panel/contribs.md)
 * [Cosmetic](configuration/panel/cosmetic.md)
-* [Export, import and reset](configuration/panel/config-transfer.md)
 
 ## Deployment
 

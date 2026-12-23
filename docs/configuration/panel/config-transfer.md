@@ -59,13 +59,3 @@ The red **Reset to config.js** button asks for confirmation first. Confirming:
 
 This cannot be undone from the panel. Export the configuration first if you may
 want it back.
-
-## Enabling it
-
-There is nothing to enable: these are buttons in the utility row of `/panel`.
-You need **Manage Server** or an ID in `ADMIN_USER_IDS`.
-
-## Using it
-
-Open `/panel`, then use **Export config**, **Import config** or
-**Reset to config.js**. These are buttons, not slash commands.
