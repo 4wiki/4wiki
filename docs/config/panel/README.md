@@ -101,12 +101,12 @@ Open the feature editors from **More features bundled here...**, and the configu
 
 | Page                                                              | Entry            | Covers                                            |
 | ----------------------------------------------------------------- | ---------------- | ------------------------------------------------- |
-| [Visit tracker](../../configuration/panel/visit-tracker.md)       | Visit tracker    | Roblox visit milestones per channel.              |
-| [Update tracker](../../configuration/panel/update-tracker.md)     | Update tracker   | Roblox update announcements.                      |
-| [Event tracker](../../configuration/panel/event-tracker.md)       | Event tracker    | Roblox experience events and Discord events.      |
-| [Talk watcher](../../configuration/panel/talk-watcher.md)         | Talk watcher     | New talk-page topics.                             |
-| [Deletion watcher](../../configuration/panel/deletion-watcher.md) | Deletion watcher | New deletion candidates.                          |
-| [Twitter watcher](../../configuration/panel/twitter-watcher.md)   | Twitter watcher  | Twitter/X posts relayed to Discord.               |
+| [Visit tracker](../../configuration/panel/trackers/visit-tracker.md)       | Visit tracker    | Roblox visit milestones per channel.              |
+| [Update tracker](../../configuration/panel/trackers/update-tracker.md)     | Update tracker   | Roblox update announcements.                      |
+| [Event tracker](../../configuration/panel/trackers/event-tracker.md)       | Event tracker    | Roblox experience events and Discord events.      |
+| [Talk watcher](../../configuration/panel/watchers/talk-watcher.md)         | Talk watcher     | New talk-page topics.                             |
+| [Deletion watcher](../../configuration/panel/watchers/deletion-watcher.md) | Deletion watcher | New deletion candidates.                          |
+| [Twitter watcher](../../configuration/panel/watchers/twitter-watcher.md)   | Twitter watcher  | Twitter/X posts relayed to Discord.               |
 | [Game shortcuts](../../configuration/panel/game-shortcuts.md)     | Game shortcuts   | Named shortcuts for `/game` and `[[game:...]]`.   |
 | [Upload](../../configuration/panel/upload.md)                     | Upload           | Upload expiry, size limits and session reuse.     |
 | [Contribution leaderboards](../../configuration/panel/contribution-leaderboards.md)                 | Contribs         | Emoji used by the contribution score leaderboard. |
@@ -137,5 +137,5 @@ Open these from **Miscellaneous bot settings...**.
 ## Related pages
 
 * [Wikis](../wikis.md) - wikis, the wiki map and defaults.
-* [Visit tracker](../../configuration/panel/visit-tracker.md), [Update tracker](../../configuration/panel/update-tracker.md) and [Event tracker](../../configuration/panel/event-tracker.md) - Roblox trackers.
-* [Talk watcher](../../configuration/panel/talk-watcher.md), [Deletion watcher](../../configuration/panel/deletion-watcher.md) and [Twitter watcher](../../configuration/panel/twitter-watcher.md) - wiki and social watchers.
+* [Visit tracker](../../configuration/panel/trackers/visit-tracker.md), [Update tracker](../../configuration/panel/trackers/update-tracker.md) and [Event tracker](../../configuration/panel/trackers/event-tracker.md) - Roblox trackers.
+* [Talk watcher](../../configuration/panel/watchers/talk-watcher.md), [Deletion watcher](../../configuration/panel/watchers/deletion-watcher.md) and [Twitter watcher](../../configuration/panel/watchers/twitter-watcher.md) - wiki and social watchers.

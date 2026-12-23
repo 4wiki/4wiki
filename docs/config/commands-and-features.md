@@ -28,14 +28,14 @@ Commands are registered per server, not globally. A command, wiki preset or spee
 | [`inlineText`](wikis.md)                                                           | on      | Parses inline wiki syntax in messages.       |
 | `voiceMessages`                                                                    | on      | Sends audio files as Discord voice messages. |
 | [`robloxGame`](../configuration/panel/game-shortcuts.md)                           | off     | Enables `/game` and `[[game:...]]`.          |
-| [`visitTracker`](../configuration/panel/visit-tracker.md)                          | off     | Roblox visit/update tracking.                |
-| [`eventTracker`](../configuration/panel/event-tracker.md)                          | off     | Roblox experience events.                    |
-| [`discordEvents`](../configuration/panel/event-tracker.md#creating-discord-events) | off     | Discord scheduled events.                    |
-| [`deletionWatch`](../configuration/panel/deletion-watcher.md)                      | off     | Deletion-candidate watcher.                  |
-| [`talkWatch`](../configuration/panel/talk-watcher.md)                              | off     | Talk-page watcher.                           |
+| [`visitTracker`](../configuration/panel/trackers/visit-tracker.md)                          | off     | Roblox visit/update tracking.                |
+| [`eventTracker`](../configuration/panel/trackers/event-tracker.md)                          | off     | Roblox experience events.                    |
+| [`discordEvents`](../configuration/panel/trackers/event-tracker.md#creating-discord-events) | off     | Discord scheduled events.                    |
+| [`deletionWatch`](../configuration/panel/watchers/deletion-watcher.md)                      | off     | Deletion-candidate watcher.                  |
+| [`talkWatch`](../configuration/panel/watchers/talk-watcher.md)                              | off     | Talk-page watcher.                           |
 | [`uploads`](../configuration/panel/upload.md)                                      | off     | Wiki file uploads.                           |
 | [`contributionScores`](../configuration/panel/contribution-leaderboards.md)                         | off     | Contribution score leaderboard.              |
-| [`twitterWatch`](../configuration/panel/twitter-watcher.md)                        | off     | Twitter/X watcher.                           |
+| [`twitterWatch`](../configuration/panel/watchers/twitter-watcher.md)                        | off     | Twitter/X watcher.                           |
 
 ## Inline syntax
 

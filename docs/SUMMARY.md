@@ -18,12 +18,14 @@
 
 ## <i class="fa-toolbox">:toolbox:</i> Utilities
 
-* [Visit tracker](configuration/panel/visit-tracker.md)
-* [Update tracker](configuration/panel/update-tracker.md)
-* [Event tracker](configuration/panel/event-tracker.md)
-* [Talk watcher](configuration/panel/talk-watcher.md)
-* [Deletion watcher](configuration/panel/deletion-watcher.md)
-* [Twitter watcher](configuration/panel/twitter-watcher.md)
+* [Trackers](configuration/panel/trackers/README.md)
+  * [Visit tracker](configuration/panel/trackers/visit-tracker.md)
+  * [Update tracker](configuration/panel/trackers/update-tracker.md)
+  * [Event tracker](configuration/panel/trackers/event-tracker.md)
+* [Watchers](configuration/panel/watchers/README.md)
+  * [Talk watcher](configuration/panel/watchers/talk-watcher.md)
+  * [Deletion watcher](configuration/panel/watchers/deletion-watcher.md)
+  * [Twitter watcher](configuration/panel/watchers/twitter-watcher.md)
 * [Game shortcuts](configuration/panel/game-shortcuts.md)
 * [Upload](configuration/panel/upload.md)
 * [Contribution leaderboards](configuration/panel/contribution-leaderboards.md)
