@@ -9,10 +9,16 @@ site:
       default: true
       children:
         - type: space
+          key: space-introduction
+          title: Introduction
+          path: introduction
+          default: true
+          content:
+            directory: ./introduction
+        - type: space
           key: space-getting-started
           title: Getting started
           path: getting-started
-          default: true
           content:
             directory: ./getting-started
         - type: space
