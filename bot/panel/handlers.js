@@ -563,9 +563,14 @@ async function handleAdminModal(interaction) {
         saveOk = setServerOverrides(guildId, { commands });
         registrationChanged = true;
     } else if (type === "features") {
-        const selected = interaction.fields.getCheckboxGroup("features");
+        const names = getAvailableFeatures(guildId);
+        const selected = [];
+        for (let index = 0; index < names.length; index += MAX_CHECKBOX_OPTIONS) {
+            const groupId = index === 0 ? "features" : `features${index / MAX_CHECKBOX_OPTIONS}`;
+            selected.push(...interaction.fields.getCheckboxGroup(groupId));
+        }
         const features = {};
-        for (const name of getAvailableFeatures(guildId)) features[name] = selected.includes(name);
+        for (const name of names) features[name] = selected.includes(name);
         saveOk = setServerOverrides(guildId, { features });
         // /upload is only registered while the uploads feature is on.
         registrationChanged = true;
