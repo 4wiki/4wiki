@@ -55,7 +55,7 @@
 | `WIKIS` | Defines the supported wikis. Each entry contains the wiki name, MediaWiki API endpoint, article URL, message prefix, optional emoji, and optionally `default: true`. |
 | `WIKI_MAP` | Optional map of Discord channel or category IDs to wiki keys. Without a channel/category match, the wiki marked `default: true` is used. If none is marked, the first wiki is used. A server can replace its map with the **Wiki configuration** editor in `/panel`. |
 | `COMMANDS` | Enables or disables slash commands globally. Set a command to `false` to prevent registration. Available commands are `speedrun`, `contribs`, `wiki`, `game`, `parse`, `user`, `random`, `cosmetic`, `admin`, and `upload`. `/upload` is registered only in `UPLOAD.guildId` and `/cosmetic` only in `COSMETIC.guildId`. |
-| `FEATURES` | Defaults for background features: `inlineText`, `robloxGame`, `visitTracker`, `eventTracker`, `discordEvents`, `deletionWatch`, `talkWatch`, and `uploads`. Servers override them with `editMe` or `/panel`. The Roblox trackers default to `false`. |
+| `FEATURES` | Defaults for background features: `inlineText`, `voiceMessages`, `robloxGame`, `visitTracker`, `eventTracker`, `discordEvents`, `deletionWatch`, `talkWatch`, and `uploads`. Servers override them with `editMe` or `/panel`. The Roblox trackers default to `false`; voice messages default to `true`. |
 | `GAME_SHORTCUTS` | Named shortcuts for `/game` and `[[game:...]]`, mapping a name to a Roblox place ID or game link (e.g. `{ "crossroads": 1818 }`). Add entries to grow the list; servers can override it with **Game shortcuts** in `/panel`. |
 | `ADMIN_USER_IDS` | User IDs allowed to use `/panel` even without the **Manage Server** permission. |
 | `editMe` | Per-server configuration keyed by server ID (`default` applies everywhere): `name`, `pfp`, `bio`, `banner`, `defaultWiki`, `wikis`, `commands`, `features`, `speedrunGames`, `gameShortcuts`, `trackerRoleId`. Anything saved with `/panel` overrides it. |
@@ -80,7 +80,7 @@ Messages can also use interwiki links configured by the channel’s wiki, such a
 
 `{{Name}}` expands to the page `Template:Name`, like a template transclusion. `{{:Name}}` embeds the main-namespace page `Name`, and `{{:Help:Name}}` embeds `Help:Name`. `{{Help:Name}}` also embeds `Help:Name`. Likewise, `[[User:Name]]` shows the user’s profile, while `[[User:Name/subpage]]` embeds the user subpage.
 
-`[[File:Song.mp3]]` sends audio files (mp3, wav, ogg, and other audio types) as a Discord voice message, the playable waveform player, and posts the file button in a separate message, since a voice message cannot carry components. A message link gets the voice message first and the button after it; a slash command replies with the button first, then sends the voice message. The audio is converted to opus with ffmpeg; when that is unavailable, the usual file card is posted instead.
+`[[File:Song.mp3]]` sends audio files (mp3, wav, ogg, and other audio types) as a Discord voice message, the playable waveform player, and posts the file button in a separate message, since a voice message cannot carry components. A message link gets the voice message first and the button after it; a slash command replies with the button first, then sends the voice message. The audio is converted to opus with ffmpeg; when that is unavailable, or the **Voice messages** feature is turned off in `/panel`, the usual file card is posted instead.
 
 `[[game:263761432]]` or `[[game:https://www.roblox.com/games/263761432/Horrific-Housing]]` posts the same Roblox game card as `/game`. Named shortcuts can be configured in `GAME_SHORTCUTS` (config.js) or with **Game shortcuts** in `/panel`, so `[[game:crossroads]]` and `/game crossroads` stand in for the shortcut’s place ID. While the `robloxGame` feature is on, `[[game:...]]` takes precedence over a wiki page embed of the same name (an unknown name answers with the game error). The feature turns both the command and the inline syntax off.
 
@@ -94,7 +94,7 @@ The panel shows the server’s current nickname, bio, profile picture, banner, e
 
 - **Profile** — one modal for nickname, bio, profile picture and banner (images use the File Upload component). The values are written to the bot’s per-server profile with `guild.members.editMe()`, so they only affect that server. Empty nickname/bio removes them; uploaded images replace the current ones.
 - **Commands** — checkbox group with one checkbox per command.
-- **Customise features** — checkbox group with one checkbox per background feature (`inlineText`, `robloxGame`, `visitTracker`, `eventTracker`, `discordEvents`, `deletionWatch`, `talkWatch`, `uploads`).
+- **Customise features** — checkbox group with one checkbox per background feature (`inlineText`, `voiceMessages`, `robloxGame`, `visitTracker`, `eventTracker`, `discordEvents`, `deletionWatch`, `talkWatch`, `uploads`).
 - **Speedrun presets** — checkbox group for `CONECORP` and `untitled tag game`.
 - **Watcher** — the deletion-watcher channel, wiki, category and ping role, the talk-watcher channel and the intervals. The deletion watcher runs in every server that enables it; `config.js` values are the defaults for the primary (upload) server.
 - **Upload** — upload limits and expiry (`UPLOAD` equivalent), shown in the upload server.

@@ -38,9 +38,11 @@ const COMMANDS = {
 };
 
 // background features. servers can override these with `editMe` or /panel.
-// only inline text is on by default; everything else is enabled per server.
+// inline text and voice messages are on by default; everything else is enabled per server.
 const FEATURES = {
     inlineText: true,
+    // send audio files as discord voice messages; off posts the normal file card.
+    voiceMessages: true,
     robloxGame: false,
     visitTracker: false,
     eventTracker: false,

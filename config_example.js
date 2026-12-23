@@ -35,6 +35,8 @@ const COMMANDS = {
 // background features. servers can override these with editMe or /panel.
 const FEATURES = {
     inlineText: true,
+    // send audio files as discord voice messages; off posts the normal file card.
+    voiceMessages: true,
     robloxGame: true,
     visitTracker: false,
     eventTracker: false,
