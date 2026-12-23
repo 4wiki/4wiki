@@ -1,0 +1,47 @@
+# Commands and features
+
+Commands are registered per server, not globally. A command, wiki preset or speedrun preset disabled for a server is not registered there. The global registration only holds DM/private-channel copies. Registration refreshes when the panel changes commands, wiki presets or speedrun presets, and when the bot joins a server.
+
+`COMMANDS` and `FEATURES` in `config.js` set the deployment defaults; each server can override them with `/panel`.
+
+## Slash commands
+
+| Command                                             | What it does                                                             |
+| --------------------------------------------------- | ------------------------------------------------------------------------ |
+| [`/speedrun`](panel/#speedrun-configuration)        | Speedrun helpers and presets.                                            |
+| [`/contribs`](../configuration/panel/contribs.md)   | Contribution scores for a wiki.                                          |
+| [`/wiki`](wikis.md)                                 | Wiki page lookup.                                                        |
+| [`/game`](../configuration/panel/game-shortcuts.md) | Roblox game card, with shortcut autocomplete and Roblox search fallback. |
+| [`/parse`](wikis.md)                                | Parses wiki text.                                                        |
+| [`/user`](panel/user-lookup.md)                     | User profile lookup.                                                     |
+| [`/random`](wikis.md)                               | Random wiki page.                                                        |
+| [`/cosmetic`](../configuration/panel/cosmetic.md)   | Registered only in `COSMETIC.guildId`.                                   |
+| [`/admin`](panel/config-transfer.md)                | Administrative helpers.                                                  |
+| [`/upload`](../configuration/panel/upload.md)       | Registered only in `UPLOAD.guildId`.                                     |
+
+`/panel` and `/setup` open the server panel described in [Server panel overview](panel/).
+
+## Background features
+
+| Feature                                                                            | Default | Purpose                                      |
+| ---------------------------------------------------------------------------------- | ------- | -------------------------------------------- |
+| [`inlineText`](wikis.md)                                                           | on      | Parses inline wiki syntax in messages.       |
+| `voiceMessages`                                                                    | on      | Sends audio files as Discord voice messages. |
+| [`robloxGame`](../configuration/panel/game-shortcuts.md)                           | off     | Enables `/game` and `[[game:...]]`.          |
+| [`visitTracker`](../configuration/panel/visit-tracker.md)                          | off     | Roblox visit/update tracking.                |
+| [`eventTracker`](../configuration/panel/event-tracker.md)                          | off     | Roblox experience events.                    |
+| [`discordEvents`](../configuration/panel/event-tracker.md#creating-discord-events) | off     | Discord scheduled events.                    |
+| [`deletionWatch`](../configuration/panel/deletion-watcher.md)                      | off     | Deletion-candidate watcher.                  |
+| [`talkWatch`](../configuration/panel/talk-watcher.md)                              | off     | Talk-page watcher.                           |
+| [`uploads`](../configuration/panel/upload.md)                                      | off     | Wiki file uploads.                           |
+| [`contributionScores`](../configuration/panel/contribs.md)                         | off     | Contribution score leaderboard.              |
+| [`twitterWatch`](../configuration/panel/twitter-watcher.md)                        | off     | Twitter/X watcher.                           |
+
+## Inline syntax
+
+* `[[Page]]`, `[[User:Name]]`, `[[File:Song.mp3]]` - see [Wikis](wikis.md).
+* `[[game:...]]` - see [Game shortcuts](../configuration/panel/game-shortcuts.md).
+* `{{Template}}`, `{{:Page}}`, `{{Help:Name}}` - see [Wikis](wikis.md).
+* Interwiki prefixes, for example `[[wikipedia:Chicken]]` - see [Wikis](wikis.md).
+
+Audio files are converted to opus with ffmpeg. When ffmpeg is unavailable, or voice messages are disabled, the usual file card is posted instead.

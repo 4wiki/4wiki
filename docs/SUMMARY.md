@@ -1,41 +1,37 @@
 # Table of contents
 
-## Introduction
+## Introduction <a href="#intro" id="intro"></a>
 
-* [Landing](README.md)
-* [Installation](introduction/installation.md)
+* [4wiki documentation](README.md "Landing")
+* [Installation](intro/installation.md)
 
-## Configuration
+## <i class="fa-gears">:gears:</i> Configuration <a href="#config" id="config"></a>
 
-* [Configuration](configuration/README.md)
-* [Wikis](configuration/wikis.md)
-* [Server panel](configuration/panel/README.md)
-  * [Wiki configuration](configuration/panel/wiki-configuration.md)
-  * [Permissions](configuration/panel/permissions.md)
-  * [User lookup](configuration/panel/user-lookup.md)
-  * [Appearance](configuration/panel/appearance.md)
-  * [Export, import and reset](configuration/panel/config-transfer.md)
-* [Commands and features](configuration/commands-and-features.md)
+* [Configuration](config/configuration.md)
+* [Wikis](config/wikis.md)
+* [Server panel](config/panel/README.md)
+  * [Wiki configuration](config/panel/wiki-configuration.md)
+  * [Permissions](config/panel/permissions.md)
+  * [User lookup](config/panel/user-lookup.md)
+  * [Appearance](config/panel/appearance.md)
+  * [Export, import and reset](config/panel/config-transfer.md)
+* [Commands and features](config/commands-and-features.md)
 
-## Utilities
+## <i class="fa-toolbox">:toolbox:</i> Utilities
 
-* [Trackers and watchers](configuration/panel/trackers-and-watchers/README.md)
-  * [Visit tracker](configuration/panel/trackers-and-watchers/visit-tracker.md)
-  * [Update tracker](configuration/panel/trackers-and-watchers/update-tracker.md)
-  * [Event tracker](configuration/panel/trackers-and-watchers/event-tracker.md)
-  * [Talk watcher](configuration/panel/trackers-and-watchers/talk-watcher.md)
-  * [Deletion watcher](configuration/panel/trackers-and-watchers/deletion-watcher.md)
-  * [Twitter watcher](configuration/panel/trackers-and-watchers/twitter-watcher.md)
+* [Visit tracker](configuration/panel/visit-tracker.md)
+* [Update tracker](configuration/panel/update-tracker.md)
+* [Event tracker](configuration/panel/event-tracker.md)
+* [Talk watcher](configuration/panel/talk-watcher.md)
+* [Deletion watcher](configuration/panel/deletion-watcher.md)
+* [Twitter watcher](configuration/panel/twitter-watcher.md)
 * [Game shortcuts](configuration/panel/game-shortcuts.md)
 * [Upload](configuration/panel/upload.md)
 * [Contribs](configuration/panel/contribs.md)
 * [Cosmetic](configuration/panel/cosmetic.md)
 
-## Deployment
+## <i class="fa-terminal">:terminal:</i> For nerds <a href="#deploy" id="deploy"></a>
 
-* [Deployment](deployment/README.md)
-* [Troubleshooting](deployment/troubleshooting.md)
-
-## Development
-
-* [Development](development/README.md)
+* [Deployment](deploy/deployment.md)
+* [Development](deploy/development.md)
+* [Troubleshooting](deploy/troubleshooting.md)
