@@ -9,7 +9,7 @@ Commands are registered per server, not globally. A command, wiki preset or spee
 | Command                                             | What it does                                                             |
 | --------------------------------------------------- | ------------------------------------------------------------------------ |
 | [`/speedrun`](panel/#speedrun-configuration)        | Speedrun helpers and presets.                                            |
-| [`/contribs`](../configuration/panel/contribs.md)   | Contribution scores for a wiki.                                          |
+| [`/contribs`](../configuration/panel/contribution-leaderboards.md)   | Contribution scores for a wiki.                                          |
 | [`/wiki`](wikis.md)                                 | Wiki page lookup.                                                        |
 | [`/game`](../configuration/panel/game-shortcuts.md) | Roblox game card, with shortcut autocomplete and Roblox search fallback. |
 | [`/parse`](wikis.md)                                | Parses wiki text.                                                        |
@@ -34,7 +34,7 @@ Commands are registered per server, not globally. A command, wiki preset or spee
 | [`deletionWatch`](../configuration/panel/deletion-watcher.md)                      | off     | Deletion-candidate watcher.                  |
 | [`talkWatch`](../configuration/panel/talk-watcher.md)                              | off     | Talk-page watcher.                           |
 | [`uploads`](../configuration/panel/upload.md)                                      | off     | Wiki file uploads.                           |
-| [`contributionScores`](../configuration/panel/contribs.md)                         | off     | Contribution score leaderboard.              |
+| [`contributionScores`](../configuration/panel/contribution-leaderboards.md)                         | off     | Contribution score leaderboard.              |
 | [`twitterWatch`](../configuration/panel/twitter-watcher.md)                        | off     | Twitter/X watcher.                           |
 
 ## Inline syntax

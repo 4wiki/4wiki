@@ -109,7 +109,7 @@ Open the feature editors from **More features bundled here...**, and the configu
 | [Twitter watcher](../../configuration/panel/twitter-watcher.md)   | Twitter watcher  | Twitter/X posts relayed to Discord.               |
 | [Game shortcuts](../../configuration/panel/game-shortcuts.md)     | Game shortcuts   | Named shortcuts for `/game` and `[[game:...]]`.   |
 | [Upload](../../configuration/panel/upload.md)                     | Upload           | Upload expiry, size limits and session reuse.     |
-| [Contribs](../../configuration/panel/contribs.md)                 | Contribs         | Emoji used by the contribution score leaderboard. |
+| [Contribution leaderboards](../../configuration/panel/contribution-leaderboards.md)                 | Contribs         | Emoji used by the contribution score leaderboard. |
 | [Cosmetic](../../configuration/panel/cosmetic.md)                 | Cosmetic         | Wiki used for outfit lookups.                     |
 
 ### Server panel

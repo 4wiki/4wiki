@@ -27,7 +27,7 @@
 * [Twitter watcher](configuration/panel/twitter-watcher.md)
 * [Game shortcuts](configuration/panel/game-shortcuts.md)
 * [Upload](configuration/panel/upload.md)
-* [Contribs](configuration/panel/contribs.md)
+* [Contribution leaderboards](configuration/panel/contribution-leaderboards.md)
 * [Cosmetic](configuration/panel/cosmetic.md)
 
 ## <i class="fa-terminal">:terminal:</i> For nerds <a href="#deploy" id="deploy"></a>
