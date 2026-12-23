@@ -536,6 +536,36 @@ function getEventCategory(event) {
     return ranked[0]?.category || event.eventCategories?.category || "event";
 }
 
+// roblox's category ids are camelCase (newContent, itemDrop, newLocation). the
+// card shows them as words, so a reader gets "new content" instead of an id.
+const EVENT_CATEGORY_LABELS = {
+    newContent: "new content",
+    newLocation: "new location",
+    itemDrop: "item drop",
+    limitedTime: "limited time",
+    liveEvent: "live event",
+    inGameEvent: "in-game event",
+    inPerson: "in-person",
+    quest: "quest",
+    challenge: "challenge",
+    expansion: "expansion",
+    update: "update",
+    sale: "sale",
+    event: "event"
+};
+
+function formatEventCategory(category) {
+    const raw = String(category ?? "").trim();
+    if (!raw) return EVENT_CATEGORY_LABELS.event;
+    if (EVENT_CATEGORY_LABELS[raw]) return EVENT_CATEGORY_LABELS[raw];
+    // an id we have not seen yet still reads as words: "someNewThing" -> "some new thing".
+    return raw
+        .replace(/[_-]+/g, " ")
+        .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+        .toLowerCase()
+        .trim();
+}
+
 function getEventTime(event) {
     return {
         startUtc: event.eventTime?.startUtc || event.startTime || null,
@@ -779,7 +809,7 @@ function buildEventComponents(event, status, imageUrl, pingRoleId, guildId = nul
     // role ping + status stays on its own line above the container, with the
     // status text immediately to the right of the mention.
     const pingMention = pingRoleId ? `<@&${pingRoleId}> ` : "";
-    const statusLine = `-# ${pingMention}**${status}** · ${getEventCategory(event)}`;
+    const statusLine = `-# ${pingMention}**${status}** · Categorised under **${formatEventCategory(getEventCategory(event))}**`;
     // square brackets inside a link label break the link, so those titles are
     // shown as inline code instead of a hyperlink.
     const titleLine = /[[\]]/.test(String(title))
