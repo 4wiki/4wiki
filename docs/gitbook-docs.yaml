@@ -35,13 +35,6 @@ site:
           path: server-panel
           content:
             directory: ./server-panel
-        - type: space
-          key: space-1
-          title: Landing Page
-          path: landing-page
-          draft: true
-          content:
-            directory: ./guide/landing-page
     - type: section
       key: section-reference
       title: Reference
