@@ -153,7 +153,7 @@ function saveState(state) {
     const data = {
         webhookId: state.webhookId || null,
         forumThreadId: state.forumThreadId || null,
-        processedIds: (state.processedIds || []).slice(-MAX_PROCESSED_IDS),
+        processedIds: (pruneProcessedIds(state).processedIds || []),
         // kept so the replay-window retention still works after a restart.
         processedTimestamps: state.processedTimestamps || {},
         endpoints: state.endpoints || {},
@@ -231,6 +231,13 @@ function sectionNameFromSummary(change) {
     const match = String(change.comment || "").match(/\/\*\s*([\s\S]*?)\s*\*\/\s*new section\b/i);
     if (!match) return null;
     return decodeEntities(match[1]).replace(/\s+/g, " ").trim() || null;
+}
+
+function sectionNameFromRevision(wikitext) {
+    const headings = [...String(wikitext || "").matchAll(/^(={2,6})\s*(.*?)\s*\1\s*$/gm)]
+        .map(match => ({ level: match[1].length, name: cleanInline(match[2]) }));
+    const topLevel = headings.filter(heading => heading.level === 2);
+    return (topLevel.at(-1) || headings.at(-1))?.name || null;
 }
 
 function buildRecentChangesParams(namespaces, sinceMs = null) {
@@ -901,12 +908,18 @@ async function checkForNewTopics(client) {
 
         for (const { wikiKey, wikiConfig, changes } of pending) {
             for (const change of changes) {
-                const sectionName = sectionNameFromSummary(change);
-                if (!sectionName) continue;
+                let sectionName = sectionNameFromSummary(change);
 
                 try {
                     const revision = await getRevision(wikiConfig, change.revid);
                     if (!revision) {
+                        deliveryFailed = true;
+                        continue;
+                    }
+                    if (!sectionName && change.tags?.includes("discussiontools-newtopic")) {
+                        sectionName = sectionNameFromRevision(revision.wikitext);
+                    }
+                    if (!sectionName) {
                         deliveryFailed = true;
                         continue;
                     }
@@ -1023,6 +1036,7 @@ module.exports = {
     buildRecentChangesParams,
     isNewTopic,
     sectionNameFromSummary,
+    sectionNameFromRevision,
     extractSectionWikitext,
     extractSignatureAndBody,
     parseSignatureTimestamp,

@@ -8,6 +8,7 @@ const VerdictKind = Object.freeze({
 });
 
 const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const { BoundedRegexMatcher } = require("./boundedRegex.js");
 
 class StructuralFilter {
     name = "structural";
@@ -35,16 +36,19 @@ class KeywordFilter {
     name = "keyword";
 
     constructor(cfg) {
-        this.patterns = (cfg.keyword_blacklist ?? []).map((item) =>
-            item.startsWith("re:")
-                ? new RegExp(item.slice(3), "i")
-                : new RegExp(escapeRegExp(item), "i"),
-        );
+        const items = cfg.keyword_blacklist ?? [];
+        this.literalPatterns = items
+            .filter(item => !item.startsWith("re:"))
+            .map(item => new RegExp(escapeRegExp(item), "i"));
+        this.regexSources = items.filter(item => item.startsWith("re:")).map(item => item.slice(3));
+        this.regexMatcher = this.regexSources.length > 0
+            ? new BoundedRegexMatcher(this.regexSources)
+            : null;
     }
 
     async check(ctx) {
         const text = ctx.tweet.text ?? "";
-        for (const pat of this.patterns) {
+        for (const pat of this.literalPatterns) {
             if (pat.test(text)) {
                 return {
                     kind: VerdictKind.DROP,
@@ -53,7 +57,20 @@ class KeywordFilter {
                 };
             }
         }
+        if (this.regexMatcher) {
+            const result = await this.regexMatcher.test(text);
+            if (result.matched) {
+                const reason = result.timedOut
+                    ? "custom keyword pattern exceeded its execution limit"
+                    : `matched keyword /${this.regexSources[result.index]}/`;
+                return { kind: VerdictKind.DROP, rule: this.name, reason };
+            }
+        }
         return { kind: VerdictKind.ABSTAIN, rule: this.name };
+    }
+
+    async close() {
+        await this.regexMatcher?.close();
     }
 }
 
@@ -103,6 +120,10 @@ class FilterChain {
             }
         }
         return { kind: VerdictKind.PASS, rule: "chain", reason: "" };
+    }
+
+    async close() {
+        await Promise.all(this.rules.map(rule => rule.close?.()));
     }
 }
 

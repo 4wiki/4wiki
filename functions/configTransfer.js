@@ -420,12 +420,10 @@ function sanitizeConfig(raw) {
         const event = {};
         const visibility = String(raw.eventTracker.visibility || "").toLowerCase();
         if (["public", "private"].includes(visibility)) event.visibility = visibility;
-        for (const key of ["lookaheadDays", "pastEventGraceDays", "maxPages", "fetchRetryAttempts"]) {
+        for (const key of ["lookaheadDays", "pastEventGraceDays", "maxPages"]) {
             const value = toNumber(raw.eventTracker[key], 0, 3650);
             if (value !== null) event[key] = value;
         }
-        const requestStaggerMs = toNumber(raw.eventTracker.requestStaggerMs, 0, 2 ** 31 - 1);
-        if (requestStaggerMs !== null) event.requestStaggerMs = requestStaggerMs;
         // the editor accepts up to the setTimeout ceiling; keep round trips intact.
         const interval = toNumber(raw.eventTracker.intervalMs, 60000, 2 ** 31 - 1);
         if (interval !== null) event.intervalMs = interval;

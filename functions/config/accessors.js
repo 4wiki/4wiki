@@ -365,10 +365,13 @@ function getEventTrackerRoutes() {
 }
 
 function getEventTrackerConfig(guildId) {
-    // shared scheduler/query policy is operator-owned: without a guild only the
-    // deployment defaults apply, never another guild's saved overrides.
+    // retry and request staggering are deployment-owned. Per-guild event
+    // options are limited to settings the poller actually applies.
     if (!guildId) return { ...EVENT_TRACKER };
-    return { ...EVENT_TRACKER, ...(getServerConfig(guildId).eventTracker || {}) };
+    const saved = { ...(getServerConfig(guildId).eventTracker || {}) };
+    delete saved.fetchRetryAttempts;
+    delete saved.requestStaggerMs;
+    return { ...EVENT_TRACKER, ...saved };
 }
 
 function getWatcherInterval(guildId, kind) {

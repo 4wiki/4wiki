@@ -8,8 +8,10 @@ const {
     resolveWatchConfig,
     runTwitterWatchRound,
     startTwitterWatch,
-    getActiveWatchTargets
+    getActiveWatchTargets,
+    reopenRecentPublishedForNewChannels
 } = require("../integrations/twitter/twitterWatch.js");
+const { StateStore, TweetStatus } = require("../integrations/twitter/eyestalk/store.js");
 const { buildModal } = require("../bot/adminPanel.js");
 const { EMBED_HOST, buildMessageContent } = require("../integrations/twitter/eyestalk/message.js");
 const { getTwitterWatchConfig, resolveTwitterChannelIds } = require("../functions/serverConfig.js");
@@ -20,6 +22,37 @@ test("startTwitterWatch returns null when TWITTER_WATCH is disabled by default",
     if (getActiveWatchTargets().length > 0) return t.skip("local server config enables the Twitter watcher");
     const timer = startTwitterWatch({});
     assert.equal(timer, null);
+});
+
+test("migration reopens recent published tweets only for unacknowledged channels", () => {
+    const testDir = path.join(__dirname, ".state-test");
+    const dbPath = path.join(testDir, `migration-${process.pid}-${Date.now()}.db`);
+    fs.mkdirSync(testDir, { recursive: true });
+    try {
+        const initial = new StateStore(dbPath);
+        initial.tryBegin("100");
+        initial.mark("100", TweetStatus.PUBLISHED, {
+            resultJson: JSON.stringify({ deliveredChannels: ["channel-a"] })
+        });
+        initial.close();
+
+        reopenRecentPublishedForNewChannels({
+            dbPath,
+            globalChannelIds: ["channel-a"],
+            watchConfig: { channelIds: ["channel-a", "channel-b"], catchUpMaxAgeHours: 24 }
+        });
+
+        const migrated = new StateStore(dbPath);
+        const row = migrated.get("100");
+        assert.equal(row.status, TweetStatus.FAILED);
+        assert.deepEqual(JSON.parse(row.result_json).deliveredChannels, ["channel-a"]);
+        migrated.close();
+    } finally {
+        fs.rmSync(dbPath, { force: true });
+        fs.rmSync(`${dbPath}-wal`, { force: true });
+        fs.rmSync(`${dbPath}-shm`, { force: true });
+        try { fs.rmdirSync(testDir); } catch {}
+    }
 });
 
 test("Wikiguy imports eyestalk without starting Eyestalk's bot or creating data/", async () => {
@@ -209,6 +242,70 @@ test("runTwitterWatchRound relays each post to every configured channel", async 
         assert.equal(sent.b.length, 1);
         assert.match(sent.a[0].content, /status\/201/);
         assert.match(sent.b[0].content, /status\/201/);
+    } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+});
+
+test("a failed channel lookup stays outstanding while successful destinations are not duplicated", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "wikiguy-tw-unresolved-channel-"));
+    const sent = { a: [], b: [] };
+    let channelBAvailable = false;
+    let timelineCalls = 0;
+    const tweet = {
+        tweet_id: "401",
+        created_at: new Date().toISOString(),
+        author_handle: "doorswiki",
+        text: "A recent update",
+        url: "https://x.com/doorswiki/status/401",
+        is_retweet: false,
+        is_reply: false,
+        is_quote: false,
+        media: []
+    };
+    const chain = {
+        async start() {},
+        async close() {},
+        async fetchTweet() { return tweet; },
+        async fetchUserTimeline() {
+            timelineCalls += 1;
+            return timelineCalls === 1 ? [tweet] : [];
+        }
+    };
+    const client = {
+        channels: {
+            async fetch(id) {
+                if (id === "channel-a") return { id, guildId: "guild-a", async send(payload) { sent.a.push(payload); } };
+                if (id === "channel-b" && channelBAvailable) return { id, guildId: "guild-a", async send(payload) { sent.b.push(payload); } };
+                throw new Error("channel unavailable");
+            }
+        }
+    };
+    const options = {
+        watchConfig: {
+            enabled: true,
+            channelIds: ["channel-a", "channel-b"],
+            handles: ["doorswiki"],
+            catchUpMaxAgeHours: 24,
+            publishGapSeconds: 0
+        },
+        chain,
+        dbPath: path.join(tmpDir, "state.db"),
+        tmpDir: path.join(tmpDir, "tmp"),
+        skipPublishDelay: true
+    };
+
+    try {
+        const first = await runTwitterWatchRound(client, options);
+        assert.equal(first.failed, 1);
+        assert.equal(sent.a.length, 1);
+        assert.equal(sent.b.length, 0);
+
+        channelBAvailable = true;
+        const retry = await runTwitterWatchRound(client, options);
+        assert.equal(retry.published, 1);
+        assert.equal(sent.a.length, 1);
+        assert.equal(sent.b.length, 1);
     } finally {
         fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -782,18 +879,34 @@ Login for the next 8 days to claim free</p>`,
         "## tagmas: part 1 - update log\n> The following is copied from @untitledtaggame's Discord #announcements channel, with formatting and capitalisation modifications.\n> Additions\n> Advent calendar\n> Login for the next 8 days to claim free..."
     );
 
-    const longArticle = buildTweetMessage({
+    const longPayload = buildTweetMessage({
         ...tweet,
-        article: { title: "A", text: "x".repeat(5000), image_url: "" }
-    }).components[1].toJSON().components[0].content;
-    assert.ok(longArticle.length <= 4000);
+        article: { title: "A", text: "x".repeat(5000), caption: "y".repeat(5000), image_url: "" }
+    });
+    const introContent = longPayload.components[0].toJSON().content;
+    const longArticle = longPayload.components[1].toJSON().components[0].content;
+    assert.ok(introContent.length + longArticle.length <= 4000);
     assert.ok(longArticle.endsWith("..."));
+    assert.deepEqual(longPayload.allowedMentions, { parse: [] });
 
     const blankQuoteLine = buildTweetMessage({
         ...tweet,
         article: { title: "A", text: "First paragraph\n\nSecond paragraph", image_url: "" }
     }).components[1].toJSON().components[0].content;
     assert.equal(blankQuoteLine, "## A\n> First paragraph\n> \n> Second paragraph...");
+});
+
+test("Nitter articles with no rendered content are ignored", async () => {
+    const { itemToTweet } = await import("../integrations/twitter/eyestalk/index.js");
+    const tweet = itemToTweet({
+        title: "A tweet",
+        creator: "@user",
+        description: '<a href="https://nitter.example/i/article/123">Article</a>',
+        pubDate: "Sun, 20 Dec 2026 00:59:36 GMT",
+        guid: "123",
+        link: "https://nitter.example/user/status/123"
+    });
+    assert.equal(tweet.article, undefined);
 });
 
 test("Nitter article without an image quotes its tweet caption after the New article line", async () => {
@@ -832,6 +945,20 @@ fourth caption line</p>
     );
     assert.equal(container.type, ComponentType.Container);
     assert.equal(container.components[0].type, ComponentType.TextDisplay);
+});
+
+test("custom regex filters run with a hard execution deadline", async () => {
+    const { KeywordFilter, VerdictKind } = require("../integrations/twitter/eyestalk/filters.js");
+    const filter = new KeywordFilter({ keyword_blacklist: ["re:^(a+)+$"] });
+    try {
+        const start = Date.now();
+        const verdict = await filter.check({ tweet: { text: `${"a".repeat(32)}!` } });
+        assert.equal(verdict.kind, VerdictKind.DROP);
+        assert.ok(Date.now() - start < 1000);
+        assert.match(verdict.reason, /execution limit/);
+    } finally {
+        await filter.close();
+    }
 });
 
 test("XSsrFetcher.extractTweetsFromHtml reads the quoted author from quoted_status_result", async () => {

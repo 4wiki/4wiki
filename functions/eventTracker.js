@@ -130,9 +130,9 @@ function normalizeGame(channelId, entry) {
     };
 }
 
-function getGames() {
-    const eventRoutes = getEventTrackerRoutes();
-    const trackerRoutes = getTrackerRoutes();
+function getGames(client = null, routeSources = {}) {
+    const eventRoutes = routeSources.eventRoutes || getEventTrackerRoutes();
+    const trackerRoutes = routeSources.trackerRoutes || getTrackerRoutes();
     const routes = new Map();
 
     // determine which guilds have explicit event distributions so one guild's
@@ -142,12 +142,20 @@ function getGames() {
         if (route?.ownerGuildId) guildsWithEventRoutes.add(String(route.ownerGuildId));
     }
 
+    const fallbackSuperseded = (channelId, route) => {
+        if (route?.ownerGuildId) return false;
+        const guildId = client?.channels?.cache?.get?.(channelId)?.guildId;
+        return guildId && guildsWithEventRoutes.has(String(guildId));
+    };
+
     for (const [channelId, route] of trackerRoutes.entries()) {
         if (eventRoutes.has(channelId)) continue;
         if (route?.ownerGuildId && guildsWithEventRoutes.has(String(route.ownerGuildId))) continue;
+        if (fallbackSuperseded(channelId, route)) continue;
         routes.set(channelId, route);
     }
     for (const [channelId, route] of eventRoutes.entries()) {
+        if (fallbackSuperseded(channelId, route)) continue;
         routes.set(channelId, route);
     }
 
@@ -231,6 +239,27 @@ function getEndsAfter(config = getEventTrackerConfig()) {
     }
     return new Date(Date.now() - getPastEventGraceDays(config) * 24 * 60 * 60 * 1000)
         .toISOString().slice(0, 10);
+}
+
+async function prefetchOperatorRouteChannels(client) {
+    if (!client?.channels?.fetch) return;
+    const hasGuildEventRoutes = [...getEventTrackerRoutes().values()]
+        .some(route => route?.ownerGuildId);
+    if (!hasGuildEventRoutes) return;
+
+    const operatorChannelIds = new Set([
+        ...[...getTrackerRoutes().entries()],
+        ...[...getEventTrackerRoutes().entries()]
+    ].filter(([, route]) => !route?.ownerGuildId).map(([channelId]) => channelId));
+
+    await Promise.all([...operatorChannelIds].map(async channelId => {
+        if (client.channels.cache?.has?.(channelId)) return;
+        try {
+            await client.channels.fetch(channelId);
+        } catch {
+            // An inaccessible route cannot be assigned to a guild safely.
+        }
+    }));
 }
 
 function isConfigured() {
@@ -381,6 +410,13 @@ async function deliverPendingAnnouncements(record, destinations) {
 
 // the public v2 endpoint is cursor-paginated (`limit` + `cursor`) and returns
 // past events too, so follow cursors up to a safe cap and de-duplicate by id.
+function getEventBatch(response) {
+    if (!Array.isArray(response?.data)) {
+        throw new Error("Unexpected Roblox event response (data must be an array)");
+    }
+    return response.data;
+}
+
 async function fetchEvents(universeId, configs = [getEventTrackerConfig()]) {
     const list = configs.length > 0 ? configs : [getEventTrackerConfig()];
     const maxPages = Math.max(...list.map(cfg => getMaxPages(cfg)));
@@ -414,7 +450,7 @@ async function fetchEvents(universeId, configs = [getEventTrackerConfig()]) {
 
             const url = `https://apis.roblox.com/virtual-events/v2/universes/${encodeURIComponent(universeId)}/experience-events?${params}`;
             const response = await fetchJson(url);
-            const batch = Array.isArray(response.data) ? response.data : [];
+            const batch = getEventBatch(response);
             for (const event of batch) {
                 if (!event?.id) continue;
                 seenIds.add(event.id);
@@ -1312,9 +1348,13 @@ function startEventTracker(client) {
             );
             if (!anyEnabled) return;
 
+            // Resolve operator destinations before deciding whether a guild's
+            // explicit event routes replace fallback routes in that guild.
+            await prefetchOperatorRouteChannels(client);
+
             // one check per universe, delivered to every destination channel.
             const groups = new Map();
-            for (const game of getGames()) {
+            for (const game of getGames(client)) {
                 if (!groups.has(game.universeId)) groups.set(game.universeId, []);
                 groups.get(game.universeId).push(game);
             }
@@ -1393,7 +1433,7 @@ registerPanelModal("eventtracker", (guild, {
                 .setRequired(false)
                 .setDefaultChannels(...eventChannels.slice(0, MAX_CHANNEL_SELECT_VALUES))
         ),
-        new LabelBuilder().setLabel("Advanced").setDescription("intervalMinutes, lookaheadDays, distribution, createDiscordEvents, retries, stagger, maxPages").setTextInputComponent(
+        new LabelBuilder().setLabel("Advanced").setDescription("intervalMinutes, lookaheadDays, distribution, createDiscordEvents, maxPages").setTextInputComponent(
             textInput({ id: "advanced", value: formatEventAdvanced(guild.id), style: TextInputStyle.Paragraph })
         )
     );
@@ -1403,6 +1443,8 @@ registerPanelModal("eventtracker", (guild, {
 module.exports = {
     startEventTracker,
     scheduledEventsCache,
+    getGames,
+    getEventBatch,
     formatTimeShift,
     buildEventComponents,
     announcementEntry,

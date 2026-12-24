@@ -1670,18 +1670,30 @@ async function performUpload(session, wikiConfig, wikiKey, file, pending) {
     form.append("watchlist", "nochange");
     form.append("file", new FetchBlob([file.buffer], { type: file.mime || "application/octet-stream" }), file.filename);
 
-    const res = await fetch(wikiConfig.apiEndpoint, {
-        method: "POST",
-        headers: apiHeaders(session.jar),
-        body: form,
-        signal: transferSignal()
-    });
+    let res;
+    try {
+        res = await fetch(wikiConfig.apiEndpoint, {
+            method: "POST",
+            headers: apiHeaders(session.jar),
+            body: form,
+            signal: transferSignal()
+        });
+    } catch (error) {
+        error.outcomeUnknown = true;
+        throw error;
+    }
 
     session.jar.update(res);
     if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText}`);
-    await assertJsonResponse(res);
 
-    const data = await res.json();
+    let data;
+    try {
+        await assertJsonResponse(res);
+        data = await res.json();
+    } catch (error) {
+        error.outcomeUnknown = true;
+        throw error;
+    }
     if (data.error) {
         const error = new Error(data.error.info || data.error.code || "Upload failed");
         error.code = data.error.code;
@@ -1830,8 +1842,15 @@ async function processAndUpload(pending) {
                 const uploaded = await uploadFileToWiki(wikiKey, wikiConfig, item.output, pending);
                 results.push({ wikiKey, wikiConfig, file: item.file, ok: true, ...uploaded });
             } catch (err) {
-                console.error(`Upload failed on ${wikiConfig.name}:`, err);
-                results.push({ wikiKey, wikiConfig, file: item.file, ok: false, error: err.message || "Upload failed" });
+                console.error(`Upload attempt ended on ${wikiConfig.name}:`, err);
+                results.push({
+                    wikiKey,
+                    wikiConfig,
+                    file: item.file,
+                    ok: false,
+                    outcomeUnknown: err.outcomeUnknown === true,
+                    error: err.message || "Upload failed"
+                });
             }
             await delay(300);
         }
@@ -1947,13 +1966,17 @@ async function sendUploadResults(interaction, pending, results) {
                 if (result.ok) {
                     lines.push(`- ✅ [${result.filename}](${result.pageUrl})`);
                 } else {
-                    lines.push(`- ❌ \`${result.file.filename}\` — ${result.error}`);
+                    const label = result.outcomeUnknown ? "Outcome unknown; verify the wiki" : "Upload failed";
+                    lines.push(`- ${label}: \`${result.file.filename}\` ? ${result.error}`);
                 }
             }
         }
         if (pending.loadingMessage && uniqueOk.length === 0) {
+            const uncertain = results.some(result => result.outcomeUnknown);
             await pending.loadingMessage.edit({
-                content: "Upload failed. Check the bot logs.",
+                content: uncertain
+                    ? "Upload result unknown. Check the wiki before retrying."
+                    : "Upload failed. Check the bot logs.",
                 allowedMentions: { parse: [], repliedUser: false }
             }).catch(() => {});
         }
