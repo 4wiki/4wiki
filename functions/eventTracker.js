@@ -143,6 +143,7 @@ function getGames() {
     }
 
     for (const [channelId, route] of trackerRoutes.entries()) {
+        if (eventRoutes.has(channelId)) continue;
         if (route?.ownerGuildId && guildsWithEventRoutes.has(String(route.ownerGuildId))) continue;
         routes.set(channelId, route);
     }
@@ -495,10 +496,10 @@ async function getEventImage(mediaId) {
 
 // events without a custom thumbnail (`thumbnails: null`) still get an image:
 // use the experience icon for the event's universe as a fallback.
-async function getUniverseIconImage(universeId) {
+async function getUniverseIconUrl(universeId) {
     const key = `icon:${universeId}`;
     const cached = thumbnailUrlCache.get(key);
-    if (cached) return downloadImage(cached, `icon for universe ${universeId}`);
+    if (cached) return cached;
     try {
         const params = new URLSearchParams({
             universeIds: String(universeId),
@@ -511,11 +512,23 @@ async function getUniverseIconImage(universeId) {
         const item = items.find(entry => entry.state === "Completed") || items[0];
         if (!item?.imageUrl) return null;
         rememberThumbnail(key, item.imageUrl);
-        return downloadImage(item.imageUrl, `icon for universe ${universeId}`);
+        return item.imageUrl;
     } catch (error) {
         console.warn(`Could not fetch icon for universe ${universeId}:`, error.message);
         return null;
     }
+}
+
+async function getUniverseIconImage(universeId) {
+    const url = await getUniverseIconUrl(universeId);
+    if (!url) return null;
+    return downloadImage(url, `icon for universe ${universeId}`);
+}
+
+async function getEventImageUrlWithFallback(mediaId, universeId) {
+    const url = mediaId ? await getEventImageUrl(mediaId) : null;
+    if (url) return url;
+    return getUniverseIconUrl(universeId);
 }
 
 // the image shown for an event: its own thumbnail, or the game icon when the
@@ -749,14 +762,17 @@ async function fetchAuditLockedFields(guild) {
 function detectUserModifiedFields(discordEvent, mapped) {
     if (!mapped?.synced) return [];
     const synced = mapped.synced;
+    const pending = mapped.pendingPatch && typeof mapped.pendingPatch === "object" ? mapped.pendingPatch : null;
     const live = discordEventSnapshot(discordEvent);
+    const matchesPending = (field, liveValue) =>
+        Boolean(pending && Object.prototype.hasOwnProperty.call(pending, field) && liveValue === pending[field]);
     const modified = [];
-    if (live.name !== (synced.name ?? "")) modified.push("name");
-    if (live.description !== (synced.description ?? "")) modified.push("description");
-    if (live.startMs !== (synced.startMs ?? null)) modified.push("scheduledStartTime");
-    if (live.endMs !== (synced.endMs ?? null)) modified.push("scheduledEndTime");
-    if (live.location !== (synced.location ?? "")) modified.push("location");
-    if ((live.imageHash || null) !== (synced.imageHash ?? null)) modified.push("image");
+    if (live.name !== (synced.name ?? "") && !matchesPending("name", live.name)) modified.push("name");
+    if (live.description !== (synced.description ?? "") && !matchesPending("description", live.description)) modified.push("description");
+    if (live.startMs !== (synced.startMs ?? null) && !matchesPending("startMs", live.startMs)) modified.push("scheduledStartTime");
+    if (live.endMs !== (synced.endMs ?? null) && !matchesPending("endMs", live.endMs)) modified.push("scheduledEndTime");
+    if (live.location !== (synced.location ?? "") && !matchesPending("location", live.location)) modified.push("location");
+    if ((live.imageHash || null) !== (synced.imageHash ?? null) && !matchesPending("imageHash", live.imageHash || null)) modified.push("image");
     return modified;
 }
 
@@ -788,14 +804,18 @@ function buildDiscordEventEditPatch(discordEvent, options, locked, now = Date.no
     // Active events can still have their description, cover, name and end time
     // updated. Discord rejects a start time in the past, so only correct it
     // when the Roblox event was moved into the future.
-    if (!locked.has("scheduledStartTime") && (!isActive || startMs > now) &&
+    const lockedEndMs = locked.has("scheduledEndTime") ? discordEvent.scheduledEndTimestamp : null;
+    const startFitsLockedEnd = lockedEndMs === null || startMs < lockedEndMs;
+    if (!locked.has("scheduledStartTime") && startFitsLockedEnd && (!isActive || startMs > now) &&
         discordEvent.scheduledStartTimestamp !== startMs) {
         patch.scheduledStartTime = options.scheduledStartTime;
     }
     const effectiveStart = patch.scheduledStartTime
         ? startMs
         : (discordEvent.scheduledStartTimestamp ?? startMs);
-    if (!locked.has("scheduledEndTime") && (!isActive || (endMs > now && endMs > effectiveStart)) &&
+    const lockedStartMs = locked.has("scheduledStartTime") ? discordEvent.scheduledStartTimestamp : null;
+    const endFitsLockedStart = lockedStartMs === null || endMs > lockedStartMs;
+    if (!locked.has("scheduledEndTime") && endFitsLockedStart && (!isActive || (endMs > now && endMs > effectiveStart)) &&
         discordEvent.scheduledEndTimestamp !== endMs) {
         patch.scheduledEndTime = options.scheduledEndTime;
     }
@@ -837,6 +857,7 @@ function readEventMapping(mapping, eventId) {
             image: value.image || null,
             imageHash: value.imageHash || null,
             synced: value.synced && typeof value.synced === "object" ? value.synced : null,
+            ...(value.pendingPatch && typeof value.pendingPatch === "object" ? { pendingPatch: value.pendingPatch } : {}),
             locked: Array.isArray(value.locked)
                 ? value.locked.filter(field => DISCORD_EVENT_FIELDS.has(field))
                 : []
@@ -882,18 +903,16 @@ async function reconcileDiscordEvents(guild, events, mapping, universeId) {
     for (const event of events) {
         if (!needsScheduledEvent(event, now, guildConfig)) continue;
 
-        // the cover is the same image the announcement gallery shows.
-        const image = await getEventImageWithFallback(getEventMediaId(event), universeId);
-        const imageKey = image?.buffer ? image.url : null;
-        const cover = imageDataUri(image);
-        const options = getScheduledEventOptions(event, image);
-        const location = options.entityMetadata.location;
+        // look up the existing event and compare the thumbnail URL before
+        // downloading the image body.
+        const baseOptions = getScheduledEventOptions(event, null);
+        const location = baseOptions.entityMetadata.location;
         const mapped = readEventMapping(mapping, event.id);
         const discordEvent = (mapped && byId.get(mapped.id)) || byLocation.get(location);
 
         if (!discordEvent) {
             // can't recreate an event whose start time has already passed.
-            if (options.scheduledStartTime.getTime() <= now) continue;
+            if (baseOptions.scheduledStartTime.getTime() <= now) continue;
             // the cached list can be stale; confirm the miss with a fresh list.
             try {
                 const fresh = await guild.scheduledEvents.fetch();
@@ -925,11 +944,15 @@ async function reconcileDiscordEvents(guild, events, mapping, universeId) {
             } catch (error) {
                 console.warn(`Could not re-list Discord scheduled events before creating for Roblox event ${event.id}:`, error.message);
             }
+            const image = await getEventImageWithFallback(getEventMediaId(event), universeId);
+            const imageKey = image?.buffer ? image.url : null;
+            const options = getScheduledEventOptions(event, image);
             try {
                 const created = await guild.scheduledEvents.create(options);
                 writeEventMapping(mapping, event.id, created.id, imageKey, {
                     imageHash: created.image || null,
                     synced: discordEventSnapshot(created),
+                    pendingPatch: null,
                     locked: []
                 });
                 byId.set(created.id, created);
@@ -953,27 +976,65 @@ async function reconcileDiscordEvents(guild, events, mapping, universeId) {
             sameEvent ? current : null,
             auditLocked.get(discordEvent.id)
         );
-        const synced = sameEvent && current.synced
-            ? current.synced
-            : discordEventSnapshot(discordEvent);
+        const liveSnapshot = discordEventSnapshot(discordEvent);
+        let synced = sameEvent && current.synced
+            ? { ...current.synced }
+            : liveSnapshot;
+        let clearedPending = false;
+        if (sameEvent && current.pendingPatch) {
+            // reconcile fields where a previously unacknowledged bot edit landed.
+            for (const [field, expected] of Object.entries(current.pendingPatch)) {
+                if (liveSnapshot[field] === expected) synced[field] = expected;
+            }
+            clearedPending = true;
+        }
         const imageHash = sameEvent && current.imageHash
             ? current.imageHash
             : (discordEvent.image || null);
         const sourceImage = sameEvent ? current.image : null;
-        if (!sameEvent || !current.synced || current.imageHash !== imageHash ||
+        if (!sameEvent || !current.synced || clearedPending || current.imageHash !== imageHash ||
             current.locked.length !== locked.size ||
             [...locked].some(field => !current.locked.includes(field))) {
             writeEventMapping(mapping, event.id, discordEvent.id, sourceImage, {
                 imageHash,
                 synced,
+                ...(clearedPending ? { pendingPatch: null } : {}),
                 locked: [...locked]
             });
         }
 
-        const patch = buildDiscordEventEditPatch(discordEvent, options, locked, now);
-        const imageNeedsUpdate = Boolean(cover) && !locked.has("image") && sourceImage !== imageKey;
-        if (imageNeedsUpdate) patch.image = cover;
+        const patch = buildDiscordEventEditPatch(discordEvent, baseOptions, locked, now);
+        let imageKey = sourceImage;
+        let imageNeedsUpdate = false;
+        if (!locked.has("image")) {
+            const candidateUrl = await getEventImageUrlWithFallback(getEventMediaId(event), universeId);
+            if (candidateUrl && candidateUrl !== sourceImage) {
+                const image = await getEventImageWithFallback(getEventMediaId(event), universeId);
+                const cover = imageDataUri(image);
+                imageKey = image?.buffer ? image.url : sourceImage;
+                if (cover && imageKey !== sourceImage) {
+                    patch.image = cover;
+                    imageNeedsUpdate = true;
+                }
+            }
+        }
         if (Object.keys(patch).length === 0) continue;
+        // record the intended patch before sending so a committed-but-rejected
+        // edit is recognized as the bot's own text instead of a manual lock.
+        const pendingPatch = {};
+        if (patch.name !== undefined) pendingPatch.name = patch.name;
+        if (patch.description !== undefined) pendingPatch.description = patch.description;
+        if (patch.scheduledStartTime !== undefined) pendingPatch.startMs = patch.scheduledStartTime.getTime();
+        if (patch.scheduledEndTime !== undefined) pendingPatch.endMs = patch.scheduledEndTime.getTime();
+        if (patch.entityMetadata?.location !== undefined) pendingPatch.location = patch.entityMetadata.location;
+        if (Object.keys(pendingPatch).length > 0) {
+            writeEventMapping(mapping, event.id, discordEvent.id, sourceImage, {
+                imageHash,
+                synced,
+                pendingPatch,
+                locked: [...locked]
+            });
+        }
         try {
             const updated = await guild.scheduledEvents.edit(discordEvent.id, {
                 ...patch,
@@ -992,6 +1053,7 @@ async function reconcileDiscordEvents(guild, events, mapping, universeId) {
                 imageNeedsUpdate ? imageKey : sourceImage, {
                     imageHash: liveUpdated.image || null,
                     synced: discordEventSnapshot(liveUpdated),
+                    pendingPatch: null,
                     locked: [...locked]
                 });
             scheduledEventsCache.delete(guild.id);
@@ -1173,7 +1235,7 @@ async function checkEventTracker(client, game, extraGames = []) {
                         : null;
             if (!status) continue;
 
-            announcements.push({ event, status, mediaId, endUtc });
+            announcements.push({ event, status, mediaId, endUtc, previous });
         }
 
         record.events = snapshot;
@@ -1197,7 +1259,7 @@ async function checkEventTracker(client, game, extraGames = []) {
             const destConfig = getEventTrackerConfig(dest.channel.guildId);
             const destVis = normalizeVisibility(destConfig.visibility);
             const visibleSet = visibilityEvents.get(destVis);
-            for (const { event, status, mediaId, endUtc } of announcements) {
+            for (const { event, status, mediaId, endUtc, previous } of announcements) {
                 if (visibleSet && !visibleSet.has(event.id)) continue;
                 if (!shouldAnnounce(endUtc, destConfig)) continue;
                 queueAnnouncement(record, dest.channel.id, announcementEntry(event, status, mediaId, dest.ping, universeId, previous));

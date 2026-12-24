@@ -2,7 +2,9 @@
 // fetching, filtering, media, and state primitives, and posts new tweets
 // through Wikiguy's own discord.js client.
 
+const fs = require("fs");
 const path = require("path");
+const { DatabaseSync } = require("node:sqlite");
 const config = require("../../config.js");
 const { sleep } = require("../../functions/utils/index.js");
 const { MONITOR_DIR } = require("../../functions/utils/state.js");
@@ -231,6 +233,8 @@ async function processTweet({
     }
 }
 
+const handleRotationOffsets = new Map();
+
 async function runTwitterWatchRound(client, options = {}) {
     const watchConfig = options.watchConfig || resolveWatchConfig(config.TWITTER_WATCH, options.env);
     const channelIds = resolveTwitterChannelIds(watchConfig);
@@ -335,7 +339,15 @@ async function runTwitterWatchRound(client, options = {}) {
         }
 
         let stopRound = false;
-        for (const account of handles) {
+        const rotationKey = String(options.targetId || options.dbPath || watchConfig.dbPath || options.guildId || "global");
+        const startOffset = handles.length > 0 ? (handleRotationOffsets.get(rotationKey) || 0) % handles.length : 0;
+        const orderedHandles = handles.length > 1
+            ? [...handles.slice(startOffset), ...handles.slice(0, startOffset)]
+            : handles;
+        if (handles.length > 1) {
+            handleRotationOffsets.set(rotationKey, (startOffset + 1) % handles.length);
+        }
+        for (const account of orderedHandles) {
             if (stopRound || stats.published >= maxPerRound) break;
 
             const wmKey = watermarkKeyFor(account);
@@ -429,7 +441,35 @@ async function runTwitterWatchRound(client, options = {}) {
     }
 }
 
-function getActiveWatchTargets(env = process.env) {
+function migrateGlobalStateIfNeeded(target) {
+    if (!target || target.id === "global" || !target.dbPath || !target.migrateFromGlobal) return;
+    if (fs.existsSync(target.dbPath) || !fs.existsSync(DEFAULT_DB_PATH)) return;
+    const tmpPath = `${target.dbPath}.migrate.tmp`;
+    let sourceDb = null;
+    try {
+        fs.mkdirSync(path.dirname(target.dbPath), { recursive: true });
+        try { fs.rmSync(tmpPath, { force: true }); } catch {}
+        // VACUUM INTO creates a consistent, WAL-safe snapshot without touching
+        // or locking the source database for writes.
+        sourceDb = new DatabaseSync(DEFAULT_DB_PATH, { readOnly: true });
+        const escaped = tmpPath.replace(/'/g, "''");
+        sourceDb.exec(`VACUUM INTO '${escaped}'`);
+        sourceDb.close();
+        sourceDb = null;
+        if (!fs.existsSync(target.dbPath)) {
+            fs.renameSync(tmpPath, target.dbPath);
+            console.log(`twitterWatch: migrated global state history into guild target ${target.id}.`);
+        } else {
+            fs.rmSync(tmpPath, { force: true });
+        }
+    } catch (err) {
+        try { sourceDb?.close(); } catch {}
+        try { fs.rmSync(tmpPath, { force: true }); } catch {}
+        console.warn(`twitterWatch: could not migrate global state for guild ${target.id}:`, err.message);
+    }
+}
+
+function getActiveWatchTargets(env = process.env, client = null) {
     const envOverrides = resolveEnvOverrides(env);
     const targets = [];
 
@@ -452,15 +492,27 @@ function getActiveWatchTargets(env = process.env) {
         const globalHandles = new Set(
             (globalConfig.handles || []).map(h => String(h).trim().replace(/^@+/, "").toLowerCase()).filter(Boolean)
         );
-        const alreadyCovered = targets.some((t) => {
+        const coveringTarget = targets.find((t) => {
             const tChannels = new Set(resolveTwitterChannelIds(t.watchConfig));
             const tHandles = new Set(
                 (t.watchConfig.handles || []).map(h => String(h).trim().replace(/^@+/, "").toLowerCase()).filter(Boolean)
             );
-            return [...globalChannels].every(id => tChannels.has(id)) &&
+            const coversIds = [...globalChannels].every(id => tChannels.has(id)) &&
                 [...globalHandles].every(h => tHandles.has(h));
+            if (!coversIds) return false;
+            // only suppress the global target when every destination is verified
+            // to belong to the guild target when a client cache is available.
+            if (client?.channels?.cache) {
+                return [...globalChannels].every(id => {
+                    const ch = client.channels.cache.get(id);
+                    return ch && String(ch.guildId || "") === String(t.id);
+                });
+            }
+            return true;
         });
-        if (!alreadyCovered) {
+        if (coveringTarget) {
+            coveringTarget.migrateFromGlobal = true;
+        } else {
             targets.push({
                 id: "global",
                 watchConfig: globalConfig,
@@ -508,7 +560,7 @@ async function reconcileRetainedChains(activeIds) {
 }
 
 function startTwitterWatch(client) {
-    const initialTargets = getActiveWatchTargets();
+    const initialTargets = getActiveWatchTargets(process.env, client);
     if (!initialTargets.length) {
         return null;
     }
@@ -519,7 +571,7 @@ function startTwitterWatch(client) {
         if (pollInProgress) return;
         pollInProgress = true;
         try {
-            const targets = getActiveWatchTargets();
+            const targets = getActiveWatchTargets(process.env, activeWatchClient);
             const activeIds = new Set(targets.map(t => t.id));
             await reconcileRetainedChains(activeIds);
 
@@ -530,6 +582,7 @@ function startTwitterWatch(client) {
                 if (now < deadline) continue;
                 targetNextPollAt.set(target.id, now + interval);
                 try {
+                    migrateGlobalStateIfNeeded(target);
                     const { chain, started } = await getRetainedChain(target);
                     await runTwitterWatchRound(activeWatchClient, {
                         watchConfig: target.watchConfig,

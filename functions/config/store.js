@@ -1,8 +1,8 @@
 const fs = require("fs");
 const path = require("path");
 const { editMe, WIKIS } = require("../../config.js");
-const { DATA_DIR, STATE_PATH, LOCK_PATH } = require("./paths.js");
-const { listBackups, migrateLegacyBackups, scheduleConfigBackup } = require("./backup.js");
+const { DATA_DIR, BACKUP_DIR, STATE_PATH, LOCK_PATH } = require("./paths.js");
+const { listBackups, createBackup, migrateLegacyBackups, scheduleConfigBackup } = require("./backup.js");
 
 let saved = {};
 

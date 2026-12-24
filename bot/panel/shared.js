@@ -293,9 +293,7 @@ function eventChannelsUnchanged(selectedIds, distribution) {
 // left out of the submitted list are disabled for that aspect; the other
 // aspect is never touched.
 function applyTrackerAspect(knownDistribution, selectedIds, entries, aspect) {
-    const submitted = entries.length > 0
-        ? new Map(entries.map(entry => [entryUniverseId(entry), entry]))
-        : null;
+    const submitted = new Map(entries.map(entry => [entryUniverseId(entry), entry]));
     const distribution = structuredClone(knownDistribution);
 
     for (const channelId of selectedIds) {
@@ -312,6 +310,7 @@ function applyTrackerAspect(knownDistribution, selectedIds, entries, aspect) {
                     next.visitSet = entry.visitSet !== false;
                     next.visitPing = entry.visitPing === true;
                     if (Number(entry.frequency) > 0) next.frequency = Number(entry.frequency);
+                    else delete next.frequency;
                 } else {
                     next.updateSet = entry.updateSet !== false;
                     next.updatePing = entry.updatePing !== false;

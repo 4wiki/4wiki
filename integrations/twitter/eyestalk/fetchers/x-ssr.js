@@ -154,17 +154,39 @@ function extractTweetsFromHtml(html, fallbackHandle = "") {
             });
         }
 
+        const findFieldKey = (src, key) => {
+            const target = `${key}:`;
+            let inStr = false;
+            let quote = "";
+            let esc = false;
+            for (let i = 0; i < src.length; i++) {
+                const ch = src[i];
+                if (inStr) {
+                    if (esc) { esc = false; continue; }
+                    if (ch === "\\") { esc = true; continue; }
+                    if (ch === quote) inStr = false;
+                    continue;
+                }
+                if (ch === '"' || ch === "'") { inStr = true; quote = ch; continue; }
+                if (src.startsWith(target, i)) {
+                    const prev = i > 0 ? src[i - 1] : "";
+                    if (!/[A-Za-z0-9_$]/.test(prev)) return i;
+                }
+            }
+            return -1;
+        };
+
         // Retweets carry the nested original under retweeted_status_result(s),
         // and their full_text starts with "RT @<original>:". Pull the original
         // author from the prefix first, then from the nested user object.
-        const isRetweet = block.includes("retweeted_status_result");
+        const nestedAt = findFieldKey(block, "retweeted_status_result");
+        const isRetweet = nestedAt !== -1;
         let retweetedAuthorHandle = "";
         if (isRetweet) {
             const rtPrefix = text.match(/^\s*RT\s+@([A-Za-z0-9_]{1,15})\b/);
             if (rtPrefix) {
                 retweetedAuthorHandle = rtPrefix[1];
             } else {
-                const nestedAt = block.indexOf("retweeted_status_result");
                 const nested = block.slice(nestedAt);
                 const nestedSn = nested.match(new RegExp(`screen_name:${STR}`));
                 if (nestedSn) retweetedAuthorHandle = unescapeStr(nestedSn[1]);
@@ -173,10 +195,10 @@ function extractTweetsFromHtml(html, fallbackHandle = "") {
 
         // Quote tweets nest the quoted status under quoted_status_result; its
         // first screen_name inside that section is the quoted author.
-        const isQuote = block.includes("quoted_status_result");
+        const quotedAt = findFieldKey(block, "quoted_status_result");
+        const isQuote = quotedAt !== -1;
         let quotedAuthorHandle = "";
         if (isQuote) {
-            const quotedAt = block.indexOf("quoted_status_result");
             const quoted = block.slice(quotedAt);
             const quotedSn = quoted.match(new RegExp(`screen_name:${STR}`));
             if (quotedSn) quotedAuthorHandle = unescapeStr(quotedSn[1]);
