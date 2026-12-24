@@ -28,7 +28,7 @@ const ephemeralOption = {
 const commands = [
     {
         name: 'speedrun',
-        description: 'View speedrun leaderboards. Made for SUPER BLOX 64!, Superstar Racers, A Block\'s Journey, and Untitled Tag Game servers.',
+        description: 'View speedrun leaderboards. Made for specific Roblox servers.',
         integrationTypes: [0, 1],
         contexts: [0, 1, 2],
         options: [
