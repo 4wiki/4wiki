@@ -91,7 +91,12 @@ test("runTwitterWatchRound uses Eyestalk primitives and posts via Wikiguy channe
                         is_retweet: false,
                         is_reply: false,
                         is_quote: false,
-                        media: []
+                        media: [],
+                        article: {
+                            title: "Update article",
+                            text: "A formatted article.",
+                            image_url: "https://pbs.twimg.com/media/article.jpg"
+                        }
                     }
                 ];
             }
@@ -129,8 +134,13 @@ test("runTwitterWatchRound uses Eyestalk primitives and posts via Wikiguy channe
         assert.equal(round2.filtered, 1);
         assert.equal(round2.published, 1);
         assert.equal(sentMessages.length, 1);
-        assert.match(sentMessages[0].content, new RegExp(`https://${EMBED_HOST.replace(/\./g, "\\.")}/doorswiki/status/102`));
-        assert.match(sentMessages[0].content, /@doorswiki/);
+        const { ComponentType, MessageFlags } = require("discord.js");
+        assert.equal(sentMessages[0].flags, MessageFlags.IsComponentsV2);
+        const [intro, container] = sentMessages[0].components.map((component) => component.toJSON());
+        assert.match(intro.content, new RegExp(`https://${EMBED_HOST.replace(/\./g, "\\.")}/doorswiki/status/102`));
+        assert.match(intro.content, /@doorswiki/);
+        assert.equal(container.type, ComponentType.Container);
+        assert.equal(container.components[0].type, ComponentType.MediaGallery);
     } finally {
         fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -720,6 +730,68 @@ test("NitterFetcher.itemToTweet reads the quoted author from the blockquote", as
     assert.equal(tweet.is_quote, true);
     assert.equal(tweet.author_handle, "DoorsWiki");
     assert.equal(tweet.quoted_author_handle, "bleebtown");
+});
+
+test("NitterFetcher.itemToTweet extracts article data and builds a Components V2 message", async () => {
+    const { itemToTweet, buildTweetMessage } = await import("../integrations/twitter/eyestalk/index.js");
+    const { ComponentType, MessageFlags } = require("discord.js");
+    const tweet = itemToTweet({
+        title: "tagmas: part 1 - update log",
+        creator: "@utgwiki",
+        description: `<p>see what's new this update for tagmas: part 1 ↓</p>
+            <hr/>
+            <b>Article</b><br>
+            <a href="https://nitter.netbub.com/i/article/2136015775894765629">
+                <img src="https://pbs.twimg.com/media/HaSj2C2akAAvHXF.jpg" />
+                <br><b>tagmas: part 1 - update log</b>
+            </a>
+            <p>The following is copied from @untitledtaggame&apos;s Discord #announcements channel, with formatting and capitalisation modifications.
+Additions
+Advent calendar
+Login for the next 8 days to claim free</p>`,
+        pubDate: "Sun, 20 Dec 2026 00:59:36 GMT",
+        guid: "2134453629549691186",
+        link: "https://nitter.netbub.com/utgwiki/status/2134453629549691186#m"
+    });
+
+    assert.deepEqual(tweet.article, {
+        title: "tagmas: part 1 - update log",
+        image_url: "https://pbs.twimg.com/media/HaSj2C2akAAvHXF.jpg",
+        text: "The following is copied from @untitledtaggame's Discord #announcements channel, with formatting and capitalisation modifications.\nAdditions\nAdvent calendar\nLogin for the next 8 days to claim free"
+    });
+    const payload = buildTweetMessage(tweet);
+    assert.equal(payload.flags, MessageFlags.IsComponentsV2);
+    assert.equal(payload.content, undefined);
+    assert.equal(payload.components.length, 2);
+
+    const [intro, container] = payload.components.map((component) => component.toJSON());
+    assert.equal(intro.type, ComponentType.TextDisplay);
+    assert.match(intro.content, /^New \*\*\[tweet\]/);
+    assert.equal(container.type, ComponentType.Container);
+    assert.equal(container.components[0].type, ComponentType.MediaGallery);
+    assert.equal(
+        container.components[0].items[0].media.url,
+        "https://pbs.twimg.com/media/HaSj2C2akAAvHXF.jpg"
+    );
+    assert.equal(container.components[0].items[0].description, "Article image");
+    assert.equal(container.components[1].type, ComponentType.TextDisplay);
+    assert.equal(
+        container.components[1].content,
+        "## tagmas: part 1 - update log\n> The following is copied from @untitledtaggame's Discord #announcements channel, with formatting and capitalisation modifications.\n> Additions\n> Advent calendar\n> Login for the next 8 days to claim free..."
+    );
+
+    const longArticle = buildTweetMessage({
+        ...tweet,
+        article: { title: "A", text: "x".repeat(5000), image_url: "" }
+    }).components[1].toJSON().components[0].content;
+    assert.ok(longArticle.length <= 4000);
+    assert.ok(longArticle.endsWith("..."));
+
+    const blankQuoteLine = buildTweetMessage({
+        ...tweet,
+        article: { title: "A", text: "First paragraph\n\nSecond paragraph", image_url: "" }
+    }).components[1].toJSON().components[0].content;
+    assert.equal(blankQuoteLine, "## A\n> First paragraph\n> \n> Second paragraph...");
 });
 
 test("XSsrFetcher.extractTweetsFromHtml reads the quoted author from quoted_status_result", async () => {

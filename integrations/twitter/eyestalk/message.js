@@ -1,7 +1,15 @@
-// Discord message builder: one "new tweet"/"new retweet"/"new quote tweet" line
-// plus regular media attachments.
+// Discord message builder: tweet notifications use plain messages, while
+// article tweets use a Components V2 layout with their article media.
 const MAX_CONTENT_CHARS = 2000; // Discord message content limit
 const EMBED_HOST = "fxtwitter.com"; // mirror that lets Discord render the tweet embed
+const {
+    ContainerBuilder,
+    MediaGalleryBuilder,
+    MediaGalleryItemBuilder,
+    MessageFlags,
+    TextDisplayBuilder,
+} = require("discord.js");
+const MAX_TEXT_DISPLAY_CHARS = 4000;
 
 const TWITTER_HOSTS = new Set([
     "x.com",
@@ -64,7 +72,47 @@ function buildMessageContent(tweet) {
     return `New **[tweet](${link})** from ${handleLink(handle)} ⤵`;
 }
 
+function formatArticleDisplay(article) {
+    const title = String(article.title ?? "")
+        .trim()
+        .slice(0, MAX_TEXT_DISPLAY_CHARS - 10);
+    const heading = `## ${title}\n`;
+    const bodyLimit = MAX_TEXT_DISPLAY_CHARS - heading.length;
+    const text = String(article.text ?? "");
+    const sourceLines = text.split(/\r?\n/);
+    const quotedText = sourceLines
+        .map((line, index) => `> ${line}${index === sourceLines.length - 1 ? "..." : ""}`)
+        .join("\n");
+    if (quotedText.length <= bodyLimit) return `${heading}${quotedText}`;
+
+    const excerpt = text.replace(/\s+/g, " ").trim();
+    return `${heading}> ${excerpt.slice(0, Math.max(0, bodyLimit - 5))}...`;
+}
+
 function buildTweetMessage(tweet) {
+    if (tweet.article) {
+        const container = new ContainerBuilder();
+        if (tweet.article.image_url) {
+            container.addMediaGalleryComponents(
+                new MediaGalleryBuilder().addItems(
+                    new MediaGalleryItemBuilder()
+                        .setURL(tweet.article.image_url)
+                        .setDescription("Article image"),
+                ),
+            );
+        }
+        container.addTextDisplayComponents(
+            new TextDisplayBuilder().setContent(formatArticleDisplay(tweet.article)),
+        );
+        return {
+            flags: MessageFlags.IsComponentsV2,
+            components: [
+                new TextDisplayBuilder().setContent(buildMessageContent(tweet)),
+                container,
+            ],
+        };
+    }
+
     // Plain message payload: content; media files are uploaded as regular attachments.
     let content = buildMessageContent(tweet);
     if (content.length > MAX_CONTENT_CHARS) {
