@@ -1132,7 +1132,7 @@ function buildEventComponents(event, status, imageUrl, pingRoleId, guildId = nul
     const lines = [
         `## ${titleLine}`,
         subtitle ? `-# ${truncate(subtitle, 500)}` : "",
-        `Starts ${startStamp} · Ends ${endStamp}`,
+        `**Starts** ${startStamp} · **Ends** ${endStamp}`,
         description ? quoteLines(truncate(description, 2500)) : ""
     ].filter(Boolean);
 
