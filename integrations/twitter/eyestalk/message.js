@@ -47,6 +47,24 @@ function quotedTweetHandle(tweet) {
     return cleanHandle(tweet.quoted_author_handle);
 }
 
+function formatQuotedLines(text, maxLength = MAX_TEXT_DISPLAY_CHARS, appendEllipsis = false) {
+    const lines = String(text ?? "").split(/\r?\n/);
+    const output = [];
+    let length = 0;
+    for (const [index, line] of lines.entries()) {
+        const separatorLength = index === 0 ? 0 : 1;
+        const available = maxLength - length - separatorLength - 2;
+        if (available < 0) break;
+        const content = appendEllipsis && index === lines.length - 1 ? `${line}...` : line;
+        const truncated = content.length > available;
+        const quotedLine = `> ${truncated ? `${content.slice(0, Math.max(0, available - 3))}...` : content}`;
+        output.push(quotedLine);
+        length += separatorLength + quotedLine.length;
+        if (truncated) break;
+    }
+    return output.join("\n");
+}
+
 function handleLink(handle) {
     return `[@${handle}](<https://x.com/${handle}>)`;
 }
@@ -55,6 +73,9 @@ function buildMessageContent(tweet) {
     const handle = cleanHandle(tweet.author_handle);
     const link = tweetEmbedUrl(tweet.url);
 
+    if (tweet.article) {
+        return `New **[article](${link})** from ${handleLink(handle)} ⤵`;
+    }
     if (tweet.is_retweet) {
         const original = originalTweetHandle(tweet);
         const attribution = original
@@ -79,18 +100,17 @@ function formatArticleDisplay(article) {
     const heading = `## ${title}\n`;
     const bodyLimit = MAX_TEXT_DISPLAY_CHARS - heading.length;
     const text = String(article.text ?? "");
-    const sourceLines = text.split(/\r?\n/);
-    const quotedText = sourceLines
-        .map((line, index) => `> ${line}${index === sourceLines.length - 1 ? "..." : ""}`)
-        .join("\n");
-    if (quotedText.length <= bodyLimit) return `${heading}${quotedText}`;
-
-    const excerpt = text.replace(/\s+/g, " ").trim();
-    return `${heading}> ${excerpt.slice(0, Math.max(0, bodyLimit - 5))}...`;
+    const quotedText = formatQuotedLines(text, bodyLimit, true);
+    return `${heading}${quotedText}`;
 }
 
 function buildTweetMessage(tweet) {
     if (tweet.article) {
+        const articleHeading = buildMessageContent(tweet);
+        const caption = String(tweet.article.caption ?? "");
+        const captionDisplay = caption
+            ? `\n${formatQuotedLines(caption, MAX_TEXT_DISPLAY_CHARS - articleHeading.length - 1)}`
+            : "";
         const container = new ContainerBuilder();
         if (tweet.article.image_url) {
             container.addMediaGalleryComponents(
@@ -107,7 +127,7 @@ function buildTweetMessage(tweet) {
         return {
             flags: MessageFlags.IsComponentsV2,
             components: [
-                new TextDisplayBuilder().setContent(buildMessageContent(tweet)),
+                new TextDisplayBuilder().setContent(`${articleHeading}${captionDisplay}`),
                 container,
             ],
         };

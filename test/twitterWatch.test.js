@@ -757,6 +757,7 @@ Login for the next 8 days to claim free</p>`,
     assert.deepEqual(tweet.article, {
         title: "tagmas: part 1 - update log",
         image_url: "https://pbs.twimg.com/media/HaSj2C2akAAvHXF.jpg",
+        caption: "see what's new this update for tagmas: part 1 ↓",
         text: "The following is copied from @untitledtaggame's Discord #announcements channel, with formatting and capitalisation modifications.\nAdditions\nAdvent calendar\nLogin for the next 8 days to claim free"
     });
     const payload = buildTweetMessage(tweet);
@@ -766,7 +767,8 @@ Login for the next 8 days to claim free</p>`,
 
     const [intro, container] = payload.components.map((component) => component.toJSON());
     assert.equal(intro.type, ComponentType.TextDisplay);
-    assert.match(intro.content, /^New \*\*\[tweet\]/);
+    assert.match(intro.content, /^New \*\*\[article\]/);
+    assert.match(intro.content, /\n> see what's new this update for tagmas: part 1 ↓$/);
     assert.equal(container.type, ComponentType.Container);
     assert.equal(container.components[0].type, ComponentType.MediaGallery);
     assert.equal(
@@ -792,6 +794,44 @@ Login for the next 8 days to claim free</p>`,
         article: { title: "A", text: "First paragraph\n\nSecond paragraph", image_url: "" }
     }).components[1].toJSON().components[0].content;
     assert.equal(blankQuoteLine, "## A\n> First paragraph\n> \n> Second paragraph...");
+});
+
+test("Nitter article without an image quotes its tweet caption after the New article line", async () => {
+    const { itemToTweet, buildTweetMessage } = await import("../integrations/twitter/eyestalk/index.js");
+    const { ComponentType } = require("discord.js");
+    const tweet = itemToTweet({
+        title: "wow wow wow",
+        creator: "@twostacking",
+        description: `<p>omg!<br>
+second caption line
+
+fourth caption line</p>
+<hr/>
+<b>Article</b><br>
+<a href="https://nitter.netbub.com/i/article/2136108640977482233">
+<b>wow wow wow</b>
+</a>
+<p>Hello everybody im markiplier</p>`,
+        pubDate: "Thu, 24 Dec 2026 14:36:01 GMT",
+        guid: "2136108640977482233",
+        link: "https://nitter.netbub.com/twostacking/status/2136108640977482233#m"
+    });
+
+    assert.deepEqual(tweet.article, {
+        title: "wow wow wow",
+        image_url: "",
+        caption: "omg!\nsecond caption line\n\nfourth caption line",
+        text: "Hello everybody im markiplier"
+    });
+    const [intro, container] = buildTweetMessage(tweet).components.map((component) => component.toJSON());
+    assert.equal(intro.type, ComponentType.TextDisplay);
+    assert.match(intro.content, /^New \*\*\[article\]/);
+    assert.match(
+        intro.content,
+        /\n> omg!\n> second caption line\n> \n> fourth caption line$/
+    );
+    assert.equal(container.type, ComponentType.Container);
+    assert.equal(container.components[0].type, ComponentType.TextDisplay);
 });
 
 test("XSsrFetcher.extractTweetsFromHtml reads the quoted author from quoted_status_result", async () => {
