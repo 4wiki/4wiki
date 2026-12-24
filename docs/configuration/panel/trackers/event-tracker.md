@@ -9,7 +9,7 @@ tags:
 
 {% include "../../../.gitbook/includes/roblox-feature-callout.md" %}
 
-Polls Roblox experience events and posts Discord announcements for new ones. Visibility, look-ahead and the grace period decide which events are followed and how long they stay posted.
+Polls Roblox experience events and posts Discord announcements for new ones, starts and updates. When an update moves an event's start or end time, the card shows how far it moved in minutes or days (for example `(30 minutes earlier)`) after the Discord timestamp. Visibility, look-ahead and the grace period decide which events are followed and how long they stay posted.
 
 To find it in the admin panel, open **More features bundled here... → Event tracker**.
 
@@ -55,7 +55,9 @@ When `distribution` is set it wins over the channel select. Without it, the chan
 
 ## Creating Discord events
 
-When enabled, 4wiki also mirrors each Roblox event as a Discord scheduled event in the server's event calendar. It remembers which Discord event belongs to which Roblox event, so a resync never creates a duplicate: changed titles, times or cover images are updated, and unchanged events are left alone.
+When enabled, 4wiki also mirrors each Roblox event as a Discord scheduled event in the server's event calendar. It remembers which Discord event belongs to which Roblox event, so a resync never creates a duplicate: changed titles, times, descriptions or cover images are updated, including after an event has started, and unchanged events are left alone.
+
+If someone edits a Discord event by hand (for example replacing its cover art or rewriting its description), that part is locked and future resyncs will not overwrite it. Other fields still follow Roblox as usual. The bot needs **View Audit Log** permission to detect manual edits made before it started tracking the event.
 
 Turn it on in either place:
 
