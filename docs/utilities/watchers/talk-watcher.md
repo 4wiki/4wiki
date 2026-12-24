@@ -1,5 +1,7 @@
 ---
 description: Mirror new talk page topics
+tags:
+  - perms
 ---
 
 # Talk watcher

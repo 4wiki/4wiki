@@ -99,8 +99,8 @@ These editors live in the two selects at the bottom of the panel and in the util
 
 Open the feature editors from **More features bundled here...**, and the configuration actions from the utility row.
 
-| Page                                                                                | Entry            | Covers                                            |
-| ----------------------------------------------------------------------------------- | ---------------- | ------------------------------------------------- |
+| Page                                                                      | Entry            | Covers                                            |
+| ------------------------------------------------------------------------- | ---------------- | ------------------------------------------------- |
 | [Visit tracker](../../utilities/trackers/visit-tracker.md)                | Visit tracker    | Roblox visit milestones per channel.              |
 | [Update tracker](../../utilities/trackers/update-tracker.md)              | Update tracker   | Roblox update announcements.                      |
 | [Event tracker](../../utilities/trackers/event-tracker.md)                | Event tracker    | Roblox experience events and Discord events.      |
@@ -122,11 +122,11 @@ Open the feature editors from **More features bundled here...**, and the configu
 
 Open these from **Miscellaneous bot settings...**.
 
-| Page                                                                    | Entry       | Covers                                     |
-| ----------------------------------------------------------------------- | ----------- | ------------------------------------------ |
+| Page                                                          | Entry       | Covers                                     |
+| ------------------------------------------------------------- | ----------- | ------------------------------------------ |
 | [Interwiki](../../utilities/interwiki.md)                     | Permissions | Who can use interwiki links.               |
 | [User embedding](../../utilities/embedding/user-embedding.md) | User lookup | Which MediaWiki groups appear on profiles. |
-| [Appearance](appearance.md)                                             | Appearance  | Accent color for the bot's cards.          |
+| [Appearance](appearance.md)                                   | Appearance  | Accent color for the bot's cards.          |
 
 ### Help
 
@@ -136,6 +136,14 @@ Open these from **Miscellaneous bot settings...**.
 
 ## Related pages
 
-* [Wiki selection](../wiki-selection.md) - wikis, the wiki map and defaults.
-* [Visit tracker](../../utilities/trackers/visit-tracker.md), [Update tracker](../../utilities/trackers/update-tracker.md) and [Event tracker](../../utilities/trackers/event-tracker.md) - Roblox trackers.
-* [Talk watcher](../../utilities/watchers/talk-watcher.md), [Deletion watcher](../../utilities/watchers/deletion-watcher.md) and [Twitter watcher](../../utilities/watchers/twitter-watcher.md) - wiki and social watchers.
+{% content-ref url="../wiki-selection.md" %}
+[wiki-selection.md](../wiki-selection.md)
+{% endcontent-ref %}
+
+{% content-ref url="../../utilities/trackers/" %}
+[trackers](../../utilities/trackers/)
+{% endcontent-ref %}
+
+{% content-ref url="../../utilities/watchers/" %}
+[watchers](../../utilities/watchers/)
+{% endcontent-ref %}

@@ -21,7 +21,7 @@
   * [Page embedding](utilities/embedding/page-embedding.md)
   * [File embedding](utilities/embedding/page-embedding.md#embed-a-file)
   * [User embedding](utilities/embedding/user-embedding.md)
-  * [Roblox game embedding](utilities/embedding/roblox-game-embedding.md)
+  * [Game embedding](utilities/embedding/game-embedding.md)
 * [Interwiki](utilities/interwiki.md)
 * [Trackers](utilities/trackers/README.md)
   * [Visit tracker](utilities/trackers/visit-tracker.md)
