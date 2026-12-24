@@ -473,7 +473,7 @@ function sanitizeConfig(raw) {
             }
             tw.keywordBlacklist = list;
         }
-        for (const flag of ["skipRetweets", "skipReplies", "skipQuotes"]) {
+        for (const flag of ["skipRetweets", "skipReplies", "skipQuotes", "useXSlang"]) {
             if (typeof raw.twitterWatch[flag] === "boolean") tw[flag] = raw.twitterWatch[flag];
         }
         if (Object.keys(tw).length > 0) out.twitterWatch = tw;

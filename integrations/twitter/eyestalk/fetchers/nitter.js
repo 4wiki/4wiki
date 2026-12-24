@@ -66,6 +66,13 @@ function itemToTweet(item) {
     // quote images come after it. Nitter RSS has no direct mp4 URL, so video
     // tweets keep no media (the Discord embed shows the video instead).
     const bodyHtml = item.description.split(/<hr\s*\/?>/)[0];
+    // A quote tweet's <blockquote> names the quoted author in bold and links
+    // to the quoted status in its footer.
+    const quoteBlock = item.description.match(/<blockquote>([\s\S]*?)<\/blockquote>/)?.[1] ?? "";
+    const quotedAuthor =
+        quoteBlock.match(/<b>[^<]*\(@([A-Za-z0-9_]{1,15})\)<\/b>/)?.[1] ||
+        quoteBlock.match(/<cite><a href="[^"]*\/([^/]+)\/status\/\d+/)?.[1] ||
+        "";
     const media = [];
     if (!/\bVideo\b/.test(bodyHtml)) {
         for (const m of bodyHtml.matchAll(/<img[^>]+src="([^"]+)"/g)) {
@@ -86,7 +93,8 @@ function itemToTweet(item) {
         is_retweet: Boolean(retweetBy),
         retweeted_author_handle: retweetBy ? originalAuthor : "",
         is_reply: item.title.startsWith("R to "),
-        is_quote: item.description.includes("<blockquote>"),
+        is_quote: Boolean(quoteBlock),
+        quoted_author_handle: quotedAuthor,
         media,
         url_entities: {},
         source_fetcher: "nitter",

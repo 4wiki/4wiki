@@ -5,11 +5,14 @@ const path = require("node:path");
 const test = require("node:test");
 
 const {
+    buildEyestalkConfig,
     resolveWatchConfig,
     runTwitterWatchRound,
     startTwitterWatch,
     getActiveWatchTargets
 } = require("../integrations/twitter/twitterWatch.js");
+const { buildModal } = require("../bot/adminPanel.js");
+const { sanitizeConfig } = require("../functions/configTransfer.js");
 const { EMBED_HOST, buildMessageContent } = require("../integrations/twitter/eyestalk/message.js");
 const { getTwitterWatchConfig, resolveTwitterChannelIds } = require("../functions/serverConfig.js");
 
@@ -665,4 +668,157 @@ test("runTwitterWatchRound relays retweets with clear attribution", async () => 
     } finally {
         fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+});
+
+test("buildMessageContent differentiates quote tweets from retweets and supports X slang", () => {
+    const base = {
+        author_handle: "DoorsWiki",
+        url: "https://x.com/DoorsWiki/status/123",
+        text: "Thoughts on this"
+    };
+    const retweet = {
+        ...base,
+        is_retweet: true,
+        retweeted_author_handle: "PM_FOUR4"
+    };
+    const quote = {
+        ...base,
+        is_quote: true,
+        quoted_author_handle: "bleebtown"
+    };
+
+    assert.match(buildMessageContent(base), /New \*\*\[tweet\].*\*\* from \[@DoorsWiki\]/);
+    assert.match(buildMessageContent(retweet), /New \*\*\[retweet\].*\*\* by \[@DoorsWiki\].*of \[@PM_FOUR4\]/);
+    assert.match(buildMessageContent(quote), /New \*\*\[quote tweet\].*\*\* by \[@DoorsWiki\].*of \[@bleebtown\]/);
+    assert.doesNotMatch(buildMessageContent(quote), /retweet/);
+
+    const xSlang = { useXSlang: true };
+    assert.match(buildMessageContent(base, xSlang), /New \*\*\[post\].*\*\* from \[@DoorsWiki\]/);
+    assert.match(buildMessageContent(retweet, xSlang), /New \*\*\[repost\].*\*\* by \[@DoorsWiki\].*of \[@PM_FOUR4\]/);
+    assert.match(buildMessageContent(quote, xSlang), /New \*\*\[quote post\].*\*\* by \[@DoorsWiki\].*of \[@bleebtown\]/);
+});
+
+test("FxTwitterFetcher.normalize reads the quoted author", async () => {
+    const { FxTwitterFetcher } = await import("../integrations/twitter/eyestalk/index.js");
+    const fetcher = new FxTwitterFetcher();
+    const tweet = fetcher.normalize({
+        id: "460",
+        text: "Look at this",
+        author: { screen_name: "DoorsWiki" },
+        quote: { id: "459", author: { screen_name: "bleebtown" } }
+    });
+    assert.equal(tweet.is_retweet, false);
+    assert.equal(tweet.is_quote, true);
+    assert.equal(tweet.author_handle, "DoorsWiki");
+    assert.equal(tweet.quoted_author_handle, "bleebtown");
+});
+
+test("NitterFetcher.itemToTweet reads the quoted author from the blockquote", async () => {
+    const { itemToTweet } = await import("../integrations/twitter/eyestalk/index.js");
+    const tweet = itemToTweet({
+        title: "Look at this",
+        creator: "@DoorsWiki",
+        description: '<p>Look at this</p><hr/><blockquote><b>Bleeb (@bleebtown)</b><p>Quoted text</p><footer>— <cite><a href="https://nitter.example/bleebtown/status/999">link</a></cite></footer></blockquote>',
+        pubDate: "Sun, 20 Dec 2026 00:59:36 GMT",
+        guid: "2134453629549691186",
+        link: "https://nitter.example/DoorsWiki/status/2134453629549691186#m"
+    });
+    assert.equal(tweet.is_retweet, false);
+    assert.equal(tweet.is_quote, true);
+    assert.equal(tweet.author_handle, "DoorsWiki");
+    assert.equal(tweet.quoted_author_handle, "bleebtown");
+});
+
+test("XSsrFetcher.extractTweetsFromHtml reads the quoted author from quoted_status_result", async () => {
+    const { extractTweetsFromHtml } = await import("../integrations/twitter/eyestalk/index.js");
+    const marker = Buffer.from("TweetResults:889").toString("base64");
+    const html = `id:"${marker}",rest_id:"889",core:{user_results:{result:{legacy:{screen_name:"DoorsWiki"}}}},legacy:{full_text:"Look at this",quoted_status_result:{result:{core:{user_results:{result:{legacy:{screen_name:"bleebtown"}}}}}}},created_at_ms:1797723600000`;
+    const tweets = extractTweetsFromHtml(html);
+    assert.equal(tweets.length, 1);
+    assert.equal(tweets[0].is_retweet, false);
+    assert.equal(tweets[0].is_quote, true);
+    assert.equal(tweets[0].author_handle, "DoorsWiki");
+    assert.equal(tweets[0].quoted_author_handle, "bleebtown");
+});
+
+test("runTwitterWatchRound applies X slang when useXSlang is enabled", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "wikiguy-tw-slang-"));
+    try {
+        const sent = [];
+        const channel = { async send(payload) { sent.push(payload); } };
+        const posts = [
+            {
+                tweet_id: "910",
+                author_handle: "DoorsWiki",
+                text: "Normal post",
+                url: "https://x.com/DoorsWiki/status/910",
+                created_at: new Date(),
+                is_retweet: false,
+                is_quote: false,
+                media: []
+            },
+            {
+                tweet_id: "911",
+                author_handle: "DoorsWiki",
+                retweeted_author_handle: "PM_FOUR4",
+                text: "Original text",
+                url: "https://x.com/DoorsWiki/status/911",
+                created_at: new Date(),
+                is_retweet: true,
+                is_quote: false,
+                media: []
+            },
+            {
+                tweet_id: "912",
+                author_handle: "DoorsWiki",
+                quoted_author_handle: "bleebtown",
+                text: "Check this out",
+                url: "https://x.com/DoorsWiki/status/912",
+                created_at: new Date(),
+                is_retweet: false,
+                is_quote: true,
+                media: []
+            }
+        ];
+        const mockChain = {
+            async start() {},
+            async close() {},
+            async fetchTweet() { return null; },
+            async fetchUserTimeline() { return posts; }
+        };
+        const roundOptions = {
+            watchConfig: {
+                enabled: true,
+                channelId: "123456789",
+                handles: ["DoorsWiki"],
+                useXSlang: true,
+                publishGapSeconds: 0
+            },
+            channel,
+            chain: mockChain,
+            dbPath: path.join(tmpDir, "state.db"),
+            skipPublishDelay: true
+        };
+        const result = await runTwitterWatchRound(null, roundOptions);
+        assert.equal(result.published, 3);
+        assert.equal(sent.length, 3);
+        assert.match(sent[0].content, /New \*\*\[post\]/);
+        assert.match(sent[1].content, /New \*\*\[repost\].*of \[@PM_FOUR4\]/);
+        assert.match(sent[2].content, /New \*\*\[quote post\].*of \[@bleebtown\]/);
+    } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+});
+
+test("twitterwatcher modal offers the X slang checkbox and config forwards it", () => {
+    const components = buildModal("twitterwatcher", { id: "000000000000000000" }).toJSON().components;
+    const terminology = components.find(label => label.label === "Post terminology")?.component;
+    assert.ok(terminology, "terminology checkbox group should be in the modal");
+    assert.equal(terminology.type, 22); // checkbox group
+    assert.deepEqual(terminology.options.map(option => option.value), ["x_slang"]);
+    assert.equal(terminology.options[0].default, false);
+
+    assert.equal(buildEyestalkConfig({ useXSlang: true }).discord.use_x_slang, true);
+    assert.equal(buildEyestalkConfig({}).discord.use_x_slang, false);
+    assert.equal(sanitizeConfig({ twitterWatch: { useXSlang: true } }).twitterWatch.useXSlang, true);
 });

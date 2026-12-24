@@ -171,6 +171,17 @@ function extractTweetsFromHtml(html, fallbackHandle = "") {
             }
         }
 
+        // Quote tweets nest the quoted status under quoted_status_result; its
+        // first screen_name inside that section is the quoted author.
+        const isQuote = block.includes("quoted_status_result");
+        let quotedAuthorHandle = "";
+        if (isQuote) {
+            const quotedAt = block.indexOf("quoted_status_result");
+            const quoted = block.slice(quotedAt);
+            const quotedSn = quoted.match(new RegExp(`screen_name:${STR}`));
+            if (quotedSn) quotedAuthorHandle = unescapeStr(quotedSn[1]);
+        }
+
         seen.add(tweetId);
         out.push({
             tweet_id: tweetId,
@@ -185,7 +196,8 @@ function extractTweetsFromHtml(html, fallbackHandle = "") {
             is_retweet: isRetweet,
             retweeted_author_handle: retweetedAuthorHandle,
             is_reply: /in_reply_to_status_id_str:"\d+"/.test(block),
-            is_quote: block.includes("quoted_status_result"),
+            is_quote: isQuote,
+            quoted_author_handle: quotedAuthorHandle,
             media,
             url_entities: urlEntities,
             source_fetcher: "x_ssr",

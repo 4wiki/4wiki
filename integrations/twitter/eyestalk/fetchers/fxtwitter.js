@@ -73,6 +73,8 @@ class FxTwitterFetcher {
             retweetedAuthorHandle = rtPrefix[1];
         }
         const isRetweet = Boolean(repostedBy?.screen_name || rtPrefix || s.retweeted || s.retweet);
+        // API v2 `quote` is a nested APITwitterStatus with its own author.
+        const quotedAuthor = s.quote?.author?.screen_name ?? "";
         const tweetId = String(s.id);
         let createdAt = new Date();
         if (s.created_at) {
@@ -118,6 +120,7 @@ class FxTwitterFetcher {
             retweeted_author_handle: retweetedAuthorHandle,
             is_reply: Boolean(s.replying_to),
             is_quote: Boolean(s.quote),
+            quoted_author_handle: quotedAuthor,
             media: assets,
             url_entities: {},
             source_fetcher: this.name,

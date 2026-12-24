@@ -73,7 +73,8 @@ function buildEyestalkConfig(watchConfig = config.TWITTER_WATCH || {}) {
         discord: {
             max_upload_mb: watchConfig.maxUploadMb ?? 25,
             max_publish_per_round: watchConfig.maxPublishPerRound ?? 5,
-            publish_gap_seconds: watchConfig.publishGapSeconds ?? 2
+            publish_gap_seconds: watchConfig.publishGapSeconds ?? 2,
+            use_x_slang: Boolean(watchConfig.useXSlang)
         },
         poll: {
             max_attempts: watchConfig.maxAttempts ?? 3
@@ -145,9 +146,9 @@ function readDeliveredChannels(row) {
     }
 }
 
-async function publishTweetToChannels(channels, tweet, buildTweetMessage, alreadyDelivered = []) {
+async function publishTweetToChannels(channels, tweet, buildTweetMessage, alreadyDelivered = [], messageOptions = {}) {
     const deliveredSet = new Set(alreadyDelivered.map(String));
-    const payload = buildTweetMessage(tweet);
+    const payload = buildTweetMessage(tweet, messageOptions);
     const failures = [];
     for (const channel of channels) {
         const id = String(channel.id || "");
@@ -173,7 +174,8 @@ async function processTweet({
     store,
     filters,
     channels,
-    eyestalk
+    eyestalk,
+    messageOptions = {}
 }) {
     const { VerdictKind, TweetStatus, mediaKind, buildTweetMessage } = eyestalk;
     const tid = tweet.tweet_id;
@@ -204,7 +206,8 @@ async function processTweet({
             channels,
             tweet,
             buildTweetMessage,
-            previousDelivered
+            previousDelivered,
+            messageOptions
         );
         const resultJson = JSON.stringify({ deliveredChannels });
         if (failures.length) {
@@ -252,6 +255,7 @@ async function runTwitterWatchRound(client, options = {}) {
     } = eyestalk;
 
     const cfg = buildEyestalkConfig(watchConfig);
+    const messageOptions = { useXSlang: cfg.discord.use_x_slang };
     const handles = resolveTargetHandles(cfg.target);
     if (!handles.length) {
         return { skipped: true, reason: "no target handles configured" };
@@ -326,7 +330,8 @@ async function runTwitterWatchRound(client, options = {}) {
                 store,
                 filters,
                 channels,
-                eyestalk
+                eyestalk,
+                messageOptions
             });
             if (!outcome.skipped && outcome.status === TweetStatus.PUBLISHED) {
                 stats.published += 1;
@@ -393,7 +398,8 @@ async function runTwitterWatchRound(client, options = {}) {
                     store,
                     filters,
                     channels,
-                    eyestalk
+                    eyestalk,
+                    messageOptions
                 });
                 advanceWatermark(store, wmKey, tweet.tweet_id);
                 if (outcome.skipped) continue;
@@ -604,6 +610,14 @@ registerPanelModal("twitterwatcher", (guild, { modal, minutesValue }) => {
                     { label: "Retweets", value: "retweets", description: "Posts that are retweets of another tweet", default: Boolean(tw.skipRetweets) },
                     { label: "Replies", value: "replies", description: "Posts that reply to another tweet", default: Boolean(tw.skipReplies) },
                     { label: "Quotes", value: "quotes", description: "Posts that quote another tweet", default: Boolean(tw.skipQuotes) }
+                ]
+            })
+        ),
+        new LabelBuilder().setLabel("Post terminology").setDescription("Twitter slang says tweet / tweets / retweets; modern X slang says post / posts / reposts").setCheckboxGroupComponent(
+            checkboxGroup({
+                id: "twitterTerminology",
+                options: [
+                    { label: "Modern X slang (post / posts / reposts)", value: "x_slang", description: "Leave unchecked for Twitter slang (tweet / tweets / retweets)", default: Boolean(tw.useXSlang) }
                 ]
             })
         )

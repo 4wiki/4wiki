@@ -255,6 +255,7 @@ const TWITTER_WATCH = {
     skipRetweets: false,
     skipReplies: false,
     skipQuotes: false,
+    useXSlang: false,
     keywordBlacklist: [],
     maxImages: 9,
     maxVideoMb: 25,
