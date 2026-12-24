@@ -25,29 +25,31 @@ function parseArticle(description) {
     const anchorHtml = anchor[2];
     const imageUrl = anchorHtml.match(/<img\b[^>]*src=["']([^"']+)["']/i)?.[1];
     const titleHtml = anchorHtml.match(/<b\b[^>]*>([\s\S]*?)<\/b>/i)?.[1] ?? "";
+    const captionHtml = description.split(/<hr\s*\/?>/i, 1)[0];
     const bodyHtml = description.slice(anchor.index + anchor[0].length);
-    const paragraphs = [...bodyHtml.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)]
-        .map((match) =>
-            decodeEntities(
-                match[1]
-                    .replace(/<br\s*\/?>/gi, "\n")
-                    .replace(/<\/(?:div|li)>/gi, "\n")
-                    .replace(/<[^>]*>/g, ""),
-            ),
-        );
-    const text = paragraphs
-        .map((paragraph) =>
-            paragraph
-                .split(/\r?\n/)
-                .map((line) => line.replace(/[ \t]+/g, " ").trim())
-                .join("\n"),
-        )
-        .join("\n");
+    const extractParagraphText = (html) =>
+        [...html.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)]
+            .map((match) =>
+                decodeEntities(
+                    match[1]
+                        .replace(/<br\s*\/?>\s*/gi, "\n")
+                        .replace(/<\/(?:div|li)>/gi, "\n")
+                        .replace(/<[^>]*>/g, ""),
+                ),
+            )
+            .map((paragraph) =>
+                paragraph
+                    .split(/\r?\n/)
+                    .map((line) => line.replace(/[ \t]+/g, " ").trim())
+                    .join("\n"),
+            )
+            .join("\n");
 
     return {
         title: decodeEntities(titleHtml.replace(/<[^>]*>/g, "")).trim(),
         image_url: imageUrl ? decodeEntities(imageUrl) : "",
-        text,
+        caption: extractParagraphText(captionHtml),
+        text: extractParagraphText(bodyHtml),
     };
 }
 
