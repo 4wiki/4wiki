@@ -101,16 +101,16 @@ Open the feature editors from **More features bundled here...**, and the configu
 
 | Page                                                                                | Entry            | Covers                                            |
 | ----------------------------------------------------------------------------------- | ---------------- | ------------------------------------------------- |
-| [Visit tracker](../../configuration/panel/trackers/visit-tracker.md)                | Visit tracker    | Roblox visit milestones per channel.              |
-| [Update tracker](../../configuration/panel/trackers/update-tracker.md)              | Update tracker   | Roblox update announcements.                      |
-| [Event tracker](../../configuration/panel/trackers/event-tracker.md)                | Event tracker    | Roblox experience events and Discord events.      |
-| [Talk watcher](../../configuration/panel/watchers/talk-watcher.md)                  | Talk watcher     | New talk-page topics.                             |
-| [Deletion watcher](../../configuration/panel/watchers/deletion-watcher.md)          | Deletion watcher | New deletion candidates.                          |
-| [Twitter watcher](../../configuration/panel/watchers/twitter-watcher.md)            | Twitter watcher  | Twitter/X posts relayed to Discord.               |
-| [Game shortcuts](../../configuration/panel/embedding/roblox-game-embedding.md)      | Game shortcuts   | Named shortcuts for `/game` and `[[game:...]]`.   |
-| [Upload](../../configuration/panel/upload.md)                                       | Upload           | Upload expiry, size limits and session reuse.     |
-| [Contribution leaderboards](../../configuration/panel/contribution-leaderboards.md) | Contribs         | Emoji used by the contribution score leaderboard. |
-| [Cosmetic](../../configuration/panel/cosmetic.md)                                   | Cosmetic         | Wiki used for outfit lookups.                     |
+| [Visit tracker](../../utilities/trackers/visit-tracker.md)                | Visit tracker    | Roblox visit milestones per channel.              |
+| [Update tracker](../../utilities/trackers/update-tracker.md)              | Update tracker   | Roblox update announcements.                      |
+| [Event tracker](../../utilities/trackers/event-tracker.md)                | Event tracker    | Roblox experience events and Discord events.      |
+| [Talk watcher](../../utilities/watchers/talk-watcher.md)                  | Talk watcher     | New talk-page topics.                             |
+| [Deletion watcher](../../utilities/watchers/deletion-watcher.md)          | Deletion watcher | New deletion candidates.                          |
+| [Twitter watcher](../../utilities/watchers/twitter-watcher.md)            | Twitter watcher  | Twitter/X posts relayed to Discord.               |
+| [Game shortcuts](../../utilities/embedding/roblox-game-embedding.md)      | Game shortcuts   | Named shortcuts for `/game` and `[[game:...]]`.   |
+| [Upload](../../utilities/upload.md)                                       | Upload           | Upload expiry, size limits and session reuse.     |
+| [Contribution leaderboards](../../utilities/contribution-leaderboards.md) | Contribs         | Emoji used by the contribution score leaderboard. |
+| [Cosmetic](../../utilities/cosmetic.md)                                   | Cosmetic         | Wiki used for outfit lookups.                     |
 
 ### Server panel
 
@@ -124,8 +124,8 @@ Open these from **Miscellaneous bot settings...**.
 
 | Page                                                                    | Entry       | Covers                                     |
 | ----------------------------------------------------------------------- | ----------- | ------------------------------------------ |
-| [Interwiki](../../configuration/panel/interwiki.md)                     | Permissions | Who can use interwiki links.               |
-| [User embedding](../../configuration/panel/embedding/user-embedding.md) | User lookup | Which MediaWiki groups appear on profiles. |
+| [Interwiki](../../utilities/interwiki.md)                     | Permissions | Who can use interwiki links.               |
+| [User embedding](../../utilities/embedding/user-embedding.md) | User lookup | Which MediaWiki groups appear on profiles. |
 | [Appearance](appearance.md)                                             | Appearance  | Accent color for the bot's cards.          |
 
 ### Help
@@ -137,5 +137,5 @@ Open these from **Miscellaneous bot settings...**.
 ## Related pages
 
 * [Wiki selection](../wiki-selection.md) - wikis, the wiki map and defaults.
-* [Visit tracker](../../configuration/panel/trackers/visit-tracker.md), [Update tracker](../../configuration/panel/trackers/update-tracker.md) and [Event tracker](../../configuration/panel/trackers/event-tracker.md) - Roblox trackers.
-* [Talk watcher](../../configuration/panel/watchers/talk-watcher.md), [Deletion watcher](../../configuration/panel/watchers/deletion-watcher.md) and [Twitter watcher](../../configuration/panel/watchers/twitter-watcher.md) - wiki and social watchers.
+* [Visit tracker](../../utilities/trackers/visit-tracker.md), [Update tracker](../../utilities/trackers/update-tracker.md) and [Event tracker](../../utilities/trackers/event-tracker.md) - Roblox trackers.
+* [Talk watcher](../../utilities/watchers/talk-watcher.md), [Deletion watcher](../../utilities/watchers/deletion-watcher.md) and [Twitter watcher](../../utilities/watchers/twitter-watcher.md) - wiki and social watchers.

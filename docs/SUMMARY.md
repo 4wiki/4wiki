@@ -17,22 +17,22 @@
 
 ## <i class="fa-toolbox">:toolbox:</i> Utilities
 
-* [Embedding](configuration/panel/embedding/README.md)
-  * [Wiki embedding](configuration/panel/embedding/wiki-embedding.md)
-  * [User embedding](configuration/panel/embedding/user-embedding.md)
-  * [Roblox game embedding](configuration/panel/embedding/roblox-game-embedding.md)
-* [Interwiki](configuration/panel/interwiki.md)
-* [Trackers](configuration/panel/trackers/README.md)
-  * [Visit tracker](configuration/panel/trackers/visit-tracker.md)
-  * [Update tracker](configuration/panel/trackers/update-tracker.md)
-  * [Event tracker](configuration/panel/trackers/event-tracker.md)
-* [Watchers](configuration/panel/watchers/README.md)
-  * [Talk watcher](configuration/panel/watchers/talk-watcher.md)
-  * [Deletion watcher](configuration/panel/watchers/deletion-watcher.md)
-  * [Twitter watcher](configuration/panel/watchers/twitter-watcher.md)
-* [Uploading files](configuration/panel/upload.md)
-* [Contribution leaderboards](configuration/panel/contribution-leaderboards.md)
-* [Cosmetic querying](configuration/panel/cosmetic.md)
+* [Embedding](utilities/embedding/README.md)
+  * [Wiki embedding](utilities/embedding/wiki-embedding.md)
+  * [User embedding](utilities/embedding/user-embedding.md)
+  * [Roblox game embedding](utilities/embedding/roblox-game-embedding.md)
+* [Interwiki](utilities/interwiki.md)
+* [Trackers](utilities/trackers/README.md)
+  * [Visit tracker](utilities/trackers/visit-tracker.md)
+  * [Update tracker](utilities/trackers/update-tracker.md)
+  * [Event tracker](utilities/trackers/event-tracker.md)
+* [Watchers](utilities/watchers/README.md)
+  * [Talk watcher](utilities/watchers/talk-watcher.md)
+  * [Deletion watcher](utilities/watchers/deletion-watcher.md)
+  * [Twitter watcher](utilities/watchers/twitter-watcher.md)
+* [Uploading files](utilities/upload.md)
+* [Contribution leaderboards](utilities/contribution-leaderboards.md)
+* [Cosmetic querying](utilities/cosmetic.md)
 
 ## <i class="fa-code">:code:</i> For nerds <a href="#dev" id="dev"></a>
 
