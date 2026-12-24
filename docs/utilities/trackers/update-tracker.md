@@ -1,13 +1,12 @@
 ---
 description: Posts game update announcements
 tags:
-  - tag: roblox
+  - roblox
+  - tag: experimental
     primary: true
 ---
 
 # Update tracker
-
-{% include "../../../.gitbook/includes/roblox-feature-callout.md" %}
 
 Watches the games for update announcements. Updates are batched and posted to the selected channels, with role pings limited by the quiet period.
 

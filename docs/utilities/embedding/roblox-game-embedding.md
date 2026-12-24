@@ -6,8 +6,6 @@ tags:
 
 # Roblox game embedding
 
-{% include "../../../.gitbook/includes/roblox-feature-callout.md" %}
-
 `/game <name>` and `[[game:name]]` show a Roblox game card with the game's icon, details and a link. A name is resolved through the shortcut list first, then searched on Roblox and the first result is shown.
 
 To find it in the admin panel, open **More features bundled here... → Game shortcuts** (shown while **Roblox games** is enabled).

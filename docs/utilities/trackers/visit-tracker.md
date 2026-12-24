@@ -7,8 +7,6 @@ tags:
 
 # Visit tracker
 
-{% include "../../../.gitbook/includes/roblox-feature-callout.md" %}
-
 Watches Roblox universes for visit milestones and posts them in the selected channels. Each channel can track its own set of universes, with optional per-universe pings and milestone intervals.
 
 To find it in the admin panel, open **More features bundled here... → Visit tracker**.

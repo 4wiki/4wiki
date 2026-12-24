@@ -18,7 +18,8 @@
 ## <i class="fa-toolbox">:toolbox:</i> Utilities
 
 * [Embedding](utilities/embedding/README.md)
-  * [Wiki embedding](utilities/embedding/wiki-embedding.md)
+  * [Page embedding](utilities/embedding/page-embedding.md)
+  * [File embedding](utilities/embedding/page-embedding.md#embed-a-file)
   * [User embedding](utilities/embedding/user-embedding.md)
   * [Roblox game embedding](utilities/embedding/roblox-game-embedding.md)
 * [Interwiki](utilities/interwiki.md)
@@ -31,7 +32,7 @@
   * [Deletion watcher](utilities/watchers/deletion-watcher.md)
   * [Twitter watcher](utilities/watchers/twitter-watcher.md)
 * [Uploading files](utilities/upload.md)
-* [Contribution leaderboards](utilities/contribution-leaderboards.md)
+* [Edit leaderboards](utilities/edit-leaderboards.md)
 * [Cosmetic querying](utilities/cosmetic.md)
 
 ## <i class="fa-code">:code:</i> For nerds <a href="#dev" id="dev"></a>

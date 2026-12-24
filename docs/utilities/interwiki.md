@@ -1,6 +1,6 @@
 # Interwiki
 
-Interwiki links point at another wiki with a prefix, for example `[[wikipedia:Chicken]]` or `[[mh:meta:Main Page]]`.&#x20;
+{% include "../.gitbook/includes/interwiki-links-configured-....md" %}
 
 ## Interwiki permissions
 
