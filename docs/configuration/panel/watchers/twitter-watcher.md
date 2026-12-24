@@ -21,3 +21,7 @@ Enable **Twitter watcher** in `/panel` → **Customise features** (or `FEATURES.
 | **Skip post types**          | multiselect (checkbox group) | Check retweets, replies and/or quotes to leave them out.                                 |
 
 An invalid regular expression is rejected before saving. Deployment defaults can come from the `TWITTER_WATCH_*` variables in `.env`.
+
+## Relayed messages
+
+Original posts are announced as **New tweet from @handle**. Retweets are announced as **New retweet by @retweeter of @originaltweeter**, so it is clear who shared the post and who wrote it. The linked word opens the post's embed.
