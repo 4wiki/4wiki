@@ -112,7 +112,7 @@ async function rolePingDenied(interaction, roleId) {
 
 // shared check for the watcher interval fields (in minutes).
 function intervalMinutesError(minutes) {
-    if (!(minutes > 0)) return "The check interval must be a positive number of minutes.";
+    if (!Number.isFinite(minutes) || minutes < 1) return "The check interval must be at least 1 minute.";
     if (minutes > MAX_INTERVAL_MINUTES) return `The check interval must be at most ${MAX_INTERVAL_MINUTES} minutes.`;
     return null;
 }
@@ -731,11 +731,12 @@ async function handleAdminModal(interaction) {
         const roleId = selectedRoles?.first?.()?.id || null;
         const selectedIds = [...(selectedChannels?.keys?.() || [])];
         const tracker = getTrackerConfig(guildId);
-        const knownDistribution = getOwnedTrackerDistribution(guildId, getTrackerDisplayDistribution(guildId));
+        const displayDistribution = getTrackerDisplayDistribution(guildId);
+        const knownDistribution = getOwnedTrackerDistribution(guildId, displayDistribution);
         // the universe field is a union capped at the text input length, so an
         // untouched field must never be applied back over per-channel entries.
         const rawUniverses = interaction.fields.getTextInputValue("universes").trim();
-        const universesEdited = trackerUniversesEdited(rawUniverses, knownDistribution, "visit");
+        const universesEdited = trackerUniversesEdited(rawUniverses, displayDistribution, "visit");
         const parsed = universesEdited ? parseTrackerEntries(rawUniverses) : { entries: [] };
 
         if (parsed.error) {
@@ -753,7 +754,8 @@ async function handleAdminModal(interaction) {
                 frequency,
                 // channels not selected only stop visit posts, their update
                 // routes stay untouched.
-                visitChannels: mergeAspectChannels(selectedIds, tracker.visitChannels, knownDistribution)
+                visitChannels: mergeAspectChannels(selectedIds, tracker.visitChannels, knownDistribution),
+                updateChannels: Array.isArray(tracker.updateChannels) ? tracker.updateChannels : Object.keys(knownDistribution)
             };
             if (universesEdited) {
                 trackerPatch.distribution = applyTrackerAspect(knownDistribution, selectedIds, parsed.entries, "visit");
@@ -770,10 +772,11 @@ async function handleAdminModal(interaction) {
         const roleId = selectedRoles?.first?.()?.id || null;
         const selectedIds = [...(selectedChannels?.keys?.() || [])];
         const tracker = getTrackerConfig(guildId);
-        const knownDistribution = getOwnedTrackerDistribution(guildId, getTrackerDisplayDistribution(guildId));
+        const displayDistribution = getTrackerDisplayDistribution(guildId);
+        const knownDistribution = getOwnedTrackerDistribution(guildId, displayDistribution);
         // same rule as the visit modal: only an edited union is applied back.
         const rawUniverses = interaction.fields.getTextInputValue("universes").trim();
-        const universesEdited = trackerUniversesEdited(rawUniverses, knownDistribution, "update");
+        const universesEdited = trackerUniversesEdited(rawUniverses, displayDistribution, "update");
         const parsed = universesEdited ? parseTrackerEntries(rawUniverses) : { entries: [] };
 
         if (parsed.error) {
@@ -789,7 +792,8 @@ async function handleAdminModal(interaction) {
 
             const trackerPatch = {
                 updatePingAfterMs: pingAfterHours * 3600000,
-                updateChannels: mergeAspectChannels(selectedIds, tracker.updateChannels, knownDistribution)
+                updateChannels: mergeAspectChannels(selectedIds, tracker.updateChannels, knownDistribution),
+                visitChannels: Array.isArray(tracker.visitChannels) ? tracker.visitChannels : Object.keys(knownDistribution)
             };
             if (universesEdited) {
                 trackerPatch.distribution = applyTrackerAspect(knownDistribution, selectedIds, parsed.entries, "update");
@@ -1066,7 +1070,7 @@ async function handleAdminModal(interaction) {
         }
 
         const mapValue = interaction.fields.getTextInputValue("wikiMap").trim();
-        const mapChanged = mapValue !== formatWikiMap(getServerWikiMap(guildId), guildId).trim();
+        const mapChanged = mapValue !== formatWikiMap(getServerWikiMap(guildId), guildId).slice(0, 4000).trim();
         let validatedMap = null;
         if (mapChanged) {
             validatedMap = applyWikiMapValue(guildId, mapValue, proposedCatalogue, { dryRun: true });

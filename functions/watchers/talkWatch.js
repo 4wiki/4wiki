@@ -185,6 +185,7 @@ async function getTalkNamespaces(wikiConfig) {
         });
         const res = await fetch(`${wikiConfig.apiEndpoint}?${params.toString()}`, {
             headers: { "User-Agent": getBotUserAgent() },
+            validateDestination: true,
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
         const json = await res.json();
@@ -270,6 +271,7 @@ async function getNewTopicChanges(wikiConfig, wikiKey, state, sinceMs = null) {
 
         const res = await fetch(`${wikiConfig.apiEndpoint}?${params.toString()}`, {
             headers: { "User-Agent": getBotUserAgent() },
+            validateDestination: true,
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
         const json = await res.json();
@@ -308,6 +310,7 @@ async function getRevision(wikiConfig, revid) {
     });
     const res = await fetch(`${wikiConfig.apiEndpoint}?${params.toString()}`, {
         headers: { "User-Agent": getBotUserAgent() },
+        validateDestination: true,
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
     const page = Object.values((await res.json()).query?.pages || {})[0];
@@ -363,10 +366,17 @@ function extractSectionWikitext(wikitext, sectionName) {
     if (!headings.length) return null;
 
     // exact cleaned heading first, then the lossy normalized form (which maps
-    // "A-B" and "AB" together), then a substring match.
-    const section = headings.find(h => cleanInline(h.name).toLowerCase() === rawWanted)
-        || (wanted && headings.find(h => normalizeHeading(h.name) === wanted))
-        || (wanted && headings.find(h => {
+    // "A-B" and "AB" together), then a substring match. Prefer the last match
+    // because newly added sections are appended to the bottom of a talk page.
+    const findLast = predicate => {
+        for (let i = headings.length - 1; i >= 0; i--) {
+            if (predicate(headings[i])) return headings[i];
+        }
+        return null;
+    };
+    const section = findLast(h => cleanInline(h.name).toLowerCase() === rawWanted)
+        || (wanted && findLast(h => normalizeHeading(h.name) === wanted))
+        || (wanted && findLast(h => {
             const name = normalizeHeading(h.name);
             return name.includes(wanted) || wanted.includes(name);
         }));
@@ -599,7 +609,7 @@ function wikitextToDiscord(wikitext, wikiConfig) {
         const parts = page.split(":").map(part => encodeURIComponent(part.trim().replace(/ /g, "_")));
         const anchor = fragment ? `#${encodeURIComponent(String(fragment).slice(1).trim().replace(/ /g, "_"))}` : "";
         const label = cleanInline(rawLabel || page);
-        return label ? `[${label}](<${wikiConfig.articlePath}${parts.join(":")}${anchor}>)` : "";
+        return label ? `[${label}](<${buildWikiPageUrl(wikiConfig, parts.join(":"))}${anchor}>)` : "";
     });
 
     text = text.replace(/\[(https?:\/\/[^\s\]]+)(?:\s+([^\]]+))?\]/g, (_, url, rawLabel) => {
@@ -633,6 +643,7 @@ async function buildAttachments(wikiConfig, images) {
             });
             const res = await fetch(`${wikiConfig.apiEndpoint}?${params.toString()}`, {
                 headers: { "User-Agent": getBotUserAgent() },
+                validateDestination: true,
             });
             if (!res.ok) {
                 console.warn(`talkWatch: could not look up "${fileName}": HTTP ${res.status}`);
@@ -650,11 +661,13 @@ async function buildAttachments(wikiConfig, images) {
 
             const imageResponse = await fetch(url, { headers: { "User-Agent": getBotUserAgent() }, validateDestination: true });
             if (!imageResponse.ok) {
+                imageResponse.body?.destroy?.();
                 console.warn(`talkWatch: could not attach "${fileName}": HTTP ${imageResponse.status}`);
                 continue;
             }
             const declared = Number(imageResponse.headers.get("content-length"));
             if (Number.isFinite(declared) && (declared > MAX_ATTACHMENT_BYTES || totalBytes + declared > MAX_ATTACHMENTS_TOTAL_BYTES)) {
+                imageResponse.body?.destroy?.();
                 console.warn(`talkWatch: skipping "${fileName}": ${declared} bytes is over the attachment limit.`);
                 continue;
             }
@@ -811,13 +824,19 @@ function discordUsername(name) {
     return String(name || "Anonymous").replace(/[\r\n]+/g, " ").trim().slice(0, 32) || "Anonymous";
 }
 
+function buildWikiPageUrl(wikiConfig, encodedTitle) {
+    const path = String(wikiConfig?.articlePath || "");
+    if (path.includes("$1")) return path.replace("$1", () => encodedTitle);
+    return `${path}${encodedTitle}`;
+}
+
 function sectionUrl(pageTitle, sectionName, wikiConfig) {
     const anchor = encodeURIComponent(sectionName.replace(/ /g, "_"));
-    return `${wikiConfig.articlePath}${encodeWikiTitle(pageTitle)}#${anchor}`;
+    return `${buildWikiPageUrl(wikiConfig, encodeWikiTitle(pageTitle))}#${anchor}`;
 }
 
 function talkPageUrl(pageTitle, wikiConfig) {
-    return `${wikiConfig.articlePath}${encodeWikiTitle(pageTitle)}`;
+    return buildWikiPageUrl(wikiConfig, encodeWikiTitle(pageTitle));
 }
 
 function displayPageName(pageTitle) {

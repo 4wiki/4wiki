@@ -3,7 +3,8 @@ const {
     getSavedState,
     reloadIfChanged,
     deepMerge,
-    updateSavedConfig
+    updateSavedConfig,
+    setServerOverrides
 } = require("./store.js");
 
 const GUILD_LOCKED_COMMANDS = {
@@ -323,7 +324,7 @@ function getTrackerRoutes() {
     return getDistributionRoutes(
         TRACKER?.distribution,
         editMe?.default?.tracker?.distribution,
-        id => getServerConfig(id).tracker?.distribution
+        id => getSavedState()[id]?.tracker?.distribution ?? editMe?.[id]?.tracker?.distribution
     );
 }
 

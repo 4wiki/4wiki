@@ -27,8 +27,10 @@ async function getUserSocials(username, wikiConfig) {
         // this extension returns query as an array.
         const entry = Array.isArray(json.query) ? json.query[0] : json.query;
         if (!entry || typeof entry !== "object") return null;
-        // only useful when a discord social exists.
-        return entry["profile-discord"] ? entry : null;
+        // keep the profile whenever any supported social account is present.
+        const hasSocial = ["profile-discord", "profile-twitter", "profile-roblox", "profile-youtube", "profile-github"]
+            .some(key => typeof entry[key] === "string" && entry[key].trim());
+        return hasSocial ? entry : null;
     } catch (error) {
         console.warn("Failed to fetch user socials:", error.message);
         return null;
@@ -285,18 +287,22 @@ function buildUserEmbed(profile, wikiConfig, discordId = null, guildId = null) {
             emoji: { id: "1583942291041550437", name: "github" }
         });
     }
+    const appendUtm = rawUrl => {
+        const sep = rawUrl.includes("?") ? "&" : "?";
+        return `${rawUrl}${sep}utm_source=${encodeURIComponent(getBotName())}`;
+    };
     const row = new ActionRowBuilder();
     const button = new ButtonBuilder()
         .setLabel(`User:${profile.username}`.slice(0, 80))
         .setStyle(ButtonStyle.Link)
-        .setURL(`${profile.profileUrl}?utm_source=${encodeURIComponent(getBotName())}`);
+        .setURL(appendUtm(profile.profileUrl));
     if (wikiConfig.emoji) button.setEmoji(wikiConfig.emoji);
     row.addComponents(button);
     if (Number.isFinite(profile.editCount)) {
         row.addComponents(new ButtonBuilder()
             .setLabel(`${profile.editCount.toLocaleString('en-US')} edits`.slice(0, 80))
             .setStyle(ButtonStyle.Link)
-            .setURL(`${profile.contribsUrl}?utm_source=${encodeURIComponent(getBotName())}`));
+            .setURL(appendUtm(profile.contribsUrl)));
     }
     // User talk always comes first, in its own group ahead of the socials.
     const overflowGroups = [{

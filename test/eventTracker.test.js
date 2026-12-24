@@ -331,7 +331,13 @@ test("reconcileDiscordEvents respects audit-log edits made before snapshot track
     const restoreFetch = stubRobloxImages();
     scheduledEventsCache.clear();
     try {
-        const discordEvent = makeDiscordEvent({ status: GuildScheduledEventStatus.Scheduled, description: "Manual" });
+        const start = Date.now() - 60 * 60 * 1000;
+        const discordEvent = makeDiscordEvent({
+            status: GuildScheduledEventStatus.Scheduled,
+            description: "Manual",
+            scheduledStartTimestamp: start,
+            scheduledEndTimestamp: start + 3 * 60 * 60 * 1000
+        });
         const auditEntries = [
             {
                 targetId: discordEvent.id,
@@ -341,7 +347,13 @@ test("reconcileDiscordEvents respects audit-log edits made before snapshot track
         ];
         const { guild, edits } = makeGuild(discordEvent, auditEntries);
         const mapping = {};
-        const event = robloxEvent({ description: "Roblox new description" });
+        const event = robloxEvent({
+            description: "Roblox new description",
+            eventTime: {
+                startUtc: new Date(start).toISOString(),
+                endUtc: new Date(start + 3 * 60 * 60 * 1000).toISOString()
+            }
+        });
 
         await reconcileDiscordEvents(guild, [event], mapping, "999");
         assert.equal(edits.length, 0);

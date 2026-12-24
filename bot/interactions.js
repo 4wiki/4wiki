@@ -186,7 +186,10 @@ function trackCardOwner(response, userId) {
 
 function replyWithError(target, payload) {
     if (target.replied) return target.followUp(payload).catch(() => {});
-    if (target.deferred) return target.editReply({ content: payload.content }).catch(() => {});
+    if (target.deferred) {
+        if (target.isMessageComponent?.()) return target.followUp(payload).catch(() => {});
+        return target.editReply({ content: payload.content }).catch(() => {});
+    }
     return target.reply(payload).catch(() => {});
 }
 
@@ -251,7 +254,9 @@ async function getCategoryChoices(wikiConfig, prefix) {
             });
             const res = await fetch(`${wikiConfig.apiEndpoint}?${params.toString()}`, {
                 headers: { "User-Agent": getBotUserAgent() },
-                signal: AbortSignal.timeout(3000)
+                signal: AbortSignal.timeout(3000),
+                validateDestination: true,
+                logLabel: "getCategoryChoices"
             });
             if (!res.ok) return null;
             const json = await res.json();

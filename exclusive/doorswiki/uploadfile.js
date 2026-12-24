@@ -1951,6 +1951,12 @@ async function sendUploadResults(interaction, pending, results) {
                 }
             }
         }
+        if (pending.loadingMessage && uniqueOk.length === 0) {
+            await pending.loadingMessage.edit({
+                content: "Upload failed. Check the bot logs.",
+                allowedMentions: { parse: [], repliedUser: false }
+            }).catch(() => {});
+        }
         const chunks = chunkLines(lines, 1900);
         await interaction.editReply(buildNoticePayload(chunks[0], interaction.guildId)).catch(() => {});
         for (const chunk of chunks.slice(1)) {

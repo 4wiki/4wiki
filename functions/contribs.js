@@ -166,7 +166,8 @@ async function handleContribScoresRequest(request, { toggleContribScore, WIKIS, 
                 .setStyle(ButtonStyle.Secondary);
             const row = (container.components || []).find(component => typeof component?.addComponents === "function");
             if (row) row.addComponents(helpButton);
-            else container.addActionRowComponents(new ActionRowBuilder().addComponents(helpButton));
+            else if (typeof container.addActionRowComponents === "function") container.addActionRowComponents(new ActionRowBuilder().addComponents(helpButton));
+            else if (typeof container.addComponents === "function") container.addComponents(helpButton);
             const payload = {
                 components: [container],
                 flags: MessageFlags.IsComponentsV2

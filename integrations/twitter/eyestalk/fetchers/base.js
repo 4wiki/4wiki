@@ -26,7 +26,8 @@ function selectRecentTweets(tweets, { sinceId = null, limit = 20 } = {}) {
         out = out.filter((t) => compareTweetIds(t.tweet_id, sinceId) > 0);
     }
     out.sort((a, b) => compareTweetIds(a.tweet_id, b.tweet_id));
-    return limit > 0 ? out.slice(-limit) : [];
+    if (limit <= 0) return [];
+    return (sinceId && sinceId !== "0") ? out.slice(0, limit) : out.slice(-limit);
 }
 
 class FetcherChain {
