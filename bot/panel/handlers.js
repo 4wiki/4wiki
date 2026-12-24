@@ -1,6 +1,6 @@
 // Modal submission handling plus the reply/save helpers it shares with the
 // panel dispatcher.
-const { getModalCommands, getAvailableFeatures, hasAdminAccess, firstUploadedFile, getEventChannelDistribution, getExportableSections, exportGroupId, formatWikiKeyList, normalizeEmojiId, getOwnedTrackerDistribution, mergeAspectChannels, trackerUniversesEdited, eventChannelsUnchanged, applyTrackerAspect, resolveDeletionChannelSelection, isHttpUrl, PLACEHOLDER_WIKI_MAP, PLACEHOLDER_DISTRIBUTION, MAX_TIMER_MS, MAX_INTERVAL_MINUTES, MAX_DATE_MS, EXPORT_SECTIONS, userGroupSnapshots, SPEEDRUN_GAMES } = require("./shared.js");
+const { getModalCommands, getAvailableFeatures, hasAdminAccess, firstUploadedFile, getEventChannelDistribution, getExportableSections, exportGroupId, formatWikiKeyList, normalizeEmojiId, getOwnedTrackerDistribution, getRuntimeTrackerChannelIds, mergeAspectChannels, trackerUniversesEdited, eventChannelsUnchanged, applyTrackerAspect, resolveDeletionChannelSelection, isHttpUrl, PLACEHOLDER_WIKI_MAP, PLACEHOLDER_DISTRIBUTION, MAX_TIMER_MS, MAX_INTERVAL_MINUTES, MAX_DATE_MS, EXPORT_SECTIONS, userGroupSnapshots, SPEEDRUN_GAMES } = require("./shared.js");
 const { buildExportView, refreshPanel } = require("./render.js");
 const { MODAL_PREFIX, RESET_ID, issuedModals } = require("./ids.js");
 const { ADD_WIKI_TEMPLATE, ADD_WIKI_PREFILL, parseKeyValueLayout, formatWikiMap, formatWikiCatalogue, parseJsonFragment, resolveWikiUrls, parseGameShortcuts, parseWikiMap, getTrackerDisplayDistribution, trackerUnionEntries, parseTrackerEntries } = require("./parsers.js");
@@ -755,7 +755,7 @@ async function handleAdminModal(interaction) {
                 // channels not selected only stop visit posts, their update
                 // routes stay untouched.
                 visitChannels: mergeAspectChannels(selectedIds, tracker.visitChannels, knownDistribution),
-                updateChannels: Array.isArray(tracker.updateChannels) ? tracker.updateChannels : Object.keys(knownDistribution)
+                updateChannels: Array.isArray(tracker.updateChannels) ? tracker.updateChannels : getRuntimeTrackerChannelIds(guildId)
             };
             if (universesEdited) {
                 trackerPatch.distribution = applyTrackerAspect(knownDistribution, selectedIds, parsed.entries, "visit");
@@ -793,7 +793,7 @@ async function handleAdminModal(interaction) {
             const trackerPatch = {
                 updatePingAfterMs: pingAfterHours * 3600000,
                 updateChannels: mergeAspectChannels(selectedIds, tracker.updateChannels, knownDistribution),
-                visitChannels: Array.isArray(tracker.visitChannels) ? tracker.visitChannels : Object.keys(knownDistribution)
+                visitChannels: Array.isArray(tracker.visitChannels) ? tracker.visitChannels : getRuntimeTrackerChannelIds(guildId)
             };
             if (universesEdited) {
                 trackerPatch.distribution = applyTrackerAspect(knownDistribution, selectedIds, parsed.entries, "update");
@@ -908,7 +908,7 @@ async function handleAdminModal(interaction) {
                     patch.createDiscordEvents = advanced.createDiscordEvents;
                 }
             }
-            for (const key of ["fetchRetryAttempts", "requestStaggerMs", "maxPages"]) {
+            for (const key of ["maxPages"]) {
                 if (errorMessage || advanced[key] === undefined || advanced[key] === "000") continue;
                 const value = Number(advanced[key]);
                 if (!Number.isFinite(value) || value < 0) errorMessage = `${key} must be a non-negative number.`;

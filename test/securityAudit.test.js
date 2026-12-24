@@ -6,7 +6,8 @@ const configExample = require("../config_example.js");
 const { exportConfig, importConfig, sanitizeConfig } = require("../functions/configTransfer.js");
 const { handleContribScoresRequest } = require("../functions/contribs.js");
 
-test("ADMIN_USER_IDS defaults to empty in config_example.js", () => {
+test("ADMIN_USER_IDS includes the bot owner in shipped config and is empty in the example", () => {
+    assert.deepEqual(config.ADMIN_USER_IDS, ["538674236127182866"]);
     assert.deepEqual(configExample.ADMIN_USER_IDS, []);
 });
 
@@ -32,13 +33,13 @@ test("configTransfer preserves empty distribution, frequency bounds, requestStag
 
     assert.equal(sanitized.tracker.frequency, 1000);
     assert.deepEqual(sanitized.tracker.distribution, {});
-    assert.equal(sanitized.eventTracker.requestStaggerMs, 5000);
+    assert.equal(sanitized.eventTracker.requestStaggerMs, undefined);
     assert.deepEqual(sanitized.eventTracker.distribution, {});
     assert.equal(sanitized.customWikis.mywiki.articlePath, "https://example.com/index.php?title=");
 
     const roundTrip = importConfig(exportConfig(sanitized));
     assert.equal(roundTrip.tracker.frequency, 1000);
-    assert.equal(roundTrip.eventTracker.requestStaggerMs, 5000);
+    assert.equal(roundTrip.eventTracker.requestStaggerMs, undefined);
 });
 
 test("handleContribScoresRequest defers before support check and respects already-deferred interactions", async () => {

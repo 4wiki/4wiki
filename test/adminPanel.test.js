@@ -5,6 +5,7 @@ const { buildModal, resolveDeletionChannelSelection } = require("../bot/adminPan
 const { normalizeCategoryTitle } = require("../functions/serverConfig.js");
 const { exportConfig, importConfig } = require("../functions/configTransfer.js");
 const { ChannelType } = require("discord.js");
+const { getRuntimeTrackerChannelIds } = require("../bot/panel/shared.js");
 
 // an unknown server: only the config.js defaults apply.
 const GUILD = { id: "000000000000000000" };
@@ -34,8 +35,18 @@ test("event tracker modal has a multi-channel select and the interval in Advance
 
     const advanced = components.find(label => label.label === "Advanced").component;
     assert.match(advanced.value, /intervalMinutes: 5/);
+    assert.doesNotMatch(advanced.value, /fetchRetryAttempts|requestStaggerMs/);
     // the old standalone interval field is gone.
     assert.equal(components.some(label => label.label.startsWith("Check interval")), false);
+});
+
+test("freezing a tracker aspect retains operator and owned routes, not other guild routes", () => {
+    const routes = new Map([
+        ["operator-channel", { ownerGuildId: null }],
+        ["owned-channel", { ownerGuildId: "guild-a" }],
+        ["foreign-channel", { ownerGuildId: "guild-b" }]
+    ]);
+    assert.deepEqual(getRuntimeTrackerChannelIds("guild-a", routes), ["operator-channel", "owned-channel"]);
 });
 
 test("visit and update tracker channel selects allow more than five channels", () => {

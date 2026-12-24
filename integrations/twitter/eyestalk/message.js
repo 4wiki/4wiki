@@ -93,24 +93,29 @@ function buildMessageContent(tweet) {
     return `New **[tweet](${link})** from ${handleLink(handle)} ⤵`;
 }
 
-function formatArticleDisplay(article) {
+function formatArticleDisplay(article, maxLength = MAX_TEXT_DISPLAY_CHARS) {
+    const budget = Math.max(1, Math.min(MAX_TEXT_DISPLAY_CHARS, maxLength));
     const title = String(article.title ?? "")
         .trim()
-        .slice(0, MAX_TEXT_DISPLAY_CHARS - 10);
+        .slice(0, Math.max(0, budget - 10));
     const heading = `## ${title}\n`;
-    const bodyLimit = MAX_TEXT_DISPLAY_CHARS - heading.length;
+    const bodyLimit = Math.max(0, budget - heading.length);
     const text = String(article.text ?? "");
     const quotedText = formatQuotedLines(text, bodyLimit, true);
-    return `${heading}${quotedText}`;
+    return `${heading}${quotedText}`.slice(0, budget);
 }
 
 function buildTweetMessage(tweet) {
     if (tweet.article) {
         const articleHeading = buildMessageContent(tweet);
         const caption = String(tweet.article.caption ?? "");
-        const captionDisplay = caption
-            ? `\n${formatQuotedLines(caption, MAX_TEXT_DISPLAY_CHARS - articleHeading.length - 1)}`
+        const captionBudget = Math.max(0, Math.min(1000, MAX_TEXT_DISPLAY_CHARS - articleHeading.length - 5));
+        const captionDisplay = caption && captionBudget > 0
+            ? `\n${formatQuotedLines(caption, captionBudget)}`
             : "";
+        const intro = `${articleHeading}${captionDisplay}`.slice(0, MAX_TEXT_DISPLAY_CHARS - 4);
+        const articleBudget = MAX_TEXT_DISPLAY_CHARS - intro.length;
+        const articleDisplay = formatArticleDisplay(tweet.article, articleBudget);
         const container = new ContainerBuilder();
         if (tweet.article.image_url) {
             container.addMediaGalleryComponents(
@@ -122,12 +127,13 @@ function buildTweetMessage(tweet) {
             );
         }
         container.addTextDisplayComponents(
-            new TextDisplayBuilder().setContent(formatArticleDisplay(tweet.article)),
+            new TextDisplayBuilder().setContent(articleDisplay),
         );
         return {
             flags: MessageFlags.IsComponentsV2,
+            allowedMentions: { parse: [] },
             components: [
-                new TextDisplayBuilder().setContent(`${articleHeading}${captionDisplay}`),
+                new TextDisplayBuilder().setContent(intro),
                 container,
             ],
         };
