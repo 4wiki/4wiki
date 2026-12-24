@@ -1,6 +1,6 @@
 const fs = require("fs");
 const path = require("path");
-const { AttachmentBuilder, ChannelSelectMenuBuilder, GuildScheduledEventEntityType, GuildScheduledEventPrivacyLevel, GuildScheduledEventStatus, LabelBuilder, MediaGalleryBuilder, MediaGalleryItemBuilder, MessageFlags, PermissionFlagsBits, RadioGroupBuilder, RadioGroupOptionBuilder, RoleSelectMenuBuilder, TextDisplayBuilder, TextInputStyle } = require("discord.js");
+const { AttachmentBuilder, AuditLogEvent, ChannelSelectMenuBuilder, GuildScheduledEventEntityType, GuildScheduledEventPrivacyLevel, GuildScheduledEventStatus, LabelBuilder, MediaGalleryBuilder, MediaGalleryItemBuilder, MessageFlags, PermissionFlagsBits, RadioGroupBuilder, RadioGroupOptionBuilder, RoleSelectMenuBuilder, TextDisplayBuilder, TextInputStyle } = require("discord.js");
 const { COMMANDS, UPLOAD } = require("../config.js");
 const { getServerFeature, getTrackerRoleId, getEventTrackerConfig, getTrackerConfig, getConfiguredGuildIds, getTrackerRoutes, getEventTrackerRoutes, getServerConfig } = require("./serverConfig.js");
 const { newContainer } = require("./container.js");
@@ -270,8 +270,16 @@ function getPendingAnnouncements(record) {
     return record.pendingAnnouncements;
 }
 
-function announcementEntry(event, status, mediaId, canPing, universeId) {
+function announcementEntry(event, status, mediaId, canPing, universeId, previous = null) {
     const { startUtc, endUtc } = getEventTime(event);
+    // On an "Event updated" card, remember the old dates so the card can show
+    // how far each unix timestamp moved ("30 minutes earlier", etc.).
+    const previousStartUtc = status === "Event updated" && previous?.startUtc !== startUtc
+        ? (previous?.startUtc || null)
+        : null;
+    const previousEndUtc = status === "Event updated" && previous?.endUtc !== endUtc
+        ? (previous?.endUtc || null)
+        : null;
     return {
         eventId: String(event.id),
         status,
@@ -284,6 +292,8 @@ function announcementEntry(event, status, mediaId, canPing, universeId) {
             description: event.description || event.displayDescription || "",
             startUtc: startUtc || null,
             endUtc: endUtc || null,
+            previousStartUtc,
+            previousEndUtc,
             category: getEventCategory(event)
         }
     };
@@ -295,6 +305,8 @@ function eventFromAnnouncement(entry) {
         title: entry.event.title,
         subtitle: entry.event.subtitle,
         description: entry.event.description,
+        previousStartUtc: entry.event.previousStartUtc || null,
+        previousEndUtc: entry.event.previousEndUtc || null,
         eventTime: { startUtc: entry.event.startUtc, endUtc: entry.event.endUtc },
         eventCategories: [{ category: entry.event.category, rank: 0 }]
     };
@@ -526,8 +538,28 @@ function imageDataUri(image) {
 }
 
 function toUnixSeconds(value) {
+    if (!value) return null;
     const ms = new Date(value).getTime();
     return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
+}
+
+// Compares an updated event timestamp with the previous one. Smallest unit is
+// minutes (never seconds), largest is days, so a moved date reads as
+// "(45 minutes earlier)" or "(2 days later)" right after `<t:...:R>`.
+function formatTimeShift(previousUtc, currentUtc) {
+    const previous = toUnixSeconds(previousUtc);
+    const current = toUnixSeconds(currentUtc);
+    if (previous === null || current === null || previous === current) return "";
+    const diffMs = (current - previous) * 1000;
+    const direction = diffMs < 0 ? "earlier" : "later";
+    const absMs = Math.abs(diffMs);
+    const dayMs = 24 * 60 * 60 * 1000;
+    if (absMs >= dayMs) {
+        const days = Math.max(1, Math.round(absMs / dayMs));
+        return `(${days} ${days === 1 ? "day" : "days"} ${direction})`;
+    }
+    const minutes = Math.max(1, Math.round(absMs / 60000));
+    return `(${minutes} ${minutes === 1 ? "minute" : "minutes"} ${direction})`;
 }
 
 function getEventCategory(event) {
@@ -654,12 +686,125 @@ function needsScheduledEvent(event, now, config = getEventTrackerConfig()) {
         (Number.isFinite(end) && end > now);
 }
 
-function scheduledEventNeedsUpdate(discordEvent, options) {
-    return discordEvent.name !== options.name ||
-        (discordEvent.description || "") !== options.description ||
-        discordEvent.scheduledStartTimestamp !== options.scheduledStartTime.getTime() ||
-        discordEvent.scheduledEndTimestamp !== options.scheduledEndTime.getTime() ||
-        (discordEvent.entityMetadata?.location || "") !== options.entityMetadata.location;
+const DISCORD_EVENT_FIELDS = new Set([
+    "name",
+    "description",
+    "scheduledStartTime",
+    "scheduledEndTime",
+    "location",
+    "image"
+]);
+
+// Discord audit-log change keys for scheduled-event edits.
+const AUDIT_CHANGE_TO_FIELD = {
+    name: "name",
+    description: "description",
+    image: "image",
+    image_hash: "image",
+    scheduled_start_time: "scheduledStartTime",
+    scheduled_end_time: "scheduledEndTime",
+    entity_metadata: "location",
+    location: "location"
+};
+
+function discordEventSnapshot(discordEvent) {
+    return {
+        name: discordEvent.name || "",
+        description: discordEvent.description || "",
+        startMs: discordEvent.scheduledStartTimestamp ?? null,
+        endMs: discordEvent.scheduledEndTimestamp ?? null,
+        location: discordEvent.entityMetadata?.location || "",
+        imageHash: discordEvent.image || null
+    };
+}
+
+// Snapshot diffs protect every manual edit made while the bot is tracking the
+// event. Audit logs additionally catch manual edits made before this tracking
+// existed (older state files), when the bot has View Audit Log permission.
+async function fetchAuditLockedFields(guild) {
+    const locks = new Map();
+    if (typeof guild?.fetchAuditLogs !== "function") return locks;
+    try {
+        const logs = await guild.fetchAuditLogs({
+            type: AuditLogEvent.GuildScheduledEventUpdate,
+            limit: 100
+        });
+        const botId = guild.client?.user?.id;
+        for (const entry of logs?.entries?.values?.() ?? []) {
+            if (!entry?.targetId || (botId && entry.executorId === botId)) continue;
+            const fields = locks.get(entry.targetId) || new Set();
+            for (const change of entry.changes ?? []) {
+                const field = AUDIT_CHANGE_TO_FIELD[change.key];
+                if (field) fields.add(field);
+            }
+            if (fields.size) locks.set(entry.targetId, fields);
+        }
+    } catch {
+        // no View Audit Log permission (or a transient error): snapshots still
+        // protect future manual edits.
+    }
+    return locks;
+}
+
+function detectUserModifiedFields(discordEvent, mapped) {
+    if (!mapped?.synced) return [];
+    const synced = mapped.synced;
+    const live = discordEventSnapshot(discordEvent);
+    const modified = [];
+    if (live.name !== (synced.name ?? "")) modified.push("name");
+    if (live.description !== (synced.description ?? "")) modified.push("description");
+    if (live.startMs !== (synced.startMs ?? null)) modified.push("scheduledStartTime");
+    if (live.endMs !== (synced.endMs ?? null)) modified.push("scheduledEndTime");
+    if (live.location !== (synced.location ?? "")) modified.push("location");
+    if ((live.imageHash || null) !== (synced.imageHash ?? null)) modified.push("image");
+    return modified;
+}
+
+function discordEventLockedFields(discordEvent, mapped, auditFields) {
+    const locked = new Set(Array.isArray(mapped?.locked) ? mapped.locked : []);
+    for (const field of detectUserModifiedFields(discordEvent, mapped)) locked.add(field);
+    for (const field of auditFields ?? []) {
+        if (DISCORD_EVENT_FIELDS.has(field)) locked.add(field);
+    }
+    return locked;
+}
+
+function buildDiscordEventEditPatch(discordEvent, options, locked, now = Date.now()) {
+    const isActive = discordEvent.status === GuildScheduledEventStatus.Active;
+    const patch = {};
+    if (!locked.has("name") && discordEvent.name !== options.name) {
+        patch.name = options.name;
+    }
+    if (!locked.has("description") && (discordEvent.description || "") !== options.description) {
+        patch.description = options.description;
+    }
+    if (!locked.has("location") &&
+        (discordEvent.entityMetadata?.location || "") !== options.entityMetadata.location) {
+        patch.entityMetadata = options.entityMetadata;
+    }
+
+    const startMs = options.scheduledStartTime.getTime();
+    const endMs = options.scheduledEndTime.getTime();
+    // Active events can still have their description, cover, name and end time
+    // updated. Discord rejects a start time in the past, so only correct it
+    // when the Roblox event was moved into the future.
+    if (!locked.has("scheduledStartTime") && (!isActive || startMs > now) &&
+        discordEvent.scheduledStartTimestamp !== startMs) {
+        patch.scheduledStartTime = options.scheduledStartTime;
+    }
+    const effectiveStart = patch.scheduledStartTime
+        ? startMs
+        : (discordEvent.scheduledStartTimestamp ?? startMs);
+    if (!locked.has("scheduledEndTime") && (!isActive || (endMs > now && endMs > effectiveStart)) &&
+        discordEvent.scheduledEndTimestamp !== endMs) {
+        patch.scheduledEndTime = options.scheduledEndTime;
+    }
+    return patch;
+}
+
+function isCompletedOrCanceled(discordEvent) {
+    return discordEvent.status === GuildScheduledEventStatus.Completed ||
+        discordEvent.status === GuildScheduledEventStatus.Canceled;
 }
 
 // one mapping per guild, so the same roblox event can be mirrored in several
@@ -678,25 +823,42 @@ function getGuildEventMap(record, guildId) {
     return record.discordEvents[guildId];
 }
 
-// mapping values remember the scheduled event id and the source image last
-// applied to its cover; older state files stored just the id string.
+// mapping values remember the scheduled event id, the source image last
+// applied to its cover, the bot's last known Discord values, and which fields
+// a user edited manually (those fields are never overwritten again).
 function readEventMapping(mapping, eventId) {
     const value = mapping[eventId];
-    if (typeof value === "string") return { id: value, image: null };
+    if (typeof value === "string") {
+        return { id: value, image: null, imageHash: null, synced: null, locked: [] };
+    }
     if (value && typeof value === "object" && typeof value.id === "string") {
-        return { id: value.id, image: value.image || null };
+        return {
+            id: value.id,
+            image: value.image || null,
+            imageHash: value.imageHash || null,
+            synced: value.synced && typeof value.synced === "object" ? value.synced : null,
+            locked: Array.isArray(value.locked)
+                ? value.locked.filter(field => DISCORD_EVENT_FIELDS.has(field))
+                : []
+        };
     }
     return null;
 }
 
-function writeEventMapping(mapping, eventId, id, image = null) {
-    mapping[eventId] = { id, image: image || null };
+function writeEventMapping(mapping, eventId, id, image = null, details = {}) {
+    const previous = readEventMapping(mapping, eventId) || {};
+    mapping[eventId] = {
+        ...previous,
+        id,
+        image: image || null,
+        ...details
+    };
 }
 
 // runs on every poll, including the first one. a discord event is matched by
 // its persisted id first and by its roblox event link second, so a lost state
-// file or a reschedule can never produce a duplicate. only mismatched details
-// (or a changed cover image) are edited; unchanged events are left alone.
+// file or a reschedule can never produce a duplicate. only mismatched, unlocked
+// details (or a changed cover image) are edited; unchanged events are left alone.
 async function reconcileDiscordEvents(guild, events, mapping, universeId) {
     let existing;
     try {
@@ -714,6 +876,7 @@ async function reconcileDiscordEvents(guild, events, mapping, universeId) {
         if (location) byLocation.set(location, discordEvent);
     }
 
+    const auditLocked = await fetchAuditLockedFields(guild);
     const guildConfig = getEventTrackerConfig(guild.id);
     const now = Date.now();
     for (const event of events) {
@@ -722,6 +885,7 @@ async function reconcileDiscordEvents(guild, events, mapping, universeId) {
         // the cover is the same image the announcement gallery shows.
         const image = await getEventImageWithFallback(getEventMediaId(event), universeId);
         const imageKey = image?.buffer ? image.url : null;
+        const cover = imageDataUri(image);
         const options = getScheduledEventOptions(event, image);
         const location = options.entityMetadata.location;
         const mapped = readEventMapping(mapping, event.id);
@@ -742,9 +906,20 @@ async function reconcileDiscordEvents(guild, events, mapping, universeId) {
                 const existingFresh = (mapped && fresh.get(mapped.id)) ||
                     [...fresh.values()].find(e => e.entityMetadata?.location === location);
                 if (existingFresh) {
-                    if (!mapped || mapped.id !== existingFresh.id) {
-                        writeEventMapping(mapping, event.id, existingFresh.id, mapped?.image || null);
-                    }
+                    const sameEvent = Boolean(mapped && mapped.id === existingFresh.id);
+                    const freshLocks = discordEventLockedFields(
+                        existingFresh,
+                        sameEvent ? mapped : null,
+                        auditLocked.get(existingFresh.id)
+                    );
+                    writeEventMapping(mapping, event.id, existingFresh.id,
+                        sameEvent ? mapped.image : null, {
+                            imageHash: existingFresh.image || null,
+                            synced: sameEvent && mapped.synced
+                                ? mapped.synced
+                                : discordEventSnapshot(existingFresh),
+                            locked: [...freshLocks]
+                        });
                     continue;
                 }
             } catch (error) {
@@ -752,7 +927,11 @@ async function reconcileDiscordEvents(guild, events, mapping, universeId) {
             }
             try {
                 const created = await guild.scheduledEvents.create(options);
-                writeEventMapping(mapping, event.id, created.id, imageKey);
+                writeEventMapping(mapping, event.id, created.id, imageKey, {
+                    imageHash: created.image || null,
+                    synced: discordEventSnapshot(created),
+                    locked: []
+                });
                 byId.set(created.id, created);
                 byLocation.set(location, created);
                 // keep the cached collection in sync so the next check reuses it.
@@ -764,33 +943,62 @@ async function reconcileDiscordEvents(guild, events, mapping, universeId) {
             continue;
         }
 
+        if (isCompletedOrCanceled(discordEvent)) continue;
+
         // adopt an existing event when the state file lost its mapping.
         const current = readEventMapping(mapping, event.id);
-        if (!current || current.id !== discordEvent.id) {
-            writeEventMapping(mapping, event.id, discordEvent.id, current?.image || null);
-        }
-        // discord won't let us edit events that already started or ended, with
-        // one exception: an active event whose roblox time moved into the
-        // future can have its scheduled time corrected.
-        if (!discordEvent.isScheduled()) {
-            const movedToFuture = options.scheduledStartTime.getTime() > Date.now();
-            if (discordEvent.status !== GuildScheduledEventStatus.Active || !movedToFuture) continue;
-        }
-        const mappedImage = readEventMapping(mapping, event.id)?.image || null;
-        const imageNeedsUpdate = imageKey !== null && mappedImage !== imageKey;
-        if (!scheduledEventNeedsUpdate(discordEvent, options) && !imageNeedsUpdate) continue;
-        try {
-            await guild.scheduledEvents.edit(discordEvent.id, options);
-            if (imageKey) writeEventMapping(mapping, event.id, discordEvent.id, imageKey);
-            scheduledEventsCache.delete(guild.id);
-            byId.set(discordEvent.id, {
-                ...discordEvent,
-                name: options.name,
-                description: options.description,
-                scheduledStartTimestamp: options.scheduledStartTime.getTime(),
-                scheduledEndTimestamp: options.scheduledEndTime.getTime(),
-                entityMetadata: { ...discordEvent.entityMetadata, location }
+        const sameEvent = Boolean(current && current.id === discordEvent.id);
+        const locked = discordEventLockedFields(
+            discordEvent,
+            sameEvent ? current : null,
+            auditLocked.get(discordEvent.id)
+        );
+        const synced = sameEvent && current.synced
+            ? current.synced
+            : discordEventSnapshot(discordEvent);
+        const imageHash = sameEvent && current.imageHash
+            ? current.imageHash
+            : (discordEvent.image || null);
+        const sourceImage = sameEvent ? current.image : null;
+        if (!sameEvent || !current.synced || current.imageHash !== imageHash ||
+            current.locked.length !== locked.size ||
+            [...locked].some(field => !current.locked.includes(field))) {
+            writeEventMapping(mapping, event.id, discordEvent.id, sourceImage, {
+                imageHash,
+                synced,
+                locked: [...locked]
             });
+        }
+
+        const patch = buildDiscordEventEditPatch(discordEvent, options, locked, now);
+        const imageNeedsUpdate = Boolean(cover) && !locked.has("image") && sourceImage !== imageKey;
+        if (imageNeedsUpdate) patch.image = cover;
+        if (Object.keys(patch).length === 0) continue;
+        try {
+            const updated = await guild.scheduledEvents.edit(discordEvent.id, {
+                ...patch,
+                reason: `Roblox event ${event.id}`
+            });
+            const liveUpdated = updated && updated.id
+                ? updated
+                : {
+                    ...discordEvent,
+                    ...patch,
+                    entityMetadata: patch.entityMetadata
+                        ? { ...discordEvent.entityMetadata, ...patch.entityMetadata }
+                        : discordEvent.entityMetadata
+                };
+            writeEventMapping(mapping, event.id, discordEvent.id,
+                imageNeedsUpdate ? imageKey : sourceImage, {
+                    imageHash: liveUpdated.image || null,
+                    synced: discordEventSnapshot(liveUpdated),
+                    locked: [...locked]
+                });
+            scheduledEventsCache.delete(guild.id);
+            byId.set(discordEvent.id, liveUpdated);
+            if (liveUpdated.entityMetadata?.location) {
+                byLocation.set(liveUpdated.entityMetadata.location, liveUpdated);
+            }
             console.log(`Updated Discord scheduled event ${discordEvent.id} for Roblox event ${event.id}`);
         } catch (error) {
             console.warn(`Could not update Discord scheduled event ${discordEvent.id} for Roblox event ${event.id}:`, error.message);
@@ -815,10 +1023,18 @@ function buildEventComponents(event, status, imageUrl, pingRoleId, guildId = nul
     const titleLine = /[[\]]/.test(String(title))
         ? formatInlineCode(title)
         : `[${escapeMarkdown(title)}](<https://www.roblox.com/events/${event.id}>)`;
+    const startShift = formatTimeShift(event.previousStartUtc, startUtc);
+    const endShift = formatTimeShift(event.previousEndUtc, endUtc);
+    const startStamp = start
+        ? `<t:${start}:R>${startShift ? ` ${startShift}` : ""}`
+        : "TBA";
+    const endStamp = end
+        ? `<t:${end}:R>${endShift ? ` ${endShift}` : ""}`
+        : "TBA";
     const lines = [
         `## ${titleLine}`,
         subtitle ? `-# ${truncate(subtitle, 500)}` : "",
-        `Starts ${start ? `<t:${start}:R>` : "TBA"} · Ends ${end ? `<t:${end}:R>` : "TBA"}`,
+        `Starts ${startStamp} · Ends ${endStamp}`,
         description ? quoteLines(truncate(description, 2500)) : ""
     ].filter(Boolean);
 
@@ -984,7 +1200,7 @@ async function checkEventTracker(client, game, extraGames = []) {
             for (const { event, status, mediaId, endUtc } of announcements) {
                 if (visibleSet && !visibleSet.has(event.id)) continue;
                 if (!shouldAnnounce(endUtc, destConfig)) continue;
-                queueAnnouncement(record, dest.channel.id, announcementEntry(event, status, mediaId, dest.ping, universeId));
+                queueAnnouncement(record, dest.channel.id, announcementEntry(event, status, mediaId, dest.ping, universeId, previous));
             }
         }
         try {
@@ -1122,4 +1338,20 @@ registerPanelModal("eventtracker", (guild, {
     return modal;
 });
 
-module.exports = { startEventTracker };
+module.exports = {
+    startEventTracker,
+    scheduledEventsCache,
+    formatTimeShift,
+    buildEventComponents,
+    announcementEntry,
+    eventFromAnnouncement,
+    getScheduledEventOptions,
+    getGuildEventMap,
+    readEventMapping,
+    writeEventMapping,
+    discordEventSnapshot,
+    detectUserModifiedFields,
+    discordEventLockedFields,
+    buildDiscordEventEditPatch,
+    reconcileDiscordEvents
+};
