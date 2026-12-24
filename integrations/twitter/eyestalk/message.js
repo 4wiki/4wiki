@@ -1,5 +1,5 @@
 // Discord message builder: one "new tweet"/"new retweet"/"new quote tweet" line
-// plus regular media attachments. X slang swaps those for post/repost/quote post.
+// plus regular media attachments.
 const MAX_CONTENT_CHARS = 2000; // Discord message content limit
 const EMBED_HOST = "fxtwitter.com"; // mirror that lets Discord render the tweet embed
 
@@ -11,11 +11,6 @@ const TWITTER_HOSTS = new Set([
     "www.twitter.com",
     "mobile.twitter.com",
 ]);
-
-const TERMINOLOGY = Object.freeze({
-    twitter: { noun: "tweet", retweet: "retweet", quote: "quote tweet" },
-    x: { noun: "post", retweet: "repost", quote: "quote post" }
-});
 
 function tweetEmbedUrl(url) {
     // Rewrite x.com / twitter.com links to the configured embed mirror; other links are returned as-is.
@@ -48,31 +43,30 @@ function handleLink(handle) {
     return `[@${handle}](<https://x.com/${handle}>)`;
 }
 
-function buildMessageContent(tweet, options = {}) {
-    const terms = options?.useXSlang ? TERMINOLOGY.x : TERMINOLOGY.twitter;
+function buildMessageContent(tweet) {
     const handle = cleanHandle(tweet.author_handle);
     const link = tweetEmbedUrl(tweet.url);
 
     if (tweet.is_retweet) {
         const original = originalTweetHandle(tweet);
         const attribution = original
-            ? ` by ${handleLink(handle)} of ${handleLink(original)}`
-            : ` by ${handleLink(handle)}`;
-        return `New **[${terms.retweet}](${link})**${attribution} ⤵`;
+            ? ` from ${handleLink(handle)} of ${handleLink(original)}'s tweet`
+            : ` from ${handleLink(handle)}`;
+        return `New **[retweet](${link})**${attribution} ⤵`;
     }
     if (tweet.is_quote) {
         const quoted = quotedTweetHandle(tweet);
         const attribution = quoted
-            ? ` by ${handleLink(handle)} of ${handleLink(quoted)}`
-            : ` by ${handleLink(handle)}`;
-        return `New **[${terms.quote}](${link})**${attribution} ⤵`;
+            ? ` from ${handleLink(handle)} on ${handleLink(quoted)}'s tweet`
+            : ` from ${handleLink(handle)}`;
+        return `New **[quote tweet](${link})**${attribution} ⤵`;
     }
-    return `New **[${terms.noun}](${link})** from ${handleLink(handle)} ⤵`;
+    return `New **[tweet](${link})** from ${handleLink(handle)} ⤵`;
 }
 
-function buildTweetMessage(tweet, options = {}) {
+function buildTweetMessage(tweet) {
     // Plain message payload: content; media files are uploaded as regular attachments.
-    let content = buildMessageContent(tweet, options);
+    let content = buildMessageContent(tweet);
     if (content.length > MAX_CONTENT_CHARS) {
         content = content.slice(0, MAX_CONTENT_CHARS - 1) + "…";
     }
@@ -86,7 +80,6 @@ function attachmentNames(mediaFiles) {
 module.exports = {
     MAX_CONTENT_CHARS,
     EMBED_HOST,
-    TERMINOLOGY,
     tweetEmbedUrl,
     buildMessageContent,
     buildTweetMessage,

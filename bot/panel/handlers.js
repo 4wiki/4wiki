@@ -657,7 +657,6 @@ async function handleAdminModal(interaction) {
         const twitterInterval = Number(interaction.fields.getTextInputValue("twitterIntervalMinutes"));
         const blacklistRaw = interaction.fields.getTextInputValue("twitterKeywordBlacklist");
         const skipFlags = interaction.fields.getCheckboxGroup("twitterSkipFlags") || [];
-        const terminologyFlags = interaction.fields.getCheckboxGroup("twitterTerminology") || [];
         const handles = twitterHandlesRaw
             .split(",")
             .map(s => s.trim().replace(/^@+/, ""))
@@ -696,8 +695,7 @@ async function handleAdminModal(interaction) {
                     keywordBlacklist,
                     skipRetweets: skipSet.has("retweets"),
                     skipReplies: skipSet.has("replies"),
-                    skipQuotes: skipSet.has("quotes"),
-                    useXSlang: terminologyFlags.some(value => String(value).trim().toLowerCase() === "x_slang")
+                    skipQuotes: skipSet.has("quotes")
                 }
             });
             if (saveOk) ensureTwitterWatchStarted(interaction.client);
