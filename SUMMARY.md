@@ -34,6 +34,7 @@
 * [Uploading files](utilities/upload.md)
 * [Edit leaderboards](utilities/edit-leaderboards.md)
 * [Cosmetic querying](utilities/cosmetic.md)
+* [Speedrun](utilities/speedrun.md)
 
 ## <i class="fa-code">:code:</i> For nerds <a href="#dev" id="dev"></a>
 
