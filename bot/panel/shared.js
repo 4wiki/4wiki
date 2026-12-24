@@ -159,8 +159,6 @@ function formatEventAdvanced(guildId) {
         `intervalMinutes: ${intervalMs > 0 ? minutesValue(intervalMs) : "000"},`,
         `lookaheadDays: ${pick("lookaheadDays", "000")},`,
         `createDiscordEvents: ${pick("createDiscordEvents", false)},`,
-        `fetchRetryAttempts: ${pick("fetchRetryAttempts", "000")},`,
-        `requestStaggerMs: ${pick("requestStaggerMs", "000")},`,
         `maxPages: ${pick("maxPages", "000")}`
     ].join("\n");
 }
@@ -254,6 +252,12 @@ function getOwnedTrackerDistribution(guildId, distribution) {
         owned[channelId] = universes;
     }
     return owned;
+}
+
+function getRuntimeTrackerChannelIds(guildId, routes = getTrackerRoutes()) {
+    return [...routes.entries()]
+        .filter(([, route]) => !route.ownerGuildId || String(route.ownerGuildId) === String(guildId))
+        .map(([channelId]) => channelId);
 }
 
 // the channels a visit/update modal shows: the saved aspect list, or every
@@ -366,6 +370,7 @@ module.exports = {
     minutesValue,
     normalizeEmojiId,
     getOwnedTrackerDistribution,
+    getRuntimeTrackerChannelIds,
     getAspectChannels,
     mergeAspectChannels,
     trackerUniversesEdited,

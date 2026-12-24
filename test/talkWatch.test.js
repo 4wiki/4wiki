@@ -6,7 +6,8 @@ const {
     extractSectionWikitext,
     isNewTopic,
     parseSignatureTimestamp,
-    sectionNameFromSummary
+    sectionNameFromSummary,
+    sectionNameFromRevision
 } = require("../functions/watchers/talkWatch.js");
 
 test("talk watcher recognizes new topics but gives reply tags precedence", () => {
@@ -25,6 +26,11 @@ test("talk watcher scans forward from its checkpoint, including custom talk name
     assert.equal(params.get("rcstart"), "2026-11-20T01:13:00.000Z");
     assert.equal(params.get("rcdir"), "newer");
     assert.equal(params.has("rcend"), false);
+});
+
+test("tagged topics can derive their heading from the creating revision", () => {
+    assert.equal(sectionNameFromRevision("== New topic ==\nOpening post\n=== Details ===\nNested content"), "New topic");
+    assert.equal(sectionNameFromRevision("No section heading"), null);
 });
 
 test("topic extraction prefers exact headings and stops at the next peer heading", () => {

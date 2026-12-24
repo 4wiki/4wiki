@@ -5,6 +5,7 @@
 const fs = require("fs");
 const path = require("path");
 const { DatabaseSync } = require("node:sqlite");
+const { TweetStatus } = require("./eyestalk/store.js");
 const config = require("../../config.js");
 const { sleep } = require("../../functions/utils/index.js");
 const { MONITOR_DIR } = require("../../functions/utils/state.js");
@@ -147,10 +148,10 @@ function readDeliveredChannels(row) {
     }
 }
 
-async function publishTweetToChannels(channels, tweet, buildTweetMessage, alreadyDelivered = []) {
+async function publishTweetToChannels(channels, tweet, buildTweetMessage, alreadyDelivered = [], unresolvedFailures = []) {
     const deliveredSet = new Set(alreadyDelivered.map(String));
     const payload = buildTweetMessage(tweet);
-    const failures = [];
+    const failures = [...unresolvedFailures];
     for (const channel of channels) {
         const id = String(channel.id || "");
         if (id && deliveredSet.has(id)) continue;
@@ -173,6 +174,7 @@ async function processTweet({
     store,
     filters,
     channels,
+    deliveryFailures = [],
     eyestalk
 }) {
     const { VerdictKind, TweetStatus, mediaKind, buildTweetMessage } = eyestalk;
@@ -204,7 +206,8 @@ async function processTweet({
             channels,
             tweet,
             buildTweetMessage,
-            previousDelivered
+            previousDelivered,
+            deliveryFailures
         );
         const resultJson = JSON.stringify({ deliveredChannels });
         if (failures.length) {
@@ -264,6 +267,7 @@ async function runTwitterWatchRound(client, options = {}) {
         : options.channel
             ? [options.channel]
             : [];
+    const deliveryFailures = [];
     if (!channels.length) {
         // a saved/imported channel list may name a channel of another server:
         // only the guild that owns the watch configuration may receive posts.
@@ -272,16 +276,22 @@ async function runTwitterWatchRound(client, options = {}) {
             try {
                 const channel = await client.channels.fetch(channelId);
                 if (!channel || typeof channel.send !== "function") {
-                    console.warn(`twitterWatch: channel ${channelId} is unavailable or cannot send messages`);
+                    const failure = `${channelId}: unavailable or cannot send messages`;
+                    console.warn(`twitterWatch: channel ${failure}`);
+                    deliveryFailures.push(failure);
                     continue;
                 }
                 if (ownerGuildId && String(channel.guildId || "") !== ownerGuildId) {
-                    console.warn(`twitterWatch: channel ${channelId} belongs to another server, skipping`);
+                    const failure = `${channelId}: belongs to another server`;
+                    console.warn(`twitterWatch: channel ${failure}, skipping`);
+                    deliveryFailures.push(failure);
                     continue;
                 }
                 channels.push(channel);
             } catch (err) {
-                console.warn(`twitterWatch: could not fetch channel ${channelId}:`, err.message);
+                const failure = `${channelId}: ${err.message}`;
+                console.warn(`twitterWatch: could not fetch channel ${failure}`);
+                deliveryFailures.push(failure);
             }
         }
         if (!channels.length) {
@@ -328,6 +338,7 @@ async function runTwitterWatchRound(client, options = {}) {
                 store,
                 filters,
                 channels,
+                deliveryFailures,
                 eyestalk
             });
             if (!outcome.skipped && outcome.status === TweetStatus.PUBLISHED) {
@@ -403,6 +414,7 @@ async function runTwitterWatchRound(client, options = {}) {
                     store,
                     filters,
                     channels,
+                    deliveryFailures,
                     eyestalk
                 });
                 advanceWatermark(store, wmKey, tweet.tweet_id);
@@ -434,10 +446,44 @@ async function runTwitterWatchRound(client, options = {}) {
 
         return stats;
     } finally {
+        await filters.close();
         if (ownsChain) {
             await fetchChain.close();
         }
         store.close();
+    }
+}
+
+function reopenRecentPublishedForNewChannels(target) {
+    const channelIds = resolveTwitterChannelIds(target.watchConfig).map(String);
+    const catchUpHours = Number(target.watchConfig.catchUpMaxAgeHours ?? DEFAULT_CATCH_UP_MAX_AGE_HOURS);
+    if (!channelIds.length || !(catchUpHours > 0) || !fs.existsSync(target.dbPath)) return;
+
+    const sourceChannels = (target.globalChannelIds || []).map(String);
+    const cutoff = Date.now() - catchUpHours * HOUR_MS;
+    const database = new DatabaseSync(target.dbPath);
+    try {
+        const rows = database.prepare("SELECT tweet_id, created_at, result_json FROM tweets WHERE status = ?")
+            .all(TweetStatus.PUBLISHED);
+        const update = database.prepare("UPDATE tweets SET status = ?, attempt_count = 0, last_error = ?, result_json = ?, updated_at = ? WHERE tweet_id = ?");
+        for (const row of rows) {
+            const createdAt = Date.parse(row.created_at);
+            if (!Number.isFinite(createdAt) || createdAt < cutoff) continue;
+            let delivered = readDeliveredChannels(row);
+            if (delivered.length === 0) delivered = sourceChannels;
+            const deliveredSet = new Set(delivered);
+            const missing = channelIds.filter(id => !deliveredSet.has(id));
+            if (missing.length === 0) continue;
+            update.run(
+                TweetStatus.FAILED,
+                `catch-up pending for destination(s): ${missing.join(", ")}`,
+                JSON.stringify({ deliveredChannels: [...deliveredSet] }),
+                new Date().toISOString().slice(0, 19) + "Z",
+                row.tweet_id
+            );
+        }
+    } finally {
+        database.close();
     }
 }
 
@@ -458,6 +504,7 @@ function migrateGlobalStateIfNeeded(target) {
         sourceDb = null;
         if (!fs.existsSync(target.dbPath)) {
             fs.renameSync(tmpPath, target.dbPath);
+            reopenRecentPublishedForNewChannels(target);
             console.log(`twitterWatch: migrated global state history into guild target ${target.id}.`);
         } else {
             fs.rmSync(tmpPath, { force: true });
@@ -512,6 +559,7 @@ function getActiveWatchTargets(env = process.env, client = null) {
         });
         if (coveringTarget) {
             coveringTarget.migrateFromGlobal = true;
+            coveringTarget.globalChannelIds = [...globalChannels];
         } else {
             targets.push({
                 id: "global",
@@ -559,11 +607,40 @@ async function reconcileRetainedChains(activeIds) {
     }
 }
 
+async function prefetchConfiguredChannels(client, env = process.env) {
+    if (!client?.channels?.fetch) return;
+    const envOverrides = resolveEnvOverrides(env);
+    const watchConfigs = getTwitterWatchGuildConfigs().map(entry => ({
+        ...entry.config,
+        ...envOverrides
+    }));
+    watchConfigs.push(resolveWatchConfig(config.TWITTER_WATCH, env));
+    const channelIds = new Set(watchConfigs
+        .filter(watchConfig => watchConfig.enabled)
+        .flatMap(resolveTwitterChannelIds));
+
+    await Promise.all([...channelIds].map(async channelId => {
+        if (client.channels.cache?.has?.(channelId)) return;
+        try {
+            await client.channels.fetch(channelId);
+        } catch {
+            // A later poll retries unresolved configured destinations.
+        }
+    }));
+}
+
+function hasConfiguredWatchTarget(env = process.env) {
+    const envOverrides = resolveEnvOverrides(env);
+    const guildTargetExists = getTwitterWatchGuildConfigs().some(entry => {
+        const watchConfig = { ...entry.config, ...envOverrides };
+        return watchConfig.enabled && resolveTwitterChannelIds(watchConfig).length > 0;
+    });
+    const globalConfig = resolveWatchConfig(config.TWITTER_WATCH, env);
+    return guildTargetExists || (globalConfig.enabled && resolveTwitterChannelIds(globalConfig).length > 0);
+}
+
 function startTwitterWatch(client) {
-    const initialTargets = getActiveWatchTargets(process.env, client);
-    if (!initialTargets.length) {
-        return null;
-    }
+    if (!activeWatchTimer && !hasConfiguredWatchTarget()) return null;
     activeWatchClient = client;
     if (activeWatchTimer) return activeWatchTimer;
 
@@ -571,6 +648,7 @@ function startTwitterWatch(client) {
         if (pollInProgress) return;
         pollInProgress = true;
         try {
+            await prefetchConfiguredChannels(activeWatchClient);
             const targets = getActiveWatchTargets(process.env, activeWatchClient);
             const activeIds = new Set(targets.map(t => t.id));
             await reconcileRetainedChains(activeIds);
@@ -667,6 +745,7 @@ module.exports = {
     resolveEnvOverrides,
     resolveWatchConfig,
     getActiveWatchTargets,
+    reopenRecentPublishedForNewChannels,
     runTwitterWatchRound,
     startTwitterWatch,
     ensureTwitterWatchStarted

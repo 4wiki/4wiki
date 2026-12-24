@@ -45,12 +45,13 @@ function parseArticle(description) {
             )
             .join("\n");
 
-    return {
+    const article = {
         title: decodeEntities(titleHtml.replace(/<[^>]*>/g, "")).trim(),
         image_url: imageUrl ? decodeEntities(imageUrl) : "",
         caption: extractParagraphText(captionHtml),
         text: extractParagraphText(bodyHtml),
     };
+    return article.title || article.image_url || article.text ? article : null;
 }
 
 function extractTag(block, tag) {

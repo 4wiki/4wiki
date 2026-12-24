@@ -3,6 +3,8 @@ const test = require("node:test");
 
 const {
     scheduledEventsCache,
+    getEventBatch,
+    getGames,
     formatTimeShift,
     announcementEntry,
     eventFromAnnouncement,
@@ -47,6 +49,34 @@ function stubRobloxImages() {
     };
     return () => { globalThis.fetch = original; };
 }
+
+test("explicit guild event routes replace same-guild operator fallback routes", () => {
+    const client = {
+        channels: {
+            cache: new Map([
+                ["operator-same", { guildId: "guild-a" }],
+                ["operator-other", { guildId: "guild-b" }]
+            ])
+        }
+    };
+    const games = getGames(client, {
+        eventRoutes: new Map([["guild-event", { universes: ["3"], ownerGuildId: "guild-a" }]]),
+        trackerRoutes: new Map([
+            ["operator-same", { universes: ["1"], ownerGuildId: null }],
+            ["operator-other", { universes: ["2"], ownerGuildId: null }]
+        ])
+    });
+    assert.deepEqual(games.map(game => [game.channelId, game.universeId]), [
+        ["operator-other", "2"],
+        ["guild-event", "3"]
+    ]);
+});
+
+test("event responses must have an array data field before replacing the snapshot", () => {
+    assert.deepEqual(getEventBatch({ data: [] }), []);
+    assert.throws(() => getEventBatch({}), /data must be an array/);
+    assert.throws(() => getEventBatch({ data: {} }), /data must be an array/);
+});
 
 function makeDiscordEvent(overrides = {}) {
     const start = Date.now() - 60 * 60 * 1000;
