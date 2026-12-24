@@ -98,7 +98,15 @@ function formatArticleDisplay(article, maxLength = MAX_TEXT_DISPLAY_CHARS) {
     const title = String(article.title ?? "")
         .trim()
         .slice(0, Math.max(0, budget - 10));
-    const heading = `## ${title}\n`;
+    const linkedTitle =
+        !/[\[\]]/.test(title) && article.url
+            ? `[${title}](<${article.url}>)`
+            : title;
+    const published =
+        Number.isSafeInteger(article.published_at) && article.published_at > 0
+            ? `\n-# **Published** <t:${article.published_at}:R>`
+            : "";
+    const heading = `## ${linkedTitle}${published}\n`;
     const bodyLimit = Math.max(0, budget - heading.length);
     const text = String(article.text ?? "");
     const quotedText = formatQuotedLines(text, bodyLimit, true);

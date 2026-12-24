@@ -853,8 +853,10 @@ Login for the next 8 days to claim free</p>`,
 
     assert.deepEqual(tweet.article, {
         title: "tagmas: part 1 - update log",
+        url: "https://nitter.netbub.com/i/article/2136015775894765629",
         image_url: "https://pbs.twimg.com/media/HaSj2C2akAAvHXF.jpg",
         caption: "see what's new this update for tagmas: part 1 ↓",
+        published_at: Math.floor(Date.parse("Sun, 20 Dec 2026 00:59:36 GMT") / 1000),
         text: "The following is copied from @untitledtaggame's Discord #announcements channel, with formatting and capitalisation modifications.\nAdditions\nAdvent calendar\nLogin for the next 8 days to claim free"
     });
     const payload = buildTweetMessage(tweet);
@@ -876,12 +878,19 @@ Login for the next 8 days to claim free</p>`,
     assert.equal(container.components[1].type, ComponentType.TextDisplay);
     assert.equal(
         container.components[1].content,
-        "## tagmas: part 1 - update log\n> The following is copied from @untitledtaggame's Discord #announcements channel, with formatting and capitalisation modifications.\n> Additions\n> Advent calendar\n> Login for the next 8 days to claim free..."
+        `## [tagmas: part 1 - update log](<https://nitter.netbub.com/i/article/2136015775894765629>)\n-# **Published** <t:${Math.floor(Date.parse("Sun, 20 Dec 2026 00:59:36 GMT") / 1000)}:R>\n> The following is copied from @untitledtaggame's Discord #announcements channel, with formatting and capitalisation modifications.\n> Additions\n> Advent calendar\n> Login for the next 8 days to claim free...`
     );
 
     const longPayload = buildTweetMessage({
         ...tweet,
-        article: { title: "A", text: "x".repeat(5000), caption: "y".repeat(5000), image_url: "" }
+        article: {
+            title: "A",
+            url: "https://nitter.example/article",
+            published_at: null,
+            text: "x".repeat(5000),
+            caption: "y".repeat(5000),
+            image_url: ""
+        }
     });
     const introContent = longPayload.components[0].toJSON().content;
     const longArticle = longPayload.components[1].toJSON().components[0].content;
@@ -891,9 +900,19 @@ Login for the next 8 days to claim free</p>`,
 
     const blankQuoteLine = buildTweetMessage({
         ...tweet,
-        article: { title: "A", text: "First paragraph\n\nSecond paragraph", image_url: "" }
+        article: { title: "A", url: "https://nitter.example/article", published_at: null, text: "First paragraph\n\nSecond paragraph", image_url: "" }
     }).components[1].toJSON().components[0].content;
-    assert.equal(blankQuoteLine, "## A\n> First paragraph\n> \n> Second paragraph...");
+    assert.equal(
+        blankQuoteLine,
+        "## [A](<https://nitter.example/article>)\n> First paragraph\n> \n> Second paragraph..."
+    );
+
+    const bracketTitle = buildTweetMessage({
+        ...tweet,
+        article: { ...tweet.article, title: "[Update] part 1", text: "Body" }
+    }).components[1].toJSON().components[1].content;
+    assert.match(bracketTitle, /^## \[Update\] part 1\n-# \*\*Published\*\*/);
+    assert.doesNotMatch(bracketTitle, /\[Update\] part 1\]\(<https:/);
 });
 
 test("Nitter articles with no rendered content are ignored", async () => {
@@ -932,8 +951,10 @@ fourth caption line</p>
 
     assert.deepEqual(tweet.article, {
         title: "wow wow wow",
+        url: "https://nitter.netbub.com/i/article/2136108640977482233",
         image_url: "",
         caption: "omg!\nsecond caption line\n\nfourth caption line",
+        published_at: Math.floor(Date.parse("Thu, 24 Dec 2026 14:36:01 GMT") / 1000),
         text: "Hello everybody im markiplier"
     });
     const [intro, container] = buildTweetMessage(tweet).components.map((component) => component.toJSON());
