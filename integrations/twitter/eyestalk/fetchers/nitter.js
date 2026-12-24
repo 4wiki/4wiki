@@ -47,6 +47,7 @@ function parseArticle(description) {
 
     const article = {
         title: decodeEntities(titleHtml.replace(/<[^>]*>/g, "")).trim(),
+        url: decodeEntities(anchor[1]),
         image_url: imageUrl ? decodeEntities(imageUrl) : "",
         caption: extractParagraphText(captionHtml),
         text: extractParagraphText(bodyHtml),
@@ -122,6 +123,11 @@ function itemToTweet(item) {
 
     const createdAt = new Date(item.pubDate);
     const article = parseArticle(item.description);
+    if (article) {
+        article.published_at = Number.isNaN(createdAt.getTime())
+            ? null
+            : Math.floor(createdAt.getTime() / 1000);
+    }
     return {
         tweet_id: tweetId,
         author_handle: author,
