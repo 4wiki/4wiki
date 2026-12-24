@@ -153,9 +153,7 @@ async function publishTweetToChannels(channels, tweet, buildTweetMessage, alread
         const id = String(channel.id || "");
         if (id && deliveredSet.has(id)) continue;
         try {
-            await channel.send({
-                content: payload.content
-            });
+            await channel.send(payload);
             if (id) deliveredSet.add(id);
         } catch (err) {
             // one bad channel must not stop the others from receiving the post.

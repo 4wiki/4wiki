@@ -12,7 +12,43 @@ function decodeEntities(s) {
         .replace(/&gt;/g, ">")
         .replace(/&quot;/g, '"')
         .replace(/&apos;/g, "'")
+        .replace(/&nbsp;/g, " ")
         .replace(/&amp;/g, "&");
+}
+
+function parseArticle(description) {
+    const anchor = description.match(
+        /<a\b[^>]*href=["']([^"']*\/i\/article\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/i,
+    );
+    if (!anchor) return null;
+
+    const anchorHtml = anchor[2];
+    const imageUrl = anchorHtml.match(/<img\b[^>]*src=["']([^"']+)["']/i)?.[1];
+    const titleHtml = anchorHtml.match(/<b\b[^>]*>([\s\S]*?)<\/b>/i)?.[1] ?? "";
+    const bodyHtml = description.slice(anchor.index + anchor[0].length);
+    const paragraphs = [...bodyHtml.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)]
+        .map((match) =>
+            decodeEntities(
+                match[1]
+                    .replace(/<br\s*\/?>/gi, "\n")
+                    .replace(/<\/(?:div|li)>/gi, "\n")
+                    .replace(/<[^>]*>/g, ""),
+            ),
+        );
+    const text = paragraphs
+        .map((paragraph) =>
+            paragraph
+                .split(/\r?\n/)
+                .map((line) => line.replace(/[ \t]+/g, " ").trim())
+                .join("\n"),
+        )
+        .join("\n");
+
+    return {
+        title: decodeEntities(titleHtml.replace(/<[^>]*>/g, "")).trim(),
+        image_url: imageUrl ? decodeEntities(imageUrl) : "",
+        text,
+    };
 }
 
 function extractTag(block, tag) {
@@ -82,6 +118,7 @@ function itemToTweet(item) {
     }
 
     const createdAt = new Date(item.pubDate);
+    const article = parseArticle(item.description);
     return {
         tweet_id: tweetId,
         author_handle: author,
@@ -96,6 +133,7 @@ function itemToTweet(item) {
         is_quote: Boolean(quoteBlock),
         quoted_author_handle: quotedAuthor,
         media,
+        ...(article ? { article } : {}),
         url_entities: {},
         source_fetcher: "nitter",
     };
