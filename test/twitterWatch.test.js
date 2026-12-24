@@ -5,14 +5,12 @@ const path = require("node:path");
 const test = require("node:test");
 
 const {
-    buildEyestalkConfig,
     resolveWatchConfig,
     runTwitterWatchRound,
     startTwitterWatch,
     getActiveWatchTargets
 } = require("../integrations/twitter/twitterWatch.js");
 const { buildModal } = require("../bot/adminPanel.js");
-const { sanitizeConfig } = require("../functions/configTransfer.js");
 const { EMBED_HOST, buildMessageContent } = require("../integrations/twitter/eyestalk/message.js");
 const { getTwitterWatchConfig, resolveTwitterChannelIds } = require("../functions/serverConfig.js");
 
@@ -565,13 +563,13 @@ test("buildMessageContent distinguishes a normal tweet from a retweet", () => {
     };
     assert.match(
         buildMessageContent(retweet),
-        /New \*\*\[retweet\]\(https:\/\/fxtwitter\.com\/DoorsWiki\/status\/123\)\*\* by \[@DoorsWiki\]\(<https:\/\/x\.com\/DoorsWiki>\) of \[@PM_FOUR4\]\(<https:\/\/x\.com\/PM_FOUR4>\)/
+        /New \*\*\[retweet\]\(https:\/\/fxtwitter\.com\/DoorsWiki\/status\/123\)\*\* from \[@DoorsWiki\]\(<https:\/\/x\.com\/DoorsWiki>\) of \[@PM_FOUR4\]\(<https:\/\/x\.com\/PM_FOUR4>\)'s tweet/
     );
 
     // Fall back to the "RT @handle:" prefix when a fetcher omits the field.
     assert.match(
         buildMessageContent({ ...retweet, retweeted_author_handle: "", text: "RT @PM_FOUR4: hello" }),
-        /of \[@PM_FOUR4\]/
+        /of \[@PM_FOUR4\]\(<https:\/\/x\.com\/PM_FOUR4>\)'s tweet/
     );
 });
 
@@ -664,13 +662,13 @@ test("runTwitterWatchRound relays retweets with clear attribution", async () => 
         });
         assert.equal(sent.length, 1);
         assert.match(sent[0].content, /New \*\*\[retweet\]/);
-        assert.match(sent[0].content, /by \[@DoorsWiki\].*of \[@PM_FOUR4\]/);
+        assert.match(sent[0].content, /from \[@DoorsWiki\].*of \[@PM_FOUR4\]\(<https:\/\/x\.com\/PM_FOUR4>\)'s tweet/);
     } finally {
         fs.rmSync(tmpDir, { recursive: true, force: true });
     }
 });
 
-test("buildMessageContent differentiates quote tweets from retweets and supports X slang", () => {
+test("buildMessageContent differentiates quote tweets from retweets", () => {
     const base = {
         author_handle: "DoorsWiki",
         url: "https://x.com/DoorsWiki/status/123",
@@ -688,14 +686,9 @@ test("buildMessageContent differentiates quote tweets from retweets and supports
     };
 
     assert.match(buildMessageContent(base), /New \*\*\[tweet\].*\*\* from \[@DoorsWiki\]/);
-    assert.match(buildMessageContent(retweet), /New \*\*\[retweet\].*\*\* by \[@DoorsWiki\].*of \[@PM_FOUR4\]/);
-    assert.match(buildMessageContent(quote), /New \*\*\[quote tweet\].*\*\* by \[@DoorsWiki\].*of \[@bleebtown\]/);
+    assert.match(buildMessageContent(retweet), /New \*\*\[retweet\].*\*\* from \[@DoorsWiki\].*of \[@PM_FOUR4\]\(<https:\/\/x\.com\/PM_FOUR4>\)'s tweet/);
+    assert.match(buildMessageContent(quote), /New \*\*\[quote tweet\].*\*\* from \[@DoorsWiki\].*on \[@bleebtown\]\(<https:\/\/x\.com\/bleebtown>\)'s tweet/);
     assert.doesNotMatch(buildMessageContent(quote), /retweet/);
-
-    const xSlang = { useXSlang: true };
-    assert.match(buildMessageContent(base, xSlang), /New \*\*\[post\].*\*\* from \[@DoorsWiki\]/);
-    assert.match(buildMessageContent(retweet, xSlang), /New \*\*\[repost\].*\*\* by \[@DoorsWiki\].*of \[@PM_FOUR4\]/);
-    assert.match(buildMessageContent(quote, xSlang), /New \*\*\[quote post\].*\*\* by \[@DoorsWiki\].*of \[@bleebtown\]/);
 });
 
 test("FxTwitterFetcher.normalize reads the quoted author", async () => {
@@ -741,84 +734,8 @@ test("XSsrFetcher.extractTweetsFromHtml reads the quoted author from quoted_stat
     assert.equal(tweets[0].quoted_author_handle, "bleebtown");
 });
 
-test("runTwitterWatchRound applies X slang when useXSlang is enabled", async () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "wikiguy-tw-slang-"));
-    try {
-        const sent = [];
-        const channel = { async send(payload) { sent.push(payload); } };
-        const posts = [
-            {
-                tweet_id: "910",
-                author_handle: "DoorsWiki",
-                text: "Normal post",
-                url: "https://x.com/DoorsWiki/status/910",
-                created_at: new Date(),
-                is_retweet: false,
-                is_quote: false,
-                media: []
-            },
-            {
-                tweet_id: "911",
-                author_handle: "DoorsWiki",
-                retweeted_author_handle: "PM_FOUR4",
-                text: "Original text",
-                url: "https://x.com/DoorsWiki/status/911",
-                created_at: new Date(),
-                is_retweet: true,
-                is_quote: false,
-                media: []
-            },
-            {
-                tweet_id: "912",
-                author_handle: "DoorsWiki",
-                quoted_author_handle: "bleebtown",
-                text: "Check this out",
-                url: "https://x.com/DoorsWiki/status/912",
-                created_at: new Date(),
-                is_retweet: false,
-                is_quote: true,
-                media: []
-            }
-        ];
-        const mockChain = {
-            async start() {},
-            async close() {},
-            async fetchTweet() { return null; },
-            async fetchUserTimeline() { return posts; }
-        };
-        const roundOptions = {
-            watchConfig: {
-                enabled: true,
-                channelId: "123456789",
-                handles: ["DoorsWiki"],
-                useXSlang: true,
-                publishGapSeconds: 0
-            },
-            channel,
-            chain: mockChain,
-            dbPath: path.join(tmpDir, "state.db"),
-            skipPublishDelay: true
-        };
-        const result = await runTwitterWatchRound(null, roundOptions);
-        assert.equal(result.published, 3);
-        assert.equal(sent.length, 3);
-        assert.match(sent[0].content, /New \*\*\[post\]/);
-        assert.match(sent[1].content, /New \*\*\[repost\].*of \[@PM_FOUR4\]/);
-        assert.match(sent[2].content, /New \*\*\[quote post\].*of \[@bleebtown\]/);
-    } finally {
-        fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
-});
-
-test("twitterwatcher modal offers the X slang checkbox and config forwards it", () => {
+test("twitterwatcher modal stays within Discord's 5-component limit", () => {
     const components = buildModal("twitterwatcher", { id: "000000000000000000" }).toJSON().components;
-    const terminology = components.find(label => label.label === "Post terminology")?.component;
-    assert.ok(terminology, "terminology checkbox group should be in the modal");
-    assert.equal(terminology.type, 22); // checkbox group
-    assert.deepEqual(terminology.options.map(option => option.value), ["x_slang"]);
-    assert.equal(terminology.options[0].default, false);
-
-    assert.equal(buildEyestalkConfig({ useXSlang: true }).discord.use_x_slang, true);
-    assert.equal(buildEyestalkConfig({}).discord.use_x_slang, false);
-    assert.equal(sanitizeConfig({ twitterWatch: { useXSlang: true } }).twitterWatch.useXSlang, true);
+    assert.ok(components.length <= 5, `expected at most 5 modal components, got ${components.length}`);
+    assert.equal(components.find(label => label.label === "Post terminology"), undefined);
 });
