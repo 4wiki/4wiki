@@ -53,9 +53,14 @@ function itemToTweet(item) {
     const tweetId = /^\d+$/.test(item.guid) ? item.guid : linkId;
     if (!tweetId) return null;
 
-    const author =
+    // Nitter RSS prefixes a retweet's title with "RT by @<retweeter>:", while
+    // dc:creator and the link point at the original tweet's author.
+    const retweetBy = item.title.match(/^RT by @([A-Za-z0-9_]{1,15}):/);
+    const linkAuthor =
         item.link.match(/^https?:\/\/[^/]+\/([^/]+)\/status\//)?.[1] ??
         item.creator.replace(/^@/, "");
+    const originalAuthor = item.creator.replace(/^@/, "") || linkAuthor;
+    const author = retweetBy ? (retweetBy[1] || linkAuthor) : linkAuthor;
 
     // Only the tweet body (before the first <hr>) holds its own media; card and
     // quote images come after it. Nitter RSS has no direct mp4 URL, so video
@@ -77,8 +82,9 @@ function itemToTweet(item) {
         text: item.title,
         lang: null,
         created_at: Number.isNaN(createdAt.getTime()) ? new Date() : createdAt,
-        url: `https://x.com/${author}/status/${tweetId}`,
-        is_retweet: item.title.startsWith("RT by "),
+        url: `https://x.com/${retweetBy ? originalAuthor : author}/status/${tweetId}`,
+        is_retweet: Boolean(retweetBy),
+        retweeted_author_handle: retweetBy ? originalAuthor : "",
         is_reply: item.title.startsWith("R to "),
         is_quote: item.description.includes("<blockquote>"),
         media,

@@ -58,7 +58,21 @@ class FxTwitterFetcher {
 
     normalize(s) {
         const author = s.author ?? {};
-        const handle = author.screen_name ?? "";
+        const text = s.text ?? "";
+        // FxTwitter API v2 unwraps retweets: `author` is the original tweeter and
+        // `reposted_by` is the account that retweeted it. Older/other shapes can
+        // still carry an "RT @handle:" prefix with the retweeter as `author`.
+        const repostedBy = s.reposted_by && typeof s.reposted_by === "object" ? s.reposted_by : null;
+        const rtPrefix = text.match(/^\s*RT\s+@([A-Za-z0-9_]{1,15})\b/);
+        let handle = author.screen_name ?? "";
+        let retweetedAuthorHandle = "";
+        if (repostedBy?.screen_name) {
+            retweetedAuthorHandle = handle;
+            handle = repostedBy.screen_name;
+        } else if (rtPrefix) {
+            retweetedAuthorHandle = rtPrefix[1];
+        }
+        const isRetweet = Boolean(repostedBy?.screen_name || rtPrefix || s.retweeted || s.retweet);
         const tweetId = String(s.id);
         let createdAt = new Date();
         if (s.created_at) {
@@ -92,7 +106,7 @@ class FxTwitterFetcher {
             tweet_id: tweetId,
             author_handle: handle,
             author_id: String(author.id ?? ""),
-            text: s.text ?? "",
+            text,
             lang: s.lang ?? null,
             created_at: createdAt,
             url:
@@ -100,7 +114,8 @@ class FxTwitterFetcher {
                 (handle
                     ? `https://x.com/${handle}/status/${tweetId}`
                     : `https://x.com/i/status/${tweetId}`),
-            is_retweet: Boolean(s.retweeted || s.retweet),
+            is_retweet: isRetweet,
+            retweeted_author_handle: retweetedAuthorHandle,
             is_reply: Boolean(s.replying_to),
             is_quote: Boolean(s.quote),
             media: assets,

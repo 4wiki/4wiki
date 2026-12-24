@@ -10,7 +10,7 @@ const {
     startTwitterWatch,
     getActiveWatchTargets
 } = require("../integrations/twitter/twitterWatch.js");
-const { EMBED_HOST } = require("../integrations/twitter/eyestalk/message.js");
+const { EMBED_HOST, buildMessageContent } = require("../integrations/twitter/eyestalk/message.js");
 const { getTwitterWatchConfig, resolveTwitterChannelIds } = require("../functions/serverConfig.js");
 
 test("startTwitterWatch returns null when TWITTER_WATCH is disabled by default", (t) => {
@@ -543,4 +543,126 @@ test("FetcherChain parks a rate-limited backend instead of waiting out a long Re
         () => chain.fetchUserTimeline({ targetHandle: "doorswiki" }),
         /No available backend/
     );
+});
+
+test("buildMessageContent distinguishes a normal tweet from a retweet", () => {
+    const tweet = {
+        author_handle: "DoorsWiki",
+        url: "https://x.com/DoorsWiki/status/123",
+        is_retweet: false,
+        text: "Hello"
+    };
+    assert.match(buildMessageContent(tweet), /New \*\*\[tweet\]\(https:\/\/fxtwitter\.com\/DoorsWiki\/status\/123\)\*\* from \[@DoorsWiki\]/);
+
+    const retweet = {
+        ...tweet,
+        is_retweet: true,
+        retweeted_author_handle: "PM_FOUR4",
+        text: "ONGOING PIZZA PARTY"
+    };
+    assert.match(
+        buildMessageContent(retweet),
+        /New \*\*\[retweet\]\(https:\/\/fxtwitter\.com\/DoorsWiki\/status\/123\)\*\* by \[@DoorsWiki\]\(<https:\/\/x\.com\/DoorsWiki>\) of \[@PM_FOUR4\]\(<https:\/\/x\.com\/PM_FOUR4>\)/
+    );
+
+    // Fall back to the "RT @handle:" prefix when a fetcher omits the field.
+    assert.match(
+        buildMessageContent({ ...retweet, retweeted_author_handle: "", text: "RT @PM_FOUR4: hello" }),
+        /of \[@PM_FOUR4\]/
+    );
+});
+
+test("FxTwitterFetcher.normalize identifies the retweeter and original author from reposted_by", async () => {
+    const { FxTwitterFetcher } = await import("../integrations/twitter/eyestalk/index.js");
+    const fetcher = new FxTwitterFetcher();
+    const tweet = fetcher.normalize({
+        id: "456",
+        url: "https://x.com/PM_FOUR4/status/456",
+        text: "Original text",
+        author: { screen_name: "PM_FOUR4", id: "111" },
+        reposted_by: { screen_name: "DoorsWiki", id: "222" }
+    });
+    assert.equal(tweet.is_retweet, true);
+    assert.equal(tweet.author_handle, "DoorsWiki");
+    assert.equal(tweet.retweeted_author_handle, "PM_FOUR4");
+
+    const normal = fetcher.normalize({
+        id: "457",
+        text: "Normal post",
+        author: { screen_name: "DoorsWiki", id: "222" },
+        reposted_by: null
+    });
+    assert.equal(normal.is_retweet, false);
+    assert.equal(normal.author_handle, "DoorsWiki");
+    assert.equal(normal.retweeted_author_handle, "");
+});
+
+test("NitterFetcher.itemToTweet attributes RT by @retweeter to the right handles", async () => {
+    const { itemToTweet } = await import("../integrations/twitter/eyestalk/index.js");
+    const tweet = itemToTweet({
+        title: "RT by @DoorsWiki: Pizza party",
+        creator: "@PM_FOUR4",
+        description: "<p>Pizza party</p>",
+        pubDate: "Sun, 20 Dec 2026 00:59:36 GMT",
+        guid: "2134453629549691186",
+        link: "https://nitter.example/PM_FOUR4/status/2134453629549691186#m"
+    });
+    assert.equal(tweet.is_retweet, true);
+    assert.equal(tweet.author_handle, "DoorsWiki");
+    assert.equal(tweet.retweeted_author_handle, "PM_FOUR4");
+    assert.equal(tweet.url, "https://x.com/PM_FOUR4/status/2134453629549691186");
+});
+
+test("XSsrFetcher.extractTweetsFromHtml reads the original author of a retweet", async () => {
+    const { extractTweetsFromHtml } = await import("../integrations/twitter/eyestalk/index.js");
+    const marker = Buffer.from("TweetResults:888").toString("base64");
+    const html = `id:"${marker}",rest_id:"888",core:{user_results:{result:{legacy:{screen_name:"DoorsWiki"}}}},legacy:{full_text:"RT @PM_FOUR4: Pizza party",retweeted_status_result:{result:{core:{user_results:{result:{legacy:{screen_name:"PM_FOUR4"}}}}}}},created_at_ms:1797723600000`;
+    const tweets = extractTweetsFromHtml(html);
+    assert.equal(tweets.length, 1);
+    assert.equal(tweets[0].is_retweet, true);
+    assert.equal(tweets[0].author_handle, "DoorsWiki");
+    assert.equal(tweets[0].retweeted_author_handle, "PM_FOUR4");
+});
+
+test("runTwitterWatchRound relays retweets with clear attribution", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "wikiguy-tw-rt-"));
+    try {
+        const sent = [];
+        const channel = { async send(payload) { sent.push(payload); } };
+        const retweet = {
+            tweet_id: "900",
+            author_handle: "DoorsWiki",
+            retweeted_author_handle: "PM_FOUR4",
+            text: "Original pizza party",
+            url: "https://x.com/PM_FOUR4/status/900",
+            created_at: new Date(),
+            is_retweet: true,
+            is_reply: false,
+            is_quote: false,
+            media: []
+        };
+        const mockChain = {
+            async start() {},
+            async close() {},
+            async fetchTweet() { return null; },
+            async fetchUserTimeline() { return [retweet]; }
+        };
+        await runTwitterWatchRound(null, {
+            watchConfig: {
+                enabled: true,
+                channelId: "123456789",
+                handles: ["DoorsWiki"],
+                publishGapSeconds: 0
+            },
+            channel,
+            chain: mockChain,
+            dbPath: path.join(tmpDir, "state.db"),
+            skipPublishDelay: true
+        });
+        assert.equal(sent.length, 1);
+        assert.match(sent[0].content, /New \*\*\[retweet\]/);
+        assert.match(sent[0].content, /by \[@DoorsWiki\].*of \[@PM_FOUR4\]/);
+    } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
 });

@@ -154,6 +154,23 @@ function extractTweetsFromHtml(html, fallbackHandle = "") {
             });
         }
 
+        // Retweets carry the nested original under retweeted_status_result(s),
+        // and their full_text starts with "RT @<original>:". Pull the original
+        // author from the prefix first, then from the nested user object.
+        const isRetweet = block.includes("retweeted_status_result");
+        let retweetedAuthorHandle = "";
+        if (isRetweet) {
+            const rtPrefix = text.match(/^\s*RT\s+@([A-Za-z0-9_]{1,15})\b/);
+            if (rtPrefix) {
+                retweetedAuthorHandle = rtPrefix[1];
+            } else {
+                const nestedAt = block.indexOf("retweeted_status_result");
+                const nested = block.slice(nestedAt);
+                const nestedSn = nested.match(new RegExp(`screen_name:${STR}`));
+                if (nestedSn) retweetedAuthorHandle = unescapeStr(nestedSn[1]);
+            }
+        }
+
         seen.add(tweetId);
         out.push({
             tweet_id: tweetId,
@@ -165,7 +182,8 @@ function extractTweetsFromHtml(html, fallbackHandle = "") {
             url: handle
                 ? `https://x.com/${handle}/status/${tweetId}`
                 : `https://x.com/i/status/${tweetId}`,
-            is_retweet: block.includes("retweeted_status_result"),
+            is_retweet: isRetweet,
+            retweeted_author_handle: retweetedAuthorHandle,
             is_reply: /in_reply_to_status_id_str:"\d+"/.test(block),
             is_quote: block.includes("quoted_status_result"),
             media,
