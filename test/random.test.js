@@ -92,4 +92,32 @@ test("random wiki requests", async t => {
         assert.equal(await getRandomCategoryMember("Fish", wiki), null);
         assert.equal(requests().at(-1).get("cmcontinue"), "more");
     });
+
+    await t.test("category member scans stop at a bounded page count", async () => {
+        const pages = Array.from({ length: 5 }, (_, index) => ({
+            ...members(`Fish ${index + 1}`),
+            continue: { cmcontinue: `page-${index + 1}` }
+        }));
+        const wiki = fixture("bounded-members", categories("Fish"), ...pages);
+        t.mock.method(Math, "random", () => 0);
+        assert.equal(await getRandomCategoryMember("Fish", wiki), "Fish 5");
+        const memberRequests = requests().filter(params => params.get("list") === "categorymembers");
+        assert.equal(memberRequests.length, 5);
+        assert.ok(fetch.mock.calls.every(call => call.arguments[1].signal instanceof AbortSignal));
+    });
+
+    await t.test("a repeated category continuation token stops the scan", async () => {
+        const wiki = fixture("repeated-member-token",
+            categories("Loop"),
+            { ...members("First fish"), continue: { cmcontinue: "repeat" } },
+            { ...members("Second fish"), continue: { cmcontinue: "repeat" } }
+        );
+        t.mock.method(Math, "random", () => 0);
+        assert.equal(await getRandomCategoryMember("Loop", wiki), null);
+        assert.deepEqual(requests().map(params => params.get("list")), [
+            "allcategories",
+            "categorymembers",
+            "categorymembers"
+        ]);
+    });
 });

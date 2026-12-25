@@ -5,7 +5,7 @@ const { buildModal, resolveDeletionChannelSelection } = require("../bot/adminPan
 const { normalizeCategoryTitle } = require("../functions/serverConfig.js");
 const { exportConfig, importConfig } = require("../functions/configTransfer.js");
 const { ChannelType } = require("discord.js");
-const { getRuntimeTrackerChannelIds } = require("../bot/panel/shared.js");
+const { getRuntimeTrackerChannelIds, getNewTrackerChannelIds } = require("../bot/panel/shared.js");
 
 // an unknown server: only the config.js defaults apply.
 const GUILD = { id: "000000000000000000" };
@@ -55,6 +55,23 @@ test("frozen tracker channels include legacy routes, preserve ownership, and exc
             ["new-channel"]
         ),
         ["operator-channel", "owned-channel", "legacy-channel"]
+    );
+});
+
+test("tracker fallback excludes only newly selected destinations, not existing runtime routes", () => {
+    const routes = new Map([
+        ["operator-channel", { ownerGuildId: null }],
+        ["owned-channel", { ownerGuildId: "guild-a" }],
+        ["foreign-channel", { ownerGuildId: "guild-b" }]
+    ]);
+    assert.deepEqual(
+        getNewTrackerChannelIds(
+            "guild-a",
+            ["owned-channel", "new-channel", "foreign-channel"],
+            routes,
+            {}
+        ),
+        ["new-channel", "foreign-channel"]
     );
 });
 

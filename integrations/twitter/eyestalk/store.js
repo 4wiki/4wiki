@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS tweets (
     status        TEXT NOT NULL,
     media_kind    TEXT,
     reason        TEXT,
+    watched_handle TEXT,
     attempt_count INTEGER DEFAULT 0,
     last_error    TEXT,
     result_json   TEXT,
@@ -36,6 +37,10 @@ class StateStore {
         this.db = new DatabaseSync(dbPath);
         this.db.exec("PRAGMA journal_mode=WAL");
         this.db.exec(SCHEMA);
+        const columns = this.db.prepare("PRAGMA table_info(tweets)").all();
+        if (!columns.some(column => column.name === "watched_handle")) {
+            this.db.exec("ALTER TABLE tweets ADD COLUMN watched_handle TEXT");
+        }
     }
 
     close() {
@@ -63,10 +68,17 @@ class StateStore {
         );
     }
 
+    setWatchedHandle(tweetId, handle) {
+        if (!handle) return;
+        this.db.prepare(
+            "UPDATE tweets SET watched_handle = ? WHERE tweet_id = ? AND (watched_handle IS NULL OR watched_handle = '')"
+        ).run(String(handle), tweetId);
+    }
+
     mark(
         tweetId,
         status,
-        { reason, error, resultJson, mediaKind, incAttempt = false } = {},
+        { reason, error, resultJson, mediaKind, watchedHandle, incAttempt = false } = {},
     ) {
         const sets = ["status = ?", "updated_at = ?"];
         const args = [status, now()];
@@ -85,6 +97,10 @@ class StateStore {
         if (mediaKind !== undefined && mediaKind !== null) {
             sets.push("media_kind = ?");
             args.push(mediaKind);
+        }
+        if (watchedHandle !== undefined && watchedHandle !== null) {
+            sets.push("watched_handle = ?");
+            args.push(String(watchedHandle));
         }
         if (incAttempt) sets.push("attempt_count = attempt_count + 1");
         args.push(tweetId);

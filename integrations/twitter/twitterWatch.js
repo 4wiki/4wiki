@@ -118,6 +118,10 @@ function isWithinCatchUp(tweet, cutoffMs) {
     return created !== null && created.getTime() >= cutoffMs;
 }
 
+function normalizeHandle(handle) {
+    return String(handle || "").trim().replace(/^@+/, "").toLowerCase();
+}
+
 // the watermark only ever moves forward: a stale/rotated timeline page must
 // not drag it back and make already-seen posts look fresh again.
 function advanceWatermark(store, key, tweetId) {
@@ -180,7 +184,8 @@ async function processTweet({
     filters,
     channels,
     deliveryFailures = [],
-    eyestalk
+    eyestalk,
+    watchedHandle
 }) {
     const { VerdictKind, TweetStatus, mediaKind, buildTweetMessage } = eyestalk;
     const tid = tweet.tweet_id;
@@ -191,6 +196,7 @@ async function processTweet({
     if (!row && !store.tryBegin(tid)) {
         return { status: TweetStatus.PENDING, skipped: false };
     }
+    store.setWatchedHandle(tid, watchedHandle);
 
     const previousDelivered = readDeliveredChannels(row);
     try {
@@ -335,8 +341,10 @@ async function runTwitterWatchRound(client, options = {}) {
             ...store.pendingRows(),
             ...store.retryableFailed(cfg.poll.max_attempts)
         ];
+        const configuredHandles = new Set(handles.map(normalizeHandle));
         for (const row of resumeRows) {
             if (publicationCount >= maxPerRound) break;
+            if (row.watched_handle && !configuredHandles.has(normalizeHandle(row.watched_handle))) continue;
             let tweet;
             try {
                 tweet = await fetchChain.fetchTweet(row.tweet_id);
@@ -345,6 +353,8 @@ async function runTwitterWatchRound(client, options = {}) {
                 continue;
             }
             if (!tweet) continue;
+            const watchedHandle = row.watched_handle || tweet.author_handle;
+            if (!configuredHandles.has(normalizeHandle(watchedHandle))) continue;
             if (isStaleTweet(tweet, maxAgeDays)) {
                 store.mark(row.tweet_id, TweetStatus.FILTERED, { reason: "older than maxTweetAgeDays" });
                 continue;
@@ -364,7 +374,8 @@ async function runTwitterWatchRound(client, options = {}) {
                 filters,
                 channels,
                 deliveryFailures,
-                eyestalk
+                eyestalk,
+                watchedHandle
             });
             if (outcome.skipped) continue;
             if (outcome.status === TweetStatus.PUBLISHED) {
@@ -439,7 +450,8 @@ async function runTwitterWatchRound(client, options = {}) {
                     filters,
                     channels,
                     deliveryFailures,
-                    eyestalk
+                    eyestalk,
+                    watchedHandle: account
                 });
                 advanceWatermark(store, wmKey, tweet.tweet_id);
                 if (outcome.skipped) continue;
@@ -555,6 +567,10 @@ function reconcileAcknowledgedDeliveries(target, sourceTargets) {
     if (!target || target.id !== "global" || !target.dbPath || !channelIds.length) return 0;
 
     const channelSet = new Set(channelIds);
+    const globalHandles = new Set([
+        ...(Array.isArray(target.watchConfig.handles) ? target.watchConfig.handles : []),
+        target.watchConfig.handle
+    ].map(normalizeHandle).filter(Boolean));
     const store = new StateStore(target.dbPath);
     let reconciled = 0;
     try {
@@ -567,15 +583,20 @@ function reconcileAcknowledgedDeliveries(target, sourceTargets) {
                 const lastSync = store.getMeta(metaKey);
                 const sourceDb = new DatabaseSync(source.dbPath, { readOnly: true });
                 try {
+                    const hasWatchedHandle = sourceDb.prepare("PRAGMA table_info(tweets)")
+                        .all()
+                        .some(column => column.name === "watched_handle");
+                    const watchedHandleColumn = hasWatchedHandle ? "watched_handle" : "NULL AS watched_handle";
                     const rows = lastSync
-                        ? sourceDb.prepare("SELECT tweet_id, result_json FROM tweets WHERE result_json IS NOT NULL AND updated_at >= ?").all(lastSync)
-                        : sourceDb.prepare("SELECT tweet_id, result_json FROM tweets WHERE result_json IS NOT NULL").all();
+                        ? sourceDb.prepare(`SELECT tweet_id, result_json, ${watchedHandleColumn} FROM tweets WHERE result_json IS NOT NULL AND updated_at >= ?`).all(lastSync)
+                        : sourceDb.prepare(`SELECT tweet_id, result_json, ${watchedHandleColumn} FROM tweets WHERE result_json IS NOT NULL`).all();
                     for (const row of rows) {
                         const acknowledgements = readDeliveredChannels(row)
                             .filter(channelId => channelSet.has(channelId));
                         if (!acknowledgements.length) continue;
 
                         const existing = store.get(row.tweet_id);
+                        if (!existing && !globalHandles.has(normalizeHandle(row.watched_handle))) continue;
                         if (existing?.status === TweetStatus.FILTERED) continue;
                         const deliveredSet = new Set([
                             ...readDeliveredChannels(existing),
@@ -584,7 +605,9 @@ function reconcileAcknowledgedDeliveries(target, sourceTargets) {
                         const missing = channelIds.filter(channelId => !deliveredSet.has(channelId));
                         const status = missing.length ? TweetStatus.FAILED : TweetStatus.PUBLISHED;
                         const lastError = missing.length
-                            ? `catch-up pending for destination(s): ${missing.join(", ")}`
+                            ? existing
+                                ? existing.last_error || ""
+                                : `catch-up pending for destination(s): ${missing.join(", ")}`
                             : "";
                         const resultJson = JSON.stringify({ deliveredChannels: [...deliveredSet] });
                         if (existing &&
@@ -593,7 +616,11 @@ function reconcileAcknowledgedDeliveries(target, sourceTargets) {
                             (existing.last_error || "") === lastError) continue;
 
                         if (!existing) store.tryBegin(row.tweet_id);
-                        store.mark(row.tweet_id, status, { error: lastError, resultJson });
+                        store.mark(row.tweet_id, status, {
+                            error: lastError,
+                            resultJson,
+                            ...(existing ? {} : { watchedHandle: row.watched_handle })
+                        });
                         reconciled += 1;
                     }
                 } finally {

@@ -1,6 +1,6 @@
 // Modal submission handling plus the reply/save helpers it shares with the
 // panel dispatcher.
-const { getModalCommands, getAvailableFeatures, hasAdminAccess, firstUploadedFile, getEventChannelDistribution, getExportableSections, exportGroupId, formatWikiKeyList, normalizeEmojiId, getOwnedTrackerDistribution, getRuntimeTrackerChannelIds, mergeAspectChannels, trackerUniversesEdited, eventChannelsUnchanged, applyTrackerAspect, resolveDeletionChannelSelection, isHttpUrl, PLACEHOLDER_WIKI_MAP, PLACEHOLDER_DISTRIBUTION, MAX_TIMER_MS, MAX_INTERVAL_MINUTES, MAX_DATE_MS, EXPORT_SECTIONS, userGroupSnapshots, SPEEDRUN_GAMES } = require("./shared.js");
+const { getModalCommands, getAvailableFeatures, hasAdminAccess, firstUploadedFile, getEventChannelDistribution, getExportableSections, exportGroupId, formatWikiKeyList, normalizeEmojiId, getOwnedTrackerDistribution, getRuntimeTrackerChannelIds, getNewTrackerChannelIds, mergeAspectChannels, trackerUniversesEdited, eventChannelsUnchanged, applyTrackerAspect, resolveDeletionChannelSelection, isHttpUrl, PLACEHOLDER_WIKI_MAP, PLACEHOLDER_DISTRIBUTION, MAX_TIMER_MS, MAX_INTERVAL_MINUTES, MAX_DATE_MS, EXPORT_SECTIONS, userGroupSnapshots, SPEEDRUN_GAMES } = require("./shared.js");
 const { buildExportView, refreshPanel } = require("./render.js");
 const { MODAL_PREFIX, RESET_ID, issuedModals } = require("./ids.js");
 const { ADD_WIKI_TEMPLATE, ADD_WIKI_PREFILL, parseKeyValueLayout, formatWikiMap, formatWikiCatalogue, parseJsonFragment, resolveWikiUrls, parseGameShortcuts, parseWikiMap, getTrackerDisplayDistribution, trackerUnionEntries, parseTrackerEntries } = require("./parsers.js");
@@ -761,7 +761,7 @@ async function handleAdminModal(interaction) {
                         guildId,
                         undefined,
                         displayDistribution,
-                        selectedIds.filter(id => knownDistribution[id] === undefined)
+                        getNewTrackerChannelIds(guildId, selectedIds, undefined, displayDistribution)
                     )
             };
             if (universesEdited) {
@@ -806,7 +806,7 @@ async function handleAdminModal(interaction) {
                         guildId,
                         undefined,
                         displayDistribution,
-                        selectedIds.filter(id => knownDistribution[id] === undefined)
+                        getNewTrackerChannelIds(guildId, selectedIds, undefined, displayDistribution)
                     )
             };
             if (universesEdited) {
