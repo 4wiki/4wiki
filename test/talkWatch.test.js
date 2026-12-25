@@ -5,6 +5,7 @@ const {
     buildRecentChangesParams,
     extractSectionWikitext,
     isNewTopic,
+    extractAddedWikitext,
     parseSignatureTimestamp,
     sectionNameFromSummary,
     sectionNameFromRevision
@@ -47,6 +48,16 @@ test("topic extraction prefers exact headings and stops at the next peer heading
 
     assert.equal(extractSectionWikitext(wikitext, "A-B"), "Opening post\n=== Details ===\nNested content");
     assert.equal(extractSectionWikitext(wikitext, "Unknown topic"), null);
+});
+
+test("titleless new topics are isolated from the prior revision content", () => {
+    const previous = "Existing topic\nExisting reply";
+    const current = "Existing topic\nExisting reply\nNew opening post\n-- User 12:00, January 1, 2026 (UTC)";
+    assert.equal(
+        extractAddedWikitext(previous, current),
+        "New opening post\n-- User 12:00, January 1, 2026 (UTC)"
+    );
+    assert.equal(extractAddedWikitext("Existing topic\nExisting reply", "Existing topic\nEdited reply"), null);
 });
 
 test("signature timestamps account for meridiem and time zones and fall back to the revision", () => {
