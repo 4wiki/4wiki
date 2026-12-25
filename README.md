@@ -3,17 +3,17 @@ description: >-
   A Discord bot for wiki communities - it embeds MediaWiki pages and Roblox
   games, and every server configures its own wikis, commands and features with
   /panel.
-cover: .gitbook/assets/4wiki banner.png
+cover: .gitbook/assets/image (15) (1).png
 coverY: 0
 coverHeight: 249
 layout:
   width: wide
   cover:
     visible: true
-    size: full
+    size: background
     mask: radial
   title:
-    visible: false
+    visible: true
   description:
     visible: true
   tableOfContents:
@@ -21,13 +21,13 @@ layout:
   outline:
     visible: false
   pagination:
-    visible: true
-  metadata:
     visible: false
+  metadata:
+    visible: true
   tags:
     visible: true
   actions:
-    visible: false
+    visible: true
   anchors:
     visible: false
 ---
@@ -46,7 +46,7 @@ With 4wiki running, use the Guide for setup and the Reference for commands.
 
 ***
 
-<h2 align="center">From first install to a healthy server</h2>
+<h2 align="center">Easy &#x26; flexible to customise</h2>
 
 <p align="center">Follow it end to end, or pick up where you left off.</p>
 
