@@ -11,3 +11,7 @@
   label: Requires permissions
   icon: wrench-simple
   color: $warning
+- tag: selfhost
+  label: Self-host
+  note: For self hosting stuff
+  color: yellow

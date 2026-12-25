@@ -6,7 +6,7 @@
 
 ## <i class="fa-gears">:gears:</i> Configuration <a href="#config" id="config"></a>
 
-* [Configuration](config/configuration.md)
+* [config.js](config/configjs.md)
 * [Wiki selection](config/wiki-selection.md)
 * [Server panel](config/panel/README.md)
   * [Appearance](config/panel/appearance.md)
@@ -29,10 +29,11 @@
   * [Talk watcher](utilities/watchers/talk-watcher.md)
   * [Deletion watcher](utilities/watchers/deletion-watcher.md)
   * [Twitter watcher](utilities/watchers/twitter-watcher.md)
+* [Speedrun](utilities/speedrun.md)
 * [Uploading files](utilities/upload.md)
 * [Edit leaderboards](utilities/edit-leaderboards.md)
 * [Cosmetic querying](utilities/cosmetic.md)
-* [Speedrun](utilities/speedrun.md)
+* [Roblox game shortcuts](utilities/embedding/game-embedding.md#game-shortcuts)
 
 ## <i class="fa-code">:code:</i> For nerds <a href="#dev" id="dev"></a>
 

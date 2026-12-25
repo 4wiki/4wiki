@@ -27,8 +27,8 @@ cp .env.example .env
 
 Open `.env` and set the required Discord bot token:
 
-| Variable | Purpose |
-| --- | --- |
+| Variable        | Purpose                                      |
+| --------------- | -------------------------------------------- |
 | `DISCORD_TOKEN` | Bot token from the Discord Developer Portal. |
 
 `PORT` defaults to `3000` when the status web server is enabled. `/upload` also needs a MediaWiki bot account; `WIKI_BOT_USERNAME` and `WIKI_BOT_PASSWORD` are only needed when that feature is deployed. Optional Twitter/X watcher overrides (`TWITTER_WATCH_*`) are documented in `.env.example`.
@@ -55,5 +55,5 @@ Invite the bot and run `/panel` in a server. A newly added server only has `/pan
 
 ## Next steps
 
-* Read [Configuration](config/configuration.md) for `config.js` and the `.env` settings.
+* Read [Configuration](config/configjs.md) for `config.js` and the `.env` settings.
 * See [Deployment](dev/deployment.md) for requirements and runtime details.

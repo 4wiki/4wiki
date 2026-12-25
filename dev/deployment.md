@@ -1,3 +1,9 @@
+---
+tags:
+  - tag: selfhost
+    primary: true
+---
+
 # Deployment
 
 ## Requirements
@@ -39,5 +45,5 @@ Deployment-level values come from `.env` (see `.env.example`) and `config.js`. P
 
 ## Next steps
 
-* [Configuration](../config/configuration.md) for `config.js` and `.env` settings.
+* [Configuration](../config/configjs.md) for `config.js` and `.env` settings.
 * [Server panel overview](../config/panel/) to set the bot up per server.
