@@ -3,6 +3,7 @@ const { getAvailableCommands, getAvailableFeatures } = require("./shared.js");
 const { EDIT_PREFIX, RESET_ID, EXPORT_ID, BACK_ID, CONFIG_SELECT, MISC_SELECT } = require("./ids.js");
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, SectionBuilder, StringSelectMenuBuilder, TextDisplayBuilder } = require("discord.js");
 
+const { ADMIN_PANEL_NOTICE } = require("../../config.js");
 const { getServerCommandEnabled, getServerFeature, getEnabledWikiKeys, getDefaultWikiKey, getServerProfile, getServerWikis, getServerWikiMap, isServerConfigured } = require("../../functions/serverConfig.js");
 const { newContainer } = require("../../functions/container.js");
 
@@ -171,9 +172,17 @@ function buildPanel(guild, note = null) {
     return container;
 }
 
-function buildPanelPayload(guild, { ephemeral = true, note = null } = {}) {
+function buildPanelPayload(guild, { ephemeral = true, note = null, notice = ADMIN_PANEL_NOTICE } = {}) {
+    const noticeText = typeof notice === "string" ? notice.trim() : "";
+    const components = buildPanelComponents(guild, note);
+    if (noticeText) {
+        const noticeContainer = newContainer(guild.id);
+        noticeContainer.addTextDisplayComponents(new TextDisplayBuilder().setContent(noticeText));
+        components.unshift(noticeContainer);
+    }
+
     return {
-        components: buildPanelComponents(guild, note),
+        components,
         flags: MessageFlags.IsComponentsV2 | (ephemeral ? MessageFlags.Ephemeral : 0)
     };
 }

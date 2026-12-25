@@ -15,7 +15,7 @@ function labels(type) {
     return buildModal(type, GUILD).toJSON().components;
 }
 
-test("/panel sends the configured notice ephemerally after an authorized reply", async () => {
+test("/panel puts the configured notice before the panel in one ephemeral response", async () => {
     const replies = [];
     const followUps = [];
     const interaction = {
@@ -37,9 +37,13 @@ test("/panel sends the configured notice ephemerally after an authorized reply",
     assert.equal(await handleAdminInteraction(interaction), true);
     assert.equal(replies.length, 1);
     assert.equal(replies[0].flags & MessageFlags.Ephemeral, MessageFlags.Ephemeral);
-    assert.equal(followUps.length, 1);
-    assert.equal(followUps[0].content, ADMIN_PANEL_NOTICE);
-    assert.equal(followUps[0].flags, MessageFlags.Ephemeral);
+    assert.equal(followUps.length, 0);
+
+    const notice = replies[0].components[0].toJSON();
+    const panel = replies[0].components[1].toJSON();
+    assert.equal(notice.type, 17); // container
+    assert.equal(notice.components[0].content, ADMIN_PANEL_NOTICE);
+    assert.equal(panel.type, 17); // panel container follows the notice
 });
 
 test("/panel does not send its notice to users without admin access", async () => {
