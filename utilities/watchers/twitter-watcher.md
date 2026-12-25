@@ -4,6 +4,10 @@ description: Forward Twitter posts to Discord channels
 
 # Twitter watcher
 
+{% hint style="danger" %}
+Currently disabled at the moment
+{% endhint %}
+
 Relays posts from the listed Twitter/X accounts into Discord channels, with optional keyword filters and skips for retweets, replies and quotes.
 
 To find it in the admin panel, open **More features bundled here... → Twitter watcher**.
