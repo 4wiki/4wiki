@@ -17,9 +17,11 @@ For the first run, follow [Installation](../installation.md).
 Runtime state is kept out of git:
 
 * `data/server-config.json` - per-server settings, written atomically.
-* `data/backups/` - rotating copies of the settings file.
-* `data/archive/` - settings of servers the bot has left.
+* `data/backups/` - rotating copies made at startup and every 12 hours. The bot keeps the newest `CONFIG_BACKUP.retention` copies (30 by default) and restores the newest readable copy if the settings file is missing or corrupt.
+* `data/archive/` - settings of servers the bot has left; archived settings are restored if the bot rejoins.
 * `monitor/*.json` - tracker state.
+
+If saving settings fails, `/panel` returns an ephemeral error and asks the administrator to try again later.
 
 ## Server-exclusive features
 

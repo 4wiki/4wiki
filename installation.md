@@ -25,15 +25,13 @@ npm install
 cp .env.example .env
 ```
 
-Open `.env` and set at least:
+Open `.env` and set the required Discord bot token:
 
-| Variable                                  | Purpose                                            |
-| ----------------------------------------- | -------------------------------------------------- |
-| `DISCORD_TOKEN`                           | Bot token from the Discord Developer Portal.       |
-| `PORT`                                    | Port for the small web server. Defaults to `3000`. |
-| `WIKI_BOT_USERNAME` / `WIKI_BOT_PASSWORD` | MediaWiki bot account used by `/upload`.           |
+| Variable | Purpose |
+| --- | --- |
+| `DISCORD_TOKEN` | Bot token from the Discord Developer Portal. |
 
-Optional Twitter/X watcher overrides (`TWITTER_WATCH_*`) are documented in `.env.example` itself.
+`PORT` defaults to `3000` when the status web server is enabled. `/upload` also needs a MediaWiki bot account; `WIKI_BOT_USERNAME` and `WIKI_BOT_PASSWORD` are only needed when that feature is deployed. Optional Twitter/X watcher overrides (`TWITTER_WATCH_*`) are documented in `.env.example`.
 {% endstep %}
 
 {% step %}
@@ -43,19 +41,19 @@ Optional Twitter/X watcher overrides (`TWITTER_WATCH_*`) are documented in `.env
 npm start
 ```
 
-`npm start` runs `index.js`. The web server is only started when `WEB_SERVER` is not `false`; in that case `PORT` is not required.
+`npm start` runs `index.js`. When `WEB_SERVER` is enabled, the status web server listens on `PORT` (default `3000`); set `WEB_SERVER=false` to disable it.
 {% endstep %}
 
 {% step %}
 #### Set up your server
 
-Invite the bot and run `/panel` in a server. A newly added server only has `/panel` until its first setting is saved - pick a wiki and enable what you need there.
+Invite the bot and run `/panel` in a server. A newly added server only has `/panel` until its first setting is saved. Choose a default wiki in **Wiki configuration** and save; built-in wikis are enabled until a server saves its own wiki list. Then enable the commands and features you want.
 
-<a href="../config/panel/" class="button primary">Server panel</a>
+<a href="config/panel/" class="button primary">Server panel</a>
 {% endstep %}
 {% endstepper %}
 
 ## Next steps
 
-* Read [Configuration](../config/configuration.md) for `config.js` and the `.env` settings.
-* See [Deployment](../dev/deployment.md) for requirements and runtime details.
+* Read [Configuration](config/configuration.md) for `config.js` and the `.env` settings.
+* See [Deployment](dev/deployment.md) for requirements and runtime details.

@@ -6,11 +6,11 @@ tags:
 
 # Game embedding
 
-`/game <name>` and `[[game:name]]` show a Roblox game card with the game's icon, details and a link. A name is resolved through the shortcut list first, then searched on Roblox via the Omni Search API and the first result is shown.
+`/game <name>` and `[[game:name]]` show a Roblox game card with the game's icon, details and a link. A Roblox place ID or game link can be used directly. Otherwise, a name is resolved through the shortcut list first, then searched on Roblox via the Omni Search API and the first result is shown.
 
 To find it in the admin panel, open **More features bundled here... → Game shortcuts** (shown while **Roblox games** is enabled).
 
-To use this feature, use the slash command `/game game:<name>` in Discord, or `[[game:name]]` in a message. The name is matched against the shortcut list first, then against Roblox search.
+To use this feature, use the slash command `/game game:<name>` in Discord, or `[[game:name]]` in a message. The name is matched against the shortcut list first, then against Roblox search. Autocomplete shows matching shortcuts and falls back to Roblox search results when nothing matches.
 
 ## Game shortcuts
 
@@ -53,3 +53,5 @@ A server's saved list replaces the whole default list, and an empty field restor
 ## Enabling the feature
 
 Enable **Roblox games** in `/panel` → **Customise features**, or set `FEATURES.robloxGame = true` in `config.js`. This editor only appears while it is on.
+
+While **Roblox games** is enabled, `[[game:...]]` takes precedence over a wiki page embed with the same name. Disabling the feature turns off both `/game` and the inline syntax.

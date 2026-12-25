@@ -2,6 +2,10 @@
 
 `/panel` (also available as `/setup`) is where a server configures the bot. It opens an ephemeral panel with a button or select for every setting, and each one opens a modal form. Changes apply to that server only and are saved to `data/server-config.json`.
 
+## Setting up a new server
+
+A server that has never saved a setting only has `/panel`. Open **Wiki configuration**, choose a default wiki (or add a custom wiki), and save. Built-in wikis are enabled until the server saves its own wiki list. Then open **Commands** and **Customise features** to enable the commands and background features the server needs. The panel registers commands for each server; a disabled command is not registered there.
+
 ## Who can open it
 
 The command works in servers only. It needs either:
@@ -80,7 +84,13 @@ The **Customise features** modal has one checkbox per background feature. Long l
 | Twitter watcher                           | Forwards Twitter/X posts to Discord channels.                  | off                 |
 | Uploads                                   | `/upload`.                                                     | off                 |
 
-A server's saved values override these defaults. Toggling features also re-registers commands, and `/upload` only exists while **Uploads** is on.
+A server's saved values override these defaults. Toggling features also re-registers commands, and `/upload` only exists while **Uploads** is on and only in the upload server.
+
+## Saved settings and recovery
+
+Settings are stored in the gitignored `data/server-config.json`. The precedence is: values saved with `/panel`, `editMe[serverId]`, `editMe.default`, then global settings in `config.js`. Writes use a temporary file followed by a rename so a crash cannot leave a partial settings file.
+
+The bot backs up the settings file at startup and every 12 hours. It keeps the newest `CONFIG_BACKUP.retention` copies (30 by default), restores the newest readable backup if the current file is missing or corrupt, and archives a server's settings when the bot leaves that server. The archive is restored if the bot rejoins. If a save fails, the panel reports an ephemeral error instead of silently discarding the change. See [Deployment](../../dev/deployment.md) for the runtime data locations.
 
 ## Speedrun configuration
 

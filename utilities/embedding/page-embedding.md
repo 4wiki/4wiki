@@ -125,10 +125,12 @@ For example:
 
 <figure><img src="../../.gitbook/assets/image (1).png" alt="" width="245"><figcaption><p>The Rock.jpg transcluded under<br>Goggofang persona</p></figcaption></figure>
 
-When audios are embedded, it will send the audio as a voice message. Behind the scenes, the audio is being converted into a `.wav` file before sending it on Discord.
+Audio files (`mp3`, `wav`, `ogg` and other audio types) are converted to Opus with FFmpeg and sent as Discord voice messages when **Voice messages** is enabled. If FFmpeg/ffprobe is unavailable or the feature is disabled, the bot posts the usual file card instead.
+
+For message links, the voice message is sent first and the file button follows in a separate message; slash-command replies show the button first, then send the voice message. A voice message cannot carry the file button as a component.
 
 {% hint style="warning" %}
-This feature requires the **Use Voice Messages** permission. To disable this, uncheck this feature in the [Features modal](../../config/commands-and-features.md#background-features).
+The bot needs permission to send voice messages. To disable voice messages, uncheck this feature in the [Features modal](../../config/commands-and-features.md#background-features).
 {% endhint %}
 
 <figure><img src="../../.gitbook/assets/image (2).png" alt="" width="317"><figcaption></figcaption></figure>

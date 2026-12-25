@@ -15,23 +15,32 @@ Copy `config_example.js` to `config.js` to start from the example. Settings are 
 | ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `BOT_NAME`                                                  | Optional display name. The bot's Discord name is used when empty.                                                                                                                  |
 | `WIKIS`                                                     | Supported wikis: name, MediaWiki API endpoint, article URL, message prefix, optional emoji and `default: true`.                                                                    |
-| `WIKI_MAP`                                                  | Discord channel or category IDs mapped to wikis.                                                                                                                               |
-| `COMMANDS`                                                  | Enables or disables slash commands globally.                                                                                                                                       |
-| `FEATURES`                                                  | Defaults for background features such as `inlineText`, `voiceMessages`, `robloxGame`, `visitTracker`, `eventTracker`, `discordEvents`, `deletionWatch`, `talkWatch` and `uploads`. |
+| `WIKI_MAP`                                                  | Discord channel or category IDs mapped to wikis. Without a match, the wiki marked `default: true` is used; if none is marked, the first wiki is used.                         |
+| `COMMANDS`                                                  | Deployment defaults for slash commands: `speedrun`, `contribs`, `wiki`, `game`, `parse`, `user`, `random`, `cosmetic`, `admin` and `upload`.                                 |
+| `FEATURES`                                                  | Defaults for background features: `inlineText`, `voiceMessages`, `robloxGame`, `visitTracker`, `eventTracker`, `discordEvents`, `deletionWatch`, `talkWatch` and `uploads`. |
 | `GAME_SHORTCUTS`                                            | Named shortcuts for `/game` and `[[game:...]]`, mapping a name to a Roblox place ID or game link.                                                                                  |
 | `ADMIN_USER_IDS`                                            | Users allowed to use `/panel` without the **Manage Server** permission.                                                                                                            |
 | `editMe`                                                    | Per-server configuration keyed by server ID; `default` applies everywhere.                                                                                                         |
 | `UPLOAD`                                                    | `/upload` settings: guild, approval expiry, size limits and MediaWiki session reuse.                                                                                               |
 | `COSMETIC`                                                  | `/cosmetic` settings: guild.                                                                                                                                                       |
 | `TRACKER`                                                   | Roblox visit/update tracker: guild, role, channel distribution, frequency and batching.                                                                                            |
-| `EVENT_TRACKER`                                             | Roblox experience-event tracker: visibility, look-ahead, grace period and fetch settings.                                                                                          |
-| `DELETION_CHANNEL_ID`, `DELETION_WIKI`, `DELETION_CATEGORY` | Deletion-candidate watcher.                                                                                                                                                        |
-| `TALK_CHANNEL_ID`, `TALK_WIKI`                              | Talk-page watcher.                                                                                                                                                                 |
+| `EVENT_TRACKER`                                             | Roblox experience-event tracker: enabled state, visibility, look-ahead, grace period, polling and fetch settings.                                                                 |
+| `DELETION_CHANNEL_ID`, `DELETION_CHECK_INTERVAL_MS`, `DELETION_WIKI`, `DELETION_CATEGORY` | Deletion-candidate watcher destination, interval, wiki and category. |
+| `TALK_CHANNEL_ID`, `TALK_CHECK_INTERVAL_MS`, `TALK_WIKI`    | Talk-page watcher destination, interval and wiki.                                                                                                                                |
 | `INLINE_TEXT`                                               | Enables inline wiki syntax in messages.                                                                                                                                            |
 | `EMOJIS`                                                    | Optional feature emojis for speedrun buttons and contribution scores.                                                                                                              |
 | `WEB_SERVER`                                                | Starts the status web server when `true`.                                                                                                                                          |
 | `PAGE_CACHE_MS`                                             | Page cache lifetime, 30 minutes by default.                                                                                                                                        |
 | `NOT_FOUND_DELETE_MS`                                       | How long "not found" messages stay visible, 5 seconds by default.                                                                                                                  |
+| `PORT`                                                      | Status web server port, `3000` by default. Not needed when `WEB_SERVER=false`.                                                                                                     |
+
+`/upload` is registered only in `UPLOAD.guildId`, and `/cosmetic` only in `COSMETIC.guildId`. These guild restrictions still apply when a command is enabled in the global defaults.
+
+## Environment variables
+
+Copy `.env.example` to `.env`. `DISCORD_TOKEN` is required. `PORT` is optional and defaults to `3000` when the status web server is enabled. The MediaWiki credentials `WIKI_BOT_USERNAME` and `WIKI_BOT_PASSWORD` are needed only for `/upload`; per-wiki and upload-server overrides are also supported. Optional `TWITTER_WATCH_*` overrides are listed in `.env.example`.
+
+Do not commit `.env` or live bot credentials.
 
 ## Examples
 
