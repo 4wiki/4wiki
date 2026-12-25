@@ -24,7 +24,7 @@ test("deployment-disabled commands are not registered in private contexts", () =
     assert.equal(privateCommandNames.has("parse"), getServerCommandEnabled(null, "parse"));
 });
 
-test("deployment command stops override saved guild enables but explicit editMe defaults remain effective", () => {
+test("saved guild command enables override global command defaults, and explicit editMe defaults remain effective", () => {
     const guildId = "999999999999999998";
     const previousCommands = config.COMMANDS.random;
     const previousState = structuredClone(getSavedState());
@@ -37,8 +37,8 @@ test("deployment command stops override saved guild enables but explicit editMe 
             [guildId]: { commands: { random: true } }
         });
         config.COMMANDS.random = false;
-        assert.equal(getServerCommandEnabled(guildId, "random"), false);
-        assert.equal(buildGuildCommands(guildId).some(command => command.name === "random"), false);
+        assert.equal(getServerCommandEnabled(guildId, "random"), true);
+        assert.equal(buildGuildCommands(guildId).some(command => command.name === "random"), true);
 
         config.editMe.default.commands.parse = true;
         assert.equal(getServerCommandEnabled(null, "parse"), true);
