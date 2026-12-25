@@ -1,8 +1,10 @@
 const fs = require("fs");
 const path = require("path");
-const { AuditLogEvent, MessageFlags, TextDisplayBuilder } = require("discord.js");
+const { ActionRowBuilder, AuditLogEvent, ButtonBuilder, ButtonStyle, MessageFlags, TextDisplayBuilder } = require("discord.js");
 const { getBotName } = require("./name.js");
 const { newContainer } = require("../functions/container.js");
+
+const CONFIG_TRANSFER_DOCS_URL = "https://4wiki.gitbook.io/wiki/config/panel/config-transfer";
 
 // remember which dm was sent to which user, so the message can be edited
 // instead of sent again.
@@ -74,15 +76,24 @@ function buildIntroPayload(botName, applicationId, adminCommandId, guildId = nul
             `Thanks for using ${botName}! I can embed wiki pages from \`[[Page]]\` or \`{{Template}}\` links and Roblox games from \`[[game:...]]\`, search wikis, show speedrun leaderboards, user profiles and more.`,
             adminCommandId
                 ? `Get started using the bot by setting up </panel:${adminCommandId}> now.`
-                : "Get started using the bot by setting up `/panel` now."
+                : "Get started using the bot by setting up `/panel` now.",
+            `To use another server's config, run \`/config export\` there and import the code here. See [export, import and reset](${CONFIG_TRANSFER_DOCS_URL}) for details.`
         ].join("\n\n"))
+    );
+
+    const docsRow = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+            .setLabel("Documentation")
+            .setEmoji("📰")
+            .setStyle(ButtonStyle.Link)
+            .setURL("https://4wiki.github.io/docs")
     );
 
     const note = new TextDisplayBuilder().setContent(
         `-# Note: You are receiving this message because you authorized [${botName}](<https://discord.com/oauth2/authorize?client_id=${applicationId}>) to your profile or a server you manage.`
     );
 
-    return { components: [container, note], flags: MessageFlags.IsComponentsV2 };
+    return { components: [container, docsRow, note], flags: MessageFlags.IsComponentsV2 };
 }
 
 // sends (or refreshes) the welcome dm to whoever added the bot.
