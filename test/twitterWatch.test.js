@@ -544,6 +544,8 @@ test("guild-watch acknowledgments are reconciled before the global watch resumes
     try {
         const globalDbPath = path.join(tmpDir, "global.db");
         const guildDbPath = path.join(tmpDir, "guild.db");
+        const twitterEpoch = 1288834974657n;
+        const newHandoffTweetId = String((BigInt(Date.now() - 60 * 60 * 1000) - twitterEpoch) << 22n);
         const global = new StateStore(globalDbPath);
         global.tryBegin("handoff-tweet");
         global.mark("handoff-tweet", TweetStatus.PUBLISHED, {
@@ -564,8 +566,8 @@ test("guild-watch acknowledgments are reconciled before the global watch resumes
             resultJson: JSON.stringify({ deliveredChannels: ["channel-a", "channel-b", "channel-c"] }),
             watchedHandle: "doorswiki"
         });
-        guild.tryBegin("new-handoff-tweet");
-        guild.mark("new-handoff-tweet", TweetStatus.PUBLISHED, {
+        guild.tryBegin(newHandoffTweetId);
+        guild.mark(newHandoffTweetId, TweetStatus.PUBLISHED, {
             resultJson: JSON.stringify({ deliveredChannels: ["channel-a"] }),
             watchedHandle: "doorswiki"
         });
@@ -604,12 +606,12 @@ test("guild-watch acknowledgments are reconciled before the global watch resumes
             JSON.parse(reconciled.get("handoff-tweet").result_json).deliveredChannels,
             ["channel-a", "channel-b", "channel-c"]
         );
-        assert.equal(reconciled.get("new-handoff-tweet").status, TweetStatus.FAILED);
+        assert.equal(reconciled.get(newHandoffTweetId).status, TweetStatus.FAILED);
         assert.deepEqual(
-            JSON.parse(reconciled.get("new-handoff-tweet").result_json).deliveredChannels,
+            JSON.parse(reconciled.get(newHandoffTweetId).result_json).deliveredChannels,
             ["channel-a"]
         );
-        assert.equal(reconciled.get("new-handoff-tweet").watched_handle, "doorswiki");
+        assert.equal(reconciled.get(newHandoffTweetId).watched_handle, "doorswiki");
         assert.equal(reconciled.get("guild-only-tweet"), null);
         assert.equal(reconciled.get("retryable-global-tweet").last_error, "temporary destination failure");
         assert.deepEqual(
@@ -656,6 +658,98 @@ test("expired acknowledged tweets keep their delivery record without catch-up re
         assert.equal(row.last_error, "");
         assert.deepEqual(JSON.parse(row.result_json).deliveredChannels, ["channel-a"]);
         global.close();
+    } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+});
+
+test("guild acknowledgments preserve an unfinished global retry past the catch-up cutoff", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "wikiguy-tw-expired-retry-"));
+    try {
+        const globalDbPath = path.join(tmpDir, "global.db");
+        const guildDbPath = path.join(tmpDir, "guild.db");
+        const twitterEpoch = 1288834974657n;
+        const oldTweetId = String((BigInt(Date.now() - 48 * 60 * 60 * 1000) - twitterEpoch) << 22n);
+
+        const global = new StateStore(globalDbPath);
+        global.tryBegin(oldTweetId);
+        global.mark(oldTweetId, TweetStatus.FAILED, {
+            error: "temporary destination failure",
+            watchedHandle: "doorswiki"
+        });
+        global.close();
+
+        const guild = new StateStore(guildDbPath);
+        guild.tryBegin(oldTweetId);
+        guild.mark(oldTweetId, TweetStatus.PUBLISHED, {
+            resultJson: JSON.stringify({ deliveredChannels: ["channel-a"] }),
+            watchedHandle: "doorswiki"
+        });
+        guild.close();
+
+        reconcileAcknowledgedDeliveries({
+            id: "global",
+            dbPath: globalDbPath,
+            watchConfig: {
+                channelIds: ["channel-a", "channel-b"],
+                handles: ["doorswiki"],
+                maxTweetAgeDays: 30,
+                catchUpMaxAgeHours: 24
+            }
+        }, [{ id: "guild-a", dbPath: guildDbPath }]);
+
+        const retried = new StateStore(globalDbPath);
+        const row = retried.get(oldTweetId);
+        assert.equal(row.status, TweetStatus.FAILED);
+        assert.equal(row.last_error, "temporary destination failure");
+        assert.deepEqual(JSON.parse(row.result_json).deliveredChannels, ["channel-a"]);
+        retried.close();
+    } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+});
+
+test("new destinations on a completed delivery use the catch-up cutoff", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "wikiguy-tw-completed-catchup-"));
+    try {
+        const globalDbPath = path.join(tmpDir, "global.db");
+        const guildDbPath = path.join(tmpDir, "guild.db");
+        const twitterEpoch = 1288834974657n;
+        const recentTweetId = String((BigInt(Date.now() - 60 * 60 * 1000) - twitterEpoch) << 22n);
+
+        const global = new StateStore(globalDbPath);
+        global.tryBegin(recentTweetId);
+        global.mark(recentTweetId, TweetStatus.PUBLISHED, {
+            resultJson: JSON.stringify({ deliveredChannels: ["channel-a"] }),
+            watchedHandle: "doorswiki"
+        });
+        global.close();
+
+        const guild = new StateStore(guildDbPath);
+        guild.tryBegin(recentTweetId);
+        guild.mark(recentTweetId, TweetStatus.PUBLISHED, {
+            resultJson: JSON.stringify({ deliveredChannels: ["channel-a"] }),
+            watchedHandle: "doorswiki"
+        });
+        guild.close();
+
+        reconcileAcknowledgedDeliveries({
+            id: "global",
+            dbPath: globalDbPath,
+            watchConfig: {
+                channelIds: ["channel-a", "channel-b"],
+                handles: ["doorswiki"],
+                maxTweetAgeDays: 30,
+                catchUpMaxAgeHours: 24
+            }
+        }, [{ id: "guild-a", dbPath: guildDbPath }]);
+
+        const catchUp = new StateStore(globalDbPath);
+        const row = catchUp.get(recentTweetId);
+        assert.equal(row.status, TweetStatus.FAILED);
+        assert.equal(row.last_error, "catch-up pending for destination(s): channel-b");
+        assert.deepEqual(JSON.parse(row.result_json).deliveredChannels, ["channel-a"]);
+        catchUp.close();
     } finally {
         fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -709,9 +803,11 @@ test("reconciliation reads legacy guild databases without watched-handle metadat
     try {
         const globalDbPath = path.join(tmpDir, "global.db");
         const guildDbPath = path.join(tmpDir, "guild.db");
+        const twitterEpoch = 1288834974657n;
+        const legacyTweetId = String((BigInt(Date.now() - 60 * 60 * 1000) - twitterEpoch) << 22n);
         const global = new StateStore(globalDbPath);
-        global.tryBegin("legacy-handoff-tweet");
-        global.mark("legacy-handoff-tweet", TweetStatus.PUBLISHED, {
+        global.tryBegin(legacyTweetId);
+        global.mark(legacyTweetId, TweetStatus.PUBLISHED, {
             resultJson: JSON.stringify({ deliveredChannels: ["channel-a"] })
         });
         global.close();
@@ -725,7 +821,7 @@ test("reconciliation reads legacy guild databases without watched-handle metadat
                 updated_at TEXT
             );
             INSERT INTO tweets VALUES (
-                'legacy-handoff-tweet',
+                '${legacyTweetId}',
                 'published',
                 '{"deliveredChannels":["channel-a","channel-b"]}',
                 '2026-01-01T00:00:00Z'
@@ -736,12 +832,14 @@ test("reconciliation reads legacy guild databases without watched-handle metadat
         assert.equal(reconcileAcknowledgedDeliveries({
             id: "global",
             dbPath: globalDbPath,
-            watchConfig: { channelIds: ["channel-a", "channel-b"], handles: ["doorswiki"] }
+            watchConfig: { channelIds: ["channel-a", "channel-b", "channel-c"], handles: ["doorswiki"] }
         }, [{ id: "guild-a", dbPath: guildDbPath }]), 1);
 
         const reconciled = new StateStore(globalDbPath);
+        assert.equal(reconciled.get(legacyTweetId).status, TweetStatus.FAILED);
+        assert.equal(reconciled.get(legacyTweetId).last_error, "catch-up pending for destination(s): channel-c");
         assert.deepEqual(
-            JSON.parse(reconciled.get("legacy-handoff-tweet").result_json).deliveredChannels,
+            JSON.parse(reconciled.get(legacyTweetId).result_json).deliveredChannels,
             ["channel-a", "channel-b"]
         );
         reconciled.close();
@@ -750,17 +848,28 @@ test("reconciliation reads legacy guild databases without watched-handle metadat
     }
 });
 
-test("legacy guild acknowledgments without a watched handle are preserved without new deliveries", () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "wikiguy-tw-legacy-null-handle-"));
+test("unknown legacy acknowledgments wait for global timeline eligibility", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "wikiguy-tw-unknown-handoff-"));
     try {
         const globalDbPath = path.join(tmpDir, "global.db");
         const guildDbPath = path.join(tmpDir, "guild.db");
-        const guild = new StateStore(guildDbPath);
-        guild.tryBegin("legacy-null-handle");
-        guild.mark("legacy-null-handle", TweetStatus.PUBLISHED, {
-            resultJson: JSON.stringify({ deliveredChannels: ["channel-a"] })
-        });
-        guild.close();
+        const tweetId = "legacy-unknown-handoff";
+        const guildDb = new DatabaseSync(guildDbPath);
+        guildDb.exec(`
+            CREATE TABLE tweets (
+                tweet_id TEXT PRIMARY KEY,
+                status TEXT NOT NULL,
+                result_json TEXT,
+                updated_at TEXT
+            );
+            INSERT INTO tweets VALUES (
+                '${tweetId}',
+                'published',
+                '{"deliveredChannels":["channel-a"]}',
+                '2026-12-25T00:00:00Z'
+            );
+        `);
+        guildDb.close();
 
         assert.equal(reconcileAcknowledgedDeliveries({
             id: "global",
@@ -768,61 +877,134 @@ test("legacy guild acknowledgments without a watched handle are preserved withou
             watchConfig: { channelIds: ["channel-a", "channel-b"], handles: ["doorswiki"] }
         }, [{ id: "guild-a", dbPath: guildDbPath }]), 1);
 
-        const global = new StateStore(globalDbPath);
-        const row = global.get("legacy-null-handle");
-        assert.equal(row.status, TweetStatus.PUBLISHED);
-        assert.deepEqual(JSON.parse(row.result_json).deliveredChannels, ["channel-a"]);
-        assert.equal(global.retryableFailed(3).length, 0);
-        global.close();
+        const imported = new StateStore(globalDbPath);
+        assert.equal(imported.get(tweetId), null);
+        assert.deepEqual(
+            JSON.parse(imported.getMeta(`twitter-watch:legacy-ack:${tweetId}`)),
+            ["channel-a"]
+        );
+        imported.close();
+
+        const sent = [];
+        const tweet = {
+            tweet_id: tweetId,
+            author_handle: "doorswiki",
+            text: "Timeline-eligible legacy post",
+            url: `https://x.com/doorswiki/status/${tweetId}`,
+            created_at: new Date(),
+            is_retweet: false,
+            is_reply: false,
+            is_quote: false,
+            media: []
+        };
+        await runTwitterWatchRound(null, {
+            watchConfig: {
+                enabled: true,
+                channelIds: ["channel-a", "channel-b"],
+                handles: ["doorswiki"],
+                publishGapSeconds: 0
+            },
+            channels: [
+                { id: "channel-a", async send() { sent.push("channel-a"); } },
+                { id: "channel-b", async send() { sent.push("channel-b"); } }
+            ],
+            chain: {
+                async start() {},
+                async close() {},
+                async fetchTweet() { return null; },
+                async fetchUserTimeline() { return [tweet]; }
+            },
+            dbPath: globalDbPath,
+            skipPublishDelay: true
+        });
+
+        assert.deepEqual(sent, ["channel-b"]);
+        const completed = new StateStore(globalDbPath);
+        assert.equal(completed.get(tweetId).status, TweetStatus.PUBLISHED);
+        assert.deepEqual(
+            JSON.parse(completed.get(tweetId).result_json).deliveredChannels,
+            ["channel-a", "channel-b"]
+        );
+        assert.equal(completed.getMeta(`twitter-watch:legacy-ack:${tweetId}`), null);
+        completed.close();
     } finally {
         fs.rmSync(tmpDir, { recursive: true, force: true });
     }
 });
 
-test("expired guild handoff does not suppress an existing ordinary global retry", () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "wikiguy-tw-overlapping-retry-"));
+test("overlapping watches import acknowledged destinations before retrying", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "wikiguy-tw-overlapping-watches-"));
     try {
         const globalDbPath = path.join(tmpDir, "global.db");
         const guildDbPath = path.join(tmpDir, "guild.db");
         const twitterEpoch = 1288834974657n;
-        const tweetId = String((BigInt(Date.now() - 48 * 60 * 60 * 1000) - twitterEpoch) << 22n);
+        const tweetId = String((BigInt(Date.now() - 60 * 60 * 1000) - twitterEpoch) << 22n);
 
         const global = new StateStore(globalDbPath);
         global.tryBegin(tweetId);
-        global.mark(tweetId, TweetStatus.FAILED, {
-            error: "temporary destination failure",
-            resultJson: JSON.stringify({ deliveredChannels: ["channel-a"] }),
-            watchedHandle: "doorswiki",
-            incAttempt: true
+        global.mark(tweetId, TweetStatus.PUBLISHED, {
+            resultJson: JSON.stringify({ deliveredChannels: ["channel-b"] }),
+            watchedHandle: "doorswiki"
         });
         global.close();
 
-        const guild = new StateStore(guildDbPath);
-        guild.tryBegin(tweetId);
-        guild.mark(tweetId, TweetStatus.PUBLISHED, {
-            resultJson: JSON.stringify({ deliveredChannels: ["channel-a"] }),
-            watchedHandle: "doorswiki"
-        });
-        guild.close();
-
-        assert.equal(reconcileAcknowledgedDeliveries({
-            id: "global",
-            dbPath: globalDbPath,
+        const target = {
+            id: "guild-a",
+            dbPath: guildDbPath,
             watchConfig: {
-                channelIds: ["channel-a", "channel-b"],
+                channelIds: ["channel-b", "channel-c"],
                 handles: ["doorswiki"],
                 maxTweetAgeDays: 30,
                 catchUpMaxAgeHours: 24
             }
-        }, [{ id: "guild-a", dbPath: guildDbPath }]), 0);
+        };
+        assert.equal(
+            reconcileAcknowledgedDeliveries(target, [{ id: "global", dbPath: globalDbPath }]),
+            1
+        );
 
-        const reconciled = new StateStore(globalDbPath);
-        const row = reconciled.get(tweetId);
-        assert.equal(row.status, TweetStatus.FAILED);
-        assert.equal(row.last_error, "temporary destination failure");
-        assert.deepEqual(JSON.parse(row.result_json).deliveredChannels, ["channel-a"]);
-        assert.ok(reconciled.retryableFailed(3).some(retry => retry.tweet_id === tweetId));
-        reconciled.close();
+        const imported = new StateStore(guildDbPath);
+        const importedRow = imported.get(tweetId);
+        assert.equal(importedRow.status, TweetStatus.FAILED);
+        assert.equal(importedRow.last_error, "catch-up pending for destination(s): channel-c");
+        assert.deepEqual(JSON.parse(importedRow.result_json).deliveredChannels, ["channel-b"]);
+        imported.close();
+
+        const sent = [];
+        const tweet = {
+            tweet_id: tweetId,
+            author_handle: "doorswiki",
+            text: "Overlapping watch post",
+            url: `https://x.com/doorswiki/status/${tweetId}`,
+            created_at: new Date(),
+            is_retweet: false,
+            is_reply: false,
+            is_quote: false,
+            media: []
+        };
+        await runTwitterWatchRound(null, {
+            watchConfig: { enabled: true, ...target.watchConfig, publishGapSeconds: 0 },
+            channels: [
+                { id: "channel-b", async send() { sent.push("channel-b"); } },
+                { id: "channel-c", async send() { sent.push("channel-c"); } }
+            ],
+            chain: {
+                async start() {},
+                async close() {},
+                async fetchTweet() { return tweet; },
+                async fetchUserTimeline() { return []; }
+            },
+            dbPath: guildDbPath,
+            skipPublishDelay: true
+        });
+
+        assert.deepEqual(sent, ["channel-c"]);
+        const completed = new StateStore(guildDbPath);
+        assert.deepEqual(
+            JSON.parse(completed.get(tweetId).result_json).deliveredChannels,
+            ["channel-b", "channel-c"]
+        );
+        completed.close();
     } finally {
         fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -1533,6 +1715,21 @@ test("a regex timeout drops one tweet without disabling the pattern for later tw
         assert.equal(later.timedOut, undefined);
         assert.equal(later.matched, true);
         assert.equal(later.index, 0);
+    } finally {
+        await matcher.close();
+    }
+});
+
+test("a regex worker startup fault keeps the blacklist fail-closed on later posts", async () => {
+    const { BoundedRegexMatcher } = require("../integrations/twitter/eyestalk/boundedRegex.js");
+    const matcher = new BoundedRegexMatcher(["["], 20);
+    try {
+        const first = await matcher.test("first");
+        const second = await matcher.test("second");
+        assert.equal(first.matched, true);
+        assert.equal(first.timedOut, true);
+        assert.equal(second.matched, true);
+        assert.equal(second.timedOut, true);
     } finally {
         await matcher.close();
     }

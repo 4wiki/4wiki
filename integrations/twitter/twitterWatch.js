@@ -94,6 +94,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 const DEFAULT_MAX_TWEET_AGE_DAYS = 30;
 const DEFAULT_CATCH_UP_MAX_AGE_HOURS = 24;
+const LEGACY_ACK_META_PREFIX = "twitter-watch:legacy-ack:";
 
 function tweetDate(tweet) {
     const value = tweet?.created_at;
@@ -162,6 +163,26 @@ function readDeliveredChannels(row) {
 
 const CATCH_UP_PENDING_PREFIX = "catch-up pending for destination(s):";
 
+function legacyAcknowledgementKey(tweetId) {
+    return `${LEGACY_ACK_META_PREFIX}${tweetId}`;
+}
+
+function readLegacyAcknowledgements(store, tweetId) {
+    const value = store.getMeta(legacyAcknowledgementKey(tweetId));
+    if (!value) return [];
+    try {
+        const parsed = JSON.parse(value);
+        return Array.isArray(parsed) ? [...new Set(parsed.map(String))] : [];
+    } catch (err) {
+        console.warn(`twitterWatch: could not read legacy acknowledgments for ${tweetId}:`, err.message);
+        return [];
+    }
+}
+
+function clearLegacyAcknowledgements(store, tweetId) {
+    store.db.prepare("DELETE FROM meta WHERE key = ?").run(legacyAcknowledgementKey(tweetId));
+}
+
 function failureErrorForRow(row, channels, deliveryFailures, deliveredChannels, fallbackError) {
     if (!String(row?.last_error || "").startsWith(CATCH_UP_PENDING_PREFIX)) return fallbackError;
     const delivered = new Set(deliveredChannels.map(String));
@@ -221,7 +242,10 @@ async function processTweet({
     }
     store.setWatchedHandle(tid, watchedHandle);
 
-    const previousDelivered = readDeliveredChannels(row);
+    const previousDelivered = [...new Set([
+        ...readDeliveredChannels(row),
+        ...readLegacyAcknowledgements(store, tid)
+    ])];
     try {
         const ctx = { tweet, extras: {} };
         const verdict = await filters.run(ctx);
@@ -233,6 +257,7 @@ async function processTweet({
                 reason: `${verdict.rule}: ${verdict.reason}`,
                 mediaKind: mediaKind(tweet)
             });
+            clearLegacyAcknowledgements(store, tid);
             return { status: TweetStatus.FILTERED, skipped: false, newlyDelivered: 0 };
         }
 
@@ -257,6 +282,7 @@ async function processTweet({
                 resultJson,
                 incAttempt: true
             });
+            clearLegacyAcknowledgements(store, tid);
             return { status: TweetStatus.FAILED, skipped: false, newlyDelivered };
         }
         store.mark(tid, TweetStatus.PUBLISHED, {
@@ -264,6 +290,7 @@ async function processTweet({
             mediaKind: mediaKind(tweet),
             resultJson
         });
+        clearLegacyAcknowledgements(store, tid);
         return { status: TweetStatus.PUBLISHED, skipped: false, newlyDelivered };
     } catch (err) {
         store.mark(tid, TweetStatus.FAILED, {
@@ -272,6 +299,7 @@ async function processTweet({
             ...(previousDelivered.length ? { resultJson: JSON.stringify({ deliveredChannels: previousDelivered }) } : {}),
             incAttempt: true
         });
+        clearLegacyAcknowledgements(store, tid);
         return { status: TweetStatus.FAILED, skipped: false, newlyDelivered: 0 };
     }
 }
@@ -605,7 +633,7 @@ function migrateGlobalStateIfNeeded(target) {
 
 function reconcileAcknowledgedDeliveries(target, sourceTargets) {
     const channelIds = resolveTwitterChannelIds(target?.watchConfig).map(String);
-    if (!target || target.id !== "global" || !target.dbPath || !channelIds.length) return 0;
+    if (!target || !target.dbPath || !channelIds.length) return 0;
 
     const { resolveTargetHandles } = require("./eyestalk/index.js");
     const channelSet = new Set(channelIds);
@@ -638,30 +666,49 @@ function reconcileAcknowledgedDeliveries(target, sourceTargets) {
                         if (!acknowledgements.length) continue;
 
                         const existing = store.get(row.tweet_id);
-                        const handleMatchesGlobal = globalHandles.has(normalizeHandle(row.watched_handle));
-                        if (!existing && row.watched_handle && !handleMatchesGlobal) continue;
+                        const sourceHandle = normalizeHandle(row.watched_handle);
+                        const existingHandle = normalizeHandle(existing?.watched_handle);
+                        if (sourceHandle && !globalHandles.has(sourceHandle)) continue;
+                        if (existingHandle && !globalHandles.has(existingHandle)) continue;
+                        const handleMatchesGlobal = sourceHandle
+                            ? globalHandles.has(sourceHandle)
+                            : Boolean(existing) && (!existingHandle || globalHandles.has(existingHandle));
+                        if (!existing && !sourceHandle) {
+                            const key = legacyAcknowledgementKey(row.tweet_id);
+                            const previous = readLegacyAcknowledgements(store, row.tweet_id);
+                            const imported = [...new Set([...previous, ...acknowledgements])];
+                            if (JSON.stringify(previous) !== JSON.stringify(imported)) {
+                                store.setMeta(key, JSON.stringify(imported));
+                                reconciled += 1;
+                            }
+                            continue;
+                        }
+                        if (!handleMatchesGlobal) continue;
                         if (existing?.status === TweetStatus.FILTERED) continue;
                         const deliveredSet = new Set([
                             ...readDeliveredChannels(existing),
+                            ...readLegacyAcknowledgements(store, row.tweet_id),
                             ...acknowledgements
                         ]);
-                        const missing = handleMatchesGlobal
-                            ? channelIds.filter(channelId => !deliveredSet.has(channelId))
-                            : [];
+                        const missing = channelIds.filter(channelId => !deliveredSet.has(channelId));
                         const createdAt = tweetDateFromId(row.tweet_id);
-                        const expired = createdAt && (
+                        const expired = !createdAt || (
                             (maxAgeDays > 0 && Date.now() - createdAt.getTime() > maxAgeDays * DAY_MS) ||
                             !(catchUpHours > 0) ||
                             createdAt.getTime() < Date.now() - catchUpHours * HOUR_MS
                         );
-                        const handoffPending = !existing ||
-                            String(existing.last_error || "").startsWith("catch-up pending for destination(s):");
-                        const shouldRetry = missing.length > 0 && !(expired && handoffPending);
-                        const status = shouldRetry ? TweetStatus.FAILED : TweetStatus.PUBLISHED;
+                        const existingError = String(existing?.last_error || "");
+                        const ordinaryRetry = existing &&
+                            [TweetStatus.PENDING, TweetStatus.FAILED].includes(existing.status) &&
+                            !existingError.startsWith(CATCH_UP_PENDING_PREFIX);
+                        const shouldRetry = missing.length > 0 && (ordinaryRetry || !expired);
+                        const status = shouldRetry
+                            ? ordinaryRetry ? existing.status : TweetStatus.FAILED
+                            : TweetStatus.PUBLISHED;
                         const lastError = shouldRetry
-                            ? existing
-                                ? existing.last_error || ""
-                                : `catch-up pending for destination(s): ${missing.join(", ")}`
+                            ? ordinaryRetry
+                                ? existingError
+                                : `${CATCH_UP_PENDING_PREFIX} ${missing.join(", ")}`
                             : "";
                         const resultJson = JSON.stringify({ deliveredChannels: [...deliveredSet] });
                         if (existing &&
@@ -675,6 +722,7 @@ function reconcileAcknowledgedDeliveries(target, sourceTargets) {
                             resultJson,
                             ...(existing ? {} : { watchedHandle: row.watched_handle })
                         });
+                        clearLegacyAcknowledgements(store, row.tweet_id);
                         reconciled += 1;
                     }
                 } catch (err) {
@@ -853,13 +901,11 @@ function startTwitterWatch(client) {
                 if (now < deadline) continue;
                 targetNextPollAt.set(target.id, now + interval);
                 try {
-                    if (target.id === "global") {
-                        reconcileAcknowledgedDeliveries(
-                            target,
-                            getGuildWatchStateTargets()
-                        );
-                    }
                     migrateGlobalStateIfNeeded(target);
+                    reconcileAcknowledgedDeliveries(target, [
+                        { id: "global", dbPath: DEFAULT_DB_PATH },
+                        ...getGuildWatchStateTargets()
+                    ]);
                     const { chain, started } = await getRetainedChain(target);
                     await runTwitterWatchRound(activeWatchClient, {
                         watchConfig: target.watchConfig,
