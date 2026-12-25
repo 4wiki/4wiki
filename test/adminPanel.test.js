@@ -1,12 +1,16 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 
+const config = require("../config.js");
+const ADMIN_PANEL_NOTICE = "Admin panel test notice.";
+const configuredNotice = config.ADMIN_PANEL_NOTICE;
+config.ADMIN_PANEL_NOTICE = ADMIN_PANEL_NOTICE;
 const { buildModal, handleAdminInteraction, resolveDeletionChannelSelection } = require("../bot/adminPanel.js");
+config.ADMIN_PANEL_NOTICE = configuredNotice;
 const { normalizeCategoryTitle } = require("../functions/serverConfig.js");
 const { exportConfig, importConfig } = require("../functions/configTransfer.js");
 const { ChannelType, MessageFlags } = require("discord.js");
 const { getRuntimeTrackerChannelIds, getNewTrackerChannelIds } = require("../bot/panel/shared.js");
-const { ADMIN_PANEL_NOTICE, ADMIN_USER_IDS } = require("../config.js");
 
 // an unknown server: only the config.js defaults apply.
 const GUILD = { id: "000000000000000000" };
@@ -21,10 +25,10 @@ test("/panel puts the configured notice after the panel in one ephemeral respons
     const interaction = {
         commandName: "panel",
         guild: { id: GUILD.id, name: "Test server" },
-        user: { id: ADMIN_USER_IDS[0] },
+        user: { id: "test-admin" },
         inGuild: () => true,
         isChatInputCommand: () => true,
-        memberPermissions: { has: () => false },
+        memberPermissions: { has: () => true },
         async reply(payload) {
             replies.push(payload);
             return "panel reply";

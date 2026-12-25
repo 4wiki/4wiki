@@ -4,6 +4,7 @@ const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 const { DatabaseSync } = require("node:sqlite");
+const config = require("../config.js");
 
 const {
     resolveWatchConfig,
@@ -22,6 +23,44 @@ test("the temporary global disable switch blocks saved server targets", () => {
     assert.equal(getActiveWatchTargets().length, 0);
     const timer = startTwitterWatch({});
     assert.equal(timer, null);
+});
+
+test("global watch coverage resolves singular handles and prefers explicit plural handles", () => {
+    const guildId = "999999999999999991";
+    const originalGlobalConfig = structuredClone(config.TWITTER_WATCH);
+    const originalGuildConfig = config.editMe[guildId];
+    try {
+        config.TWITTER_WATCH.enabled = true;
+        config.TWITTER_WATCH.temporarilyDisabled = false;
+        config.TWITTER_WATCH.channelId = "shared-channel";
+        config.TWITTER_WATCH.handles = [];
+        config.TWITTER_WATCH.handle = "doorswiki";
+        config.editMe[guildId] = {
+            features: { twitterWatch: true },
+            twitterWatch: {
+                channelIds: ["shared-channel"],
+                handles: [],
+                handle: "anotherwiki"
+            }
+        };
+
+        let targets = getActiveWatchTargets({});
+        assert.deepEqual(targets.map(target => target.id), [guildId, "global"]);
+        assert.equal(targets[0].migrateFromGlobal, undefined);
+
+        config.TWITTER_WATCH.handles = ["doorswiki"];
+        config.TWITTER_WATCH.handle = "ignored-global-fallback";
+        config.editMe[guildId].twitterWatch.handles = ["doorswiki"];
+        config.editMe[guildId].twitterWatch.handle = "ignored-guild-fallback";
+        targets = getActiveWatchTargets({});
+        assert.deepEqual(targets.map(target => target.id), [guildId]);
+        assert.equal(targets[0].migrateFromGlobal, true);
+    } finally {
+        for (const key of Object.keys(config.TWITTER_WATCH)) delete config.TWITTER_WATCH[key];
+        Object.assign(config.TWITTER_WATCH, originalGlobalConfig);
+        if (originalGuildConfig === undefined) delete config.editMe[guildId];
+        else config.editMe[guildId] = originalGuildConfig;
+    }
 });
 
 test("migration reopens recent published tweets only for unacknowledged channels", () => {
@@ -705,6 +744,84 @@ test("reconciliation reads legacy guild databases without watched-handle metadat
             JSON.parse(reconciled.get("legacy-handoff-tweet").result_json).deliveredChannels,
             ["channel-a", "channel-b"]
         );
+        reconciled.close();
+    } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+});
+
+test("legacy guild acknowledgments without a watched handle are preserved without new deliveries", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "wikiguy-tw-legacy-null-handle-"));
+    try {
+        const globalDbPath = path.join(tmpDir, "global.db");
+        const guildDbPath = path.join(tmpDir, "guild.db");
+        const guild = new StateStore(guildDbPath);
+        guild.tryBegin("legacy-null-handle");
+        guild.mark("legacy-null-handle", TweetStatus.PUBLISHED, {
+            resultJson: JSON.stringify({ deliveredChannels: ["channel-a"] })
+        });
+        guild.close();
+
+        assert.equal(reconcileAcknowledgedDeliveries({
+            id: "global",
+            dbPath: globalDbPath,
+            watchConfig: { channelIds: ["channel-a", "channel-b"], handles: ["doorswiki"] }
+        }, [{ id: "guild-a", dbPath: guildDbPath }]), 1);
+
+        const global = new StateStore(globalDbPath);
+        const row = global.get("legacy-null-handle");
+        assert.equal(row.status, TweetStatus.PUBLISHED);
+        assert.deepEqual(JSON.parse(row.result_json).deliveredChannels, ["channel-a"]);
+        assert.equal(global.retryableFailed(3).length, 0);
+        global.close();
+    } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+});
+
+test("expired guild handoff does not suppress an existing ordinary global retry", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "wikiguy-tw-overlapping-retry-"));
+    try {
+        const globalDbPath = path.join(tmpDir, "global.db");
+        const guildDbPath = path.join(tmpDir, "guild.db");
+        const twitterEpoch = 1288834974657n;
+        const tweetId = String((BigInt(Date.now() - 48 * 60 * 60 * 1000) - twitterEpoch) << 22n);
+
+        const global = new StateStore(globalDbPath);
+        global.tryBegin(tweetId);
+        global.mark(tweetId, TweetStatus.FAILED, {
+            error: "temporary destination failure",
+            resultJson: JSON.stringify({ deliveredChannels: ["channel-a"] }),
+            watchedHandle: "doorswiki",
+            incAttempt: true
+        });
+        global.close();
+
+        const guild = new StateStore(guildDbPath);
+        guild.tryBegin(tweetId);
+        guild.mark(tweetId, TweetStatus.PUBLISHED, {
+            resultJson: JSON.stringify({ deliveredChannels: ["channel-a"] }),
+            watchedHandle: "doorswiki"
+        });
+        guild.close();
+
+        assert.equal(reconcileAcknowledgedDeliveries({
+            id: "global",
+            dbPath: globalDbPath,
+            watchConfig: {
+                channelIds: ["channel-a", "channel-b"],
+                handles: ["doorswiki"],
+                maxTweetAgeDays: 30,
+                catchUpMaxAgeHours: 24
+            }
+        }, [{ id: "guild-a", dbPath: guildDbPath }]), 0);
+
+        const reconciled = new StateStore(globalDbPath);
+        const row = reconciled.get(tweetId);
+        assert.equal(row.status, TweetStatus.FAILED);
+        assert.equal(row.last_error, "temporary destination failure");
+        assert.deepEqual(JSON.parse(row.result_json).deliveredChannels, ["channel-a"]);
+        assert.ok(reconciled.retryableFailed(3).some(retry => retry.tweet_id === tweetId));
         reconciled.close();
     } finally {
         fs.rmSync(tmpDir, { recursive: true, force: true });
