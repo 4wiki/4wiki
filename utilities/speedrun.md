@@ -1,22 +1,65 @@
+---
+tags:
+  - tag: roblox
+    primary: true
+  - experimental
+---
+
 # Speedrun
 
-The `/speedrun` command shows leaderboards for the server's enabled speedrun games. Each request returns the top 10 runs for the chosen game, category or level, with the run times and the players, plus a **View list** button that opens the full leaderboard on speedrun.com. Each run links to its speedrun.com page.
+The `/speedrun` command shows leaderboards for specific Roblox games. It was made with the intention for the speedrunning community for these games:
 
-`/speedrun` has one subcommand per game: `/speedrun sb64` (SUPER BLOX 64), `/speedrun sr` (Superstar Racers), `/speedrun abj` (A Block's Journey), `/speedrun utg` (untitled tag game), `/speedrun ufg` (untitled farming game). A game that is disabled for the server has no subcommand.
+* untitled tag game
+* untitled farming game
+* SUPER BLOX 64!
+* Superstar Racers
+* A Block's Journey
+
+Each request returns the top 10 runs for the chosen game, category or level, with the run times and the players, plus a **View list** button that opens the full leaderboard on speedrun.com. Each run links to its speedrun.com page.
+
+`/speedrun` has one subcommand per game:&#x20;
+
+* `/speedrun sb64` (SUPER BLOX 64),&#x20;
+* `/speedrun sr` (Superstar Racers),&#x20;
+* `/speedrun abj` (A Block's Journey),&#x20;
+* `/speedrun utg` (untitled tag game),&#x20;
+* `/speedrun ufg` (untitled farming game).&#x20;
+
+A game that is disabled for the server has no subcommand.
 
 ## Using the command
 
-`/speedrun sb64 category:<category>` shows the SUPER BLOX 64 leaderboard for the category. Add `character` to filter by Bloxxer or Bloxera, `glitches` to show or hide glitches.
+Every subcommand accepts `ephemeral` to keep the reply private.
 
-`/speedrun sr filter:<filter> version:<version>` shows the Superstar Racers leaderboard. `filter` picks Full game, Full game with lobby or Individual map; `version` picks Pre-Recode (V10), Legacy Recode (V12) or Recode (V13). `level` is only available with the Individual map filter. `events` filters by Raised Speed Cap, Low Gravity or Raised Speed Cap + Low Gravity.
+### SUPER BLOX 64
+
+`/speedrun sb64 category:<category>` shows the SUPER BLOX 64 leaderboard for the category.&#x20;
+
+* Add `character` to filter by Bloxxer or Bloxera.
+* Add `glitches` to show or hide glitches.
+
+### Superstar Racers
+
+`/speedrun sr filter:<filter> version:<version>` shows the Superstar Racers leaderboard.&#x20;
+
+* `filter` picks Full game, Full game with lobby or Individual map
+* `version` picks Pre-Recode (V10), Legacy Recode (V12) or Recode (V13).&#x20;
+* `level` is only available with the Individual map filter.&#x20;
+* `events` filters by Raised Speed Cap, Low Gravity or Raised Speed Cap + Low Gravity.
+
+### A Block's Journey
 
 `/speedrun abj category:<category>` shows the A Block's Journey leaderboard for the category (All Orbs, Maxwell's, Ink Forest or Gearshock Beach).
 
-`/speedrun utg category:<category>` shows the untitled tag game leaderboard for the category (First to the Token or Nothing Left Behind Part 1). Add `subcategory` for Runthrough, Intended Route or No Limits.
+### Untitled Tag Game
+
+`/speedrun utg category:<category>` shows the untitled tag game leaderboard for the category (First to the Token or Nothing Left Behind Part 1).
+
+* Add `subcategory` for Runthrough, Intended Route or No Limits.
+
+### Untitled Farming Game
 
 `/speedrun ufg category:<category>` shows the untitled farming game leaderboard (Beat untitled farming% or Any%).
-
-Every subcommand accepts `ephemeral` to keep the reply private.
 
 ## Configuration
 
