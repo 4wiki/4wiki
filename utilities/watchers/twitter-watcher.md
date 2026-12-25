@@ -24,4 +24,12 @@ An invalid regular expression is rejected before saving. Deployment defaults can
 
 ## Relayed messages
 
-Original posts are announced as **New tweet from @handle**, retweets as **New retweet from @retweeter of @originaltweeter's tweet**, and quote tweets as **New quote tweet from @quoter on @originaltweeter's tweet**. That makes it clear who shared or quoted a post and who wrote it. The linked word opens the post's embed.
+There are different types of relayed messages:
+
+| Type            | Relayed message                                          |
+| --------------- | -------------------------------------------------------- |
+| Original tweets | New tweet from @handle                                   |
+| Retweets        | New retweet from @retweeter of @originaltweeter's tweet  |
+| Quote tweets    | New quote tweet from @quoter on @originaltweeter's tweet |
+
+This makes it clear who shared or quoted a post and who wrote it. The linked word opens the post's embed.

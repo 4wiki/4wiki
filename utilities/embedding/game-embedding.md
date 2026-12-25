@@ -4,11 +4,13 @@ tags:
     primary: true
 ---
 
-# Roblox game embedding
+# Game embedding
 
-`/game <name>` and `[[game:name]]` show a Roblox game card with the game's icon, details and a link. A name is resolved through the shortcut list first, then searched on Roblox and the first result is shown.
+`/game <name>` and `[[game:name]]` show a Roblox game card with the game's icon, details and a link. A name is resolved through the shortcut list first, then searched on Roblox via the Omni Search API and the first result is shown.
 
 To find it in the admin panel, open **More features bundled here... → Game shortcuts** (shown while **Roblox games** is enabled).
+
+To use this feature, use the slash command `/game game:<name>` in Discord, or `[[game:name]]` in a message. The name is matched against the shortcut list first, then against Roblox search.
 
 ## Game shortcuts
 
@@ -51,7 +53,3 @@ A server's saved list replaces the whole default list, and an empty field restor
 ## Enabling the feature
 
 Enable **Roblox games** in `/panel` → **Customise features**, or set `FEATURES.robloxGame = true` in `config.js`. This editor only appears while it is on.
-
-## Using the command
-
-Use `/game <name>` in Discord, or `[[game:name]]` in a message. The name is matched against the shortcut list first, then against Roblox search.

@@ -2,7 +2,7 @@
 
 4wiki reads wiki markup in messages and answers with a page embed: the page extract, a link and the wiki's identity.
 
-To find it in the admin panel, open **Wiki configuration** - the wikis available for embedding are managed there (see [Wiki selection](../../../config/wiki-selection.md)).
+To find it in the admin panel, open **Wiki configuration** - the wikis available for embedding are managed there (see [Wiki selection](../../config/wiki-selection.md)).
 
 ## What embeds
 
@@ -153,7 +153,7 @@ For the bot to output a random page excluding subpages, set the `rootpage` param
 [[Special:Randomrootpage]]
 ```
 
-<figure><img src="../../.gitbook/assets/image (6).png" alt="" width="563"><figcaption><p>Random page being selected under the Stella Guardia persona</p></figcaption></figure>
+<figure><img src="../../.gitbook/assets/image (5).png" alt="" width="563"><figcaption><p>Random page being selected under the Stella Guardia persona</p></figcaption></figure>
 
 ### Random redirect
 
@@ -190,11 +190,11 @@ For the bot to output a random page under a category, select a category in the `
 
 ## Requirements
 
-Inline wiki syntax must be enabled for the server. Server administrators can manage this feature through the **Customise features** section of `/panel`.&#x20;
+Inline wiki syntax must be enabled for the server. Server administrators can manage this feature through the **Customise features** section of `/panel`.
 
 If inline text parsing is disabled, the bot won't process page-embedding syntax in regular messages.
 
-### Related
+## Related
 
 {% content-ref url="user-embedding.md" %}
 [user-embedding.md](user-embedding.md)
