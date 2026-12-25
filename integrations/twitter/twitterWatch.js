@@ -5,7 +5,7 @@
 const fs = require("fs");
 const path = require("path");
 const { DatabaseSync } = require("node:sqlite");
-const { TweetStatus } = require("./eyestalk/store.js");
+const { StateStore, TweetStatus } = require("./eyestalk/store.js");
 const config = require("../../config.js");
 const { sleep } = require("../../functions/utils/index.js");
 const { MONITOR_DIR } = require("../../functions/utils/state.js");
@@ -151,12 +151,16 @@ function readDeliveredChannels(row) {
 async function publishTweetToChannels(channels, tweet, buildTweetMessage, alreadyDelivered = [], unresolvedFailures = []) {
     const deliveredSet = new Set(alreadyDelivered.map(String));
     const payload = buildTweetMessage(tweet);
-    const failures = [...unresolvedFailures];
+    const failures = unresolvedFailures
+        .filter(({ channelId }) => !deliveredSet.has(String(channelId)))
+        .map(({ channelId, message }) => `${channelId}: ${message}`);
+    let newlyDelivered = 0;
     for (const channel of channels) {
         const id = String(channel.id || "");
         if (id && deliveredSet.has(id)) continue;
         try {
             await channel.send(payload);
+            newlyDelivered += 1;
             if (id) deliveredSet.add(id);
         } catch (err) {
             // one bad channel must not stop the others from receiving the post.
@@ -165,7 +169,8 @@ async function publishTweetToChannels(channels, tweet, buildTweetMessage, alread
     }
     return {
         deliveredChannels: [...deliveredSet],
-        failures
+        failures,
+        newlyDelivered
     };
 }
 
@@ -192,17 +197,17 @@ async function processTweet({
         const ctx = { tweet, extras: {} };
         const verdict = await filters.run(ctx);
         if (verdict.kind === VerdictKind.DEFER) {
-            return { status: TweetStatus.PENDING, skipped: false };
+            return { status: TweetStatus.PENDING, skipped: false, newlyDelivered: 0 };
         }
         if (verdict.kind === VerdictKind.DROP) {
             store.mark(tid, TweetStatus.FILTERED, {
                 reason: `${verdict.rule}: ${verdict.reason}`,
                 mediaKind: mediaKind(tweet)
             });
-            return { status: TweetStatus.FILTERED, skipped: false };
+            return { status: TweetStatus.FILTERED, skipped: false, newlyDelivered: 0 };
         }
 
-        const { deliveredChannels, failures } = await publishTweetToChannels(
+        const { deliveredChannels, failures, newlyDelivered } = await publishTweetToChannels(
             channels,
             tweet,
             buildTweetMessage,
@@ -217,14 +222,14 @@ async function processTweet({
                 resultJson,
                 incAttempt: true
             });
-            return { status: TweetStatus.FAILED, skipped: false };
+            return { status: TweetStatus.FAILED, skipped: false, newlyDelivered };
         }
         store.mark(tid, TweetStatus.PUBLISHED, {
             reason: "discord.js",
             mediaKind: mediaKind(tweet),
             resultJson
         });
-        return { status: TweetStatus.PUBLISHED, skipped: false };
+        return { status: TweetStatus.PUBLISHED, skipped: false, newlyDelivered };
     } catch (err) {
         store.mark(tid, TweetStatus.FAILED, {
             error: err.message,
@@ -232,7 +237,7 @@ async function processTweet({
             ...(previousDelivered.length ? { resultJson: JSON.stringify({ deliveredChannels: previousDelivered }) } : {}),
             incAttempt: true
         });
-        return { status: TweetStatus.FAILED, skipped: false };
+        return { status: TweetStatus.FAILED, skipped: false, newlyDelivered: 0 };
     }
 }
 
@@ -276,22 +281,25 @@ async function runTwitterWatchRound(client, options = {}) {
             try {
                 const channel = await client.channels.fetch(channelId);
                 if (!channel || typeof channel.send !== "function") {
-                    const failure = `${channelId}: unavailable or cannot send messages`;
+                    const message = "unavailable or cannot send messages";
+                    const failure = `${channelId}: ${message}`;
                     console.warn(`twitterWatch: channel ${failure}`);
-                    deliveryFailures.push(failure);
+                    deliveryFailures.push({ channelId, message });
                     continue;
                 }
                 if (ownerGuildId && String(channel.guildId || "") !== ownerGuildId) {
-                    const failure = `${channelId}: belongs to another server`;
+                    const message = "belongs to another server";
+                    const failure = `${channelId}: ${message}`;
                     console.warn(`twitterWatch: channel ${failure}, skipping`);
-                    deliveryFailures.push(failure);
+                    deliveryFailures.push({ channelId, message });
                     continue;
                 }
                 channels.push(channel);
             } catch (err) {
-                const failure = `${channelId}: ${err.message}`;
+                const message = err.message;
+                const failure = `${channelId}: ${message}`;
                 console.warn(`twitterWatch: could not fetch channel ${failure}`);
-                deliveryFailures.push(failure);
+                deliveryFailures.push({ channelId, message });
             }
         }
         if (!channels.length) {
@@ -308,6 +316,14 @@ async function runTwitterWatchRound(client, options = {}) {
     const catchUpHours = watchConfig.catchUpMaxAgeHours ?? DEFAULT_CATCH_UP_MAX_AGE_HOURS;
 
     const stats = { fetched: 0, published: 0, filtered: 0, failed: 0, deferred: 0 };
+    let publicationCount = 0;
+    const accountDelivery = async outcome => {
+        if (!(outcome.newlyDelivered > 0)) return;
+        publicationCount += 1;
+        if (cfg.discord.publish_gap_seconds > 0 && !options.skipPublishDelay) {
+            await sleep(cfg.discord.publish_gap_seconds * 1000);
+        }
+    };
 
     try {
         if (!options.chainStarted) {
@@ -320,7 +336,7 @@ async function runTwitterWatchRound(client, options = {}) {
             ...store.retryableFailed(cfg.poll.max_attempts)
         ];
         for (const row of resumeRows) {
-            if (stats.published >= maxPerRound) break;
+            if (publicationCount >= maxPerRound) break;
             let tweet;
             try {
                 tweet = await fetchChain.fetchTweet(row.tweet_id);
@@ -333,6 +349,15 @@ async function runTwitterWatchRound(client, options = {}) {
                 store.mark(row.tweet_id, TweetStatus.FILTERED, { reason: "older than maxTweetAgeDays" });
                 continue;
             }
+            if (String(row.last_error || "").startsWith("catch-up pending for destination(s):")) {
+                const catchUpCutoff = catchUpHours > 0
+                    ? Date.now() - catchUpHours * HOUR_MS
+                    : Date.now();
+                if (!isWithinCatchUp(tweet, catchUpCutoff)) {
+                    store.mark(row.tweet_id, TweetStatus.FILTERED, { reason: "outside catch-up window" });
+                    continue;
+                }
+            }
             const outcome = await processTweet({
                 tweet,
                 store,
@@ -341,12 +366,11 @@ async function runTwitterWatchRound(client, options = {}) {
                 deliveryFailures,
                 eyestalk
             });
-            if (!outcome.skipped && outcome.status === TweetStatus.PUBLISHED) {
+            if (outcome.skipped) continue;
+            if (outcome.status === TweetStatus.PUBLISHED) {
                 stats.published += 1;
-                if (cfg.discord.publish_gap_seconds > 0 && !options.skipPublishDelay) {
-                    await sleep(cfg.discord.publish_gap_seconds * 1000);
-                }
             }
+            await accountDelivery(outcome);
         }
 
         let stopRound = false;
@@ -359,7 +383,7 @@ async function runTwitterWatchRound(client, options = {}) {
             handleRotationOffsets.set(rotationKey, (startOffset + 1) % handles.length);
         }
         for (const account of orderedHandles) {
-            if (stopRound || stats.published >= maxPerRound) break;
+            if (stopRound || publicationCount >= maxPerRound) break;
 
             const wmKey = watermarkKeyFor(account);
             const sinceId = readWatermark(store, account, handles.length, watermarkKeyFor, WATERMARK_KEY);
@@ -421,9 +445,6 @@ async function runTwitterWatchRound(client, options = {}) {
                 if (outcome.skipped) continue;
                 if (outcome.status === TweetStatus.PUBLISHED) {
                     stats.published += 1;
-                    if (cfg.discord.publish_gap_seconds > 0 && !options.skipPublishDelay) {
-                        await sleep(cfg.discord.publish_gap_seconds * 1000);
-                    }
                 } else if (outcome.status === TweetStatus.FILTERED) {
                     stats.filtered += 1;
                 } else if (outcome.status === TweetStatus.PENDING) {
@@ -431,7 +452,8 @@ async function runTwitterWatchRound(client, options = {}) {
                 } else {
                     stats.failed += 1;
                 }
-                if (stats.published >= maxPerRound) {
+                await accountDelivery(outcome);
+                if (publicationCount >= maxPerRound) {
                     stopRound = true;
                     break;
                 }
@@ -463,6 +485,7 @@ function reopenRecentPublishedForNewChannels(target) {
     const cutoff = Date.now() - catchUpHours * HOUR_MS;
     const database = new DatabaseSync(target.dbPath);
     try {
+        database.exec("BEGIN IMMEDIATE");
         const rows = database.prepare("SELECT tweet_id, created_at, result_json FROM tweets WHERE status = ?")
             .all(TweetStatus.PUBLISHED);
         const update = database.prepare("UPDATE tweets SET status = ?, attempt_count = 0, last_error = ?, result_json = ?, updated_at = ? WHERE tweet_id = ?");
@@ -482,6 +505,10 @@ function reopenRecentPublishedForNewChannels(target) {
                 row.tweet_id
             );
         }
+        database.exec("COMMIT");
+    } catch (err) {
+        try { database.exec("ROLLBACK"); } catch {}
+        throw err;
     } finally {
         database.close();
     }
@@ -489,7 +516,13 @@ function reopenRecentPublishedForNewChannels(target) {
 
 function migrateGlobalStateIfNeeded(target) {
     if (!target || target.id === "global" || !target.dbPath || !target.migrateFromGlobal) return;
-    if (fs.existsSync(target.dbPath) || !fs.existsSync(DEFAULT_DB_PATH)) return;
+    if (fs.existsSync(target.dbPath)) {
+        // Also repairs an installed snapshot if a prior process stopped before
+        // reopening its recent rows for the added destinations.
+        reopenRecentPublishedForNewChannels(target);
+        return;
+    }
+    if (!fs.existsSync(DEFAULT_DB_PATH)) return;
     const tmpPath = `${target.dbPath}.migrate.tmp`;
     let sourceDb = null;
     try {
@@ -503,8 +536,8 @@ function migrateGlobalStateIfNeeded(target) {
         sourceDb.close();
         sourceDb = null;
         if (!fs.existsSync(target.dbPath)) {
+            reopenRecentPublishedForNewChannels({ ...target, dbPath: tmpPath });
             fs.renameSync(tmpPath, target.dbPath);
-            reopenRecentPublishedForNewChannels(target);
             console.log(`twitterWatch: migrated global state history into guild target ${target.id}.`);
         } else {
             fs.rmSync(tmpPath, { force: true });
@@ -513,7 +546,81 @@ function migrateGlobalStateIfNeeded(target) {
         try { sourceDb?.close(); } catch {}
         try { fs.rmSync(tmpPath, { force: true }); } catch {}
         console.warn(`twitterWatch: could not migrate global state for guild ${target.id}:`, err.message);
+        throw err;
     }
+}
+
+function reconcileAcknowledgedDeliveries(target, sourceTargets) {
+    const channelIds = resolveTwitterChannelIds(target?.watchConfig).map(String);
+    if (!target || target.id !== "global" || !target.dbPath || !channelIds.length) return 0;
+
+    const channelSet = new Set(channelIds);
+    const store = new StateStore(target.dbPath);
+    let reconciled = 0;
+    try {
+        store.db.exec("BEGIN IMMEDIATE");
+        try {
+            for (const source of sourceTargets || []) {
+                if (!source?.dbPath || path.resolve(source.dbPath) === path.resolve(target.dbPath) ||
+                    !fs.existsSync(source.dbPath)) continue;
+                const metaKey = `twitter-watch:handoff:${source.id}:${[...channelIds].sort().join(",")}`;
+                const lastSync = store.getMeta(metaKey);
+                const sourceDb = new DatabaseSync(source.dbPath, { readOnly: true });
+                try {
+                    const rows = lastSync
+                        ? sourceDb.prepare("SELECT tweet_id, result_json FROM tweets WHERE result_json IS NOT NULL AND updated_at >= ?").all(lastSync)
+                        : sourceDb.prepare("SELECT tweet_id, result_json FROM tweets WHERE result_json IS NOT NULL").all();
+                    for (const row of rows) {
+                        const acknowledgements = readDeliveredChannels(row)
+                            .filter(channelId => channelSet.has(channelId));
+                        if (!acknowledgements.length) continue;
+
+                        const existing = store.get(row.tweet_id);
+                        if (existing?.status === TweetStatus.FILTERED) continue;
+                        const deliveredSet = new Set([
+                            ...readDeliveredChannels(existing),
+                            ...acknowledgements
+                        ]);
+                        const missing = channelIds.filter(channelId => !deliveredSet.has(channelId));
+                        const status = missing.length ? TweetStatus.FAILED : TweetStatus.PUBLISHED;
+                        const lastError = missing.length
+                            ? `catch-up pending for destination(s): ${missing.join(", ")}`
+                            : "";
+                        const resultJson = JSON.stringify({ deliveredChannels: [...deliveredSet] });
+                        if (existing &&
+                            existing.status === status &&
+                            JSON.stringify(readDeliveredChannels(existing)) === JSON.stringify([...deliveredSet]) &&
+                            (existing.last_error || "") === lastError) continue;
+
+                        if (!existing) store.tryBegin(row.tweet_id);
+                        store.mark(row.tweet_id, status, { error: lastError, resultJson });
+                        reconciled += 1;
+                    }
+                } finally {
+                    sourceDb.close();
+                }
+                store.setMeta(metaKey, new Date().toISOString().slice(0, 19) + "Z");
+            }
+            store.db.exec("COMMIT");
+        } catch (err) {
+            try { store.db.exec("ROLLBACK"); } catch {}
+            throw err;
+        }
+    } finally {
+        store.close();
+    }
+    return reconciled;
+}
+
+function getGuildWatchStateTargets() {
+    const root = path.join(MONITOR_DIR, "eyestalk");
+    if (!fs.existsSync(root)) return [];
+    return fs.readdirSync(root, { withFileTypes: true })
+        .filter(entry => entry.isDirectory() && /^\d{17,20}$/.test(entry.name))
+        .map(entry => ({
+            id: entry.name,
+            dbPath: path.join(root, entry.name, "state.db")
+        }));
 }
 
 function getActiveWatchTargets(env = process.env, client = null) {
@@ -660,6 +767,12 @@ function startTwitterWatch(client) {
                 if (now < deadline) continue;
                 targetNextPollAt.set(target.id, now + interval);
                 try {
+                    if (target.id === "global") {
+                        reconcileAcknowledgedDeliveries(
+                            target,
+                            getGuildWatchStateTargets()
+                        );
+                    }
                     migrateGlobalStateIfNeeded(target);
                     const { chain, started } = await getRetainedChain(target);
                     await runTwitterWatchRound(activeWatchClient, {
@@ -746,6 +859,8 @@ module.exports = {
     resolveWatchConfig,
     getActiveWatchTargets,
     reopenRecentPublishedForNewChannels,
+    migrateGlobalStateIfNeeded,
+    reconcileAcknowledgedDeliveries,
     runTwitterWatchRound,
     startTwitterWatch,
     ensureTwitterWatchStarted

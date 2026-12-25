@@ -466,14 +466,14 @@ function toUrlOptions(options) {
     });
 }
 
-// dm/private-channel copies of the commands. server-only commands stay out.
-// they're not filtered by the global COMMANDS defaults: there's no server
-// configuration to decide for a dm, and every command stays available.
+// dm/private-channel copies of the commands. server-only commands stay out,
+// and deployment-disabled commands must not remain available in private contexts.
 function buildDmCommands() {
     const list = [];
 
     for (const base of commands) {
         if (base.name === 'panel') continue;
+        if (!getServerCommandEnabled(null, base.name)) continue;
         if (base.name === 'game' && !getServerFeature(null, 'robloxGame')) continue;
         if (base.name === 'contribs' && !getServerFeature(null, 'contributionScores')) continue;
         const command = structuredClone(base);

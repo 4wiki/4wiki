@@ -9,7 +9,8 @@ const {
     runTwitterWatchRound,
     startTwitterWatch,
     getActiveWatchTargets,
-    reopenRecentPublishedForNewChannels
+    migrateGlobalStateIfNeeded,
+    reconcileAcknowledgedDeliveries
 } = require("../integrations/twitter/twitterWatch.js");
 const { StateStore, TweetStatus } = require("../integrations/twitter/eyestalk/store.js");
 const { buildModal } = require("../bot/adminPanel.js");
@@ -36,10 +37,12 @@ test("migration reopens recent published tweets only for unacknowledged channels
         });
         initial.close();
 
-        reopenRecentPublishedForNewChannels({
+        migrateGlobalStateIfNeeded({
+            id: "guild-a",
             dbPath,
             globalChannelIds: ["channel-a"],
-            watchConfig: { channelIds: ["channel-a", "channel-b"], catchUpMaxAgeHours: 24 }
+            watchConfig: { channelIds: ["channel-a", "channel-b"], catchUpMaxAgeHours: 24 },
+            migrateFromGlobal: true
         });
 
         const migrated = new StateStore(dbPath);
@@ -47,6 +50,17 @@ test("migration reopens recent published tweets only for unacknowledged channels
         assert.equal(row.status, TweetStatus.FAILED);
         assert.deepEqual(JSON.parse(row.result_json).deliveredChannels, ["channel-a"]);
         migrated.close();
+
+        migrateGlobalStateIfNeeded({
+            id: "guild-a",
+            dbPath,
+            globalChannelIds: ["channel-a"],
+            watchConfig: { channelIds: ["channel-a", "channel-b"], catchUpMaxAgeHours: 24 },
+            migrateFromGlobal: true
+        });
+        const retried = new StateStore(dbPath);
+        assert.equal(retried.get("100").status, TweetStatus.FAILED);
+        retried.close();
     } finally {
         fs.rmSync(dbPath, { force: true });
         fs.rmSync(`${dbPath}-wal`, { force: true });
@@ -247,35 +261,36 @@ test("runTwitterWatchRound relays each post to every configured channel", async 
     }
 });
 
-test("a failed channel lookup stays outstanding while successful destinations are not duplicated", async () => {
+test("failed lookups for acknowledged destinations do not block recovery or its publication budget", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "wikiguy-tw-unresolved-channel-"));
     const sent = { a: [], b: [] };
     let channelBAvailable = false;
+    let channelAAvailable = true;
     let timelineCalls = 0;
-    const tweet = {
-        tweet_id: "401",
+    const tweets = ["401", "402"].map(tweet_id => ({
+        tweet_id,
         created_at: new Date().toISOString(),
         author_handle: "doorswiki",
         text: "A recent update",
-        url: "https://x.com/doorswiki/status/401",
+        url: `https://x.com/doorswiki/status/${tweet_id}`,
         is_retweet: false,
         is_reply: false,
         is_quote: false,
         media: []
-    };
+    }));
     const chain = {
         async start() {},
         async close() {},
-        async fetchTweet() { return tweet; },
+        async fetchTweet(id) { return tweets.find(tweet => tweet.tweet_id === id) || null; },
         async fetchUserTimeline() {
             timelineCalls += 1;
-            return timelineCalls === 1 ? [tweet] : [];
+            return timelineCalls === 1 ? tweets : [];
         }
     };
     const client = {
         channels: {
             async fetch(id) {
-                if (id === "channel-a") return { id, guildId: "guild-a", async send(payload) { sent.a.push(payload); } };
+                if (id === "channel-a" && channelAAvailable) return { id, guildId: "guild-a", async send(payload) { sent.a.push(payload); } };
                 if (id === "channel-b" && channelBAvailable) return { id, guildId: "guild-a", async send(payload) { sent.b.push(payload); } };
                 throw new Error("channel unavailable");
             }
@@ -287,6 +302,7 @@ test("a failed channel lookup stays outstanding while successful destinations ar
             channelIds: ["channel-a", "channel-b"],
             handles: ["doorswiki"],
             catchUpMaxAgeHours: 24,
+            maxPublishPerRound: 1,
             publishGapSeconds: 0
         },
         chain,
@@ -301,11 +317,113 @@ test("a failed channel lookup stays outstanding while successful destinations ar
         assert.equal(sent.a.length, 1);
         assert.equal(sent.b.length, 0);
 
+        channelAAvailable = false;
         channelBAvailable = true;
         const retry = await runTwitterWatchRound(client, options);
         assert.equal(retry.published, 1);
         assert.equal(sent.a.length, 1);
         assert.equal(sent.b.length, 1);
+        assert.equal(timelineCalls, 1, "the recovered delivery uses the publication budget before fetching another timeline");
+    } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+});
+
+test("recovered migration rows use tweet publication time for the catch-up cutoff", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "wikiguy-tw-migration-age-"));
+    try {
+        const dbPath = path.join(tmpDir, "state.db");
+        const store = new StateStore(dbPath);
+        store.tryBegin("old-catch-up");
+        store.mark("old-catch-up", TweetStatus.FAILED, {
+            error: "catch-up pending for destination(s): channel-b",
+            resultJson: JSON.stringify({ deliveredChannels: ["channel-a"] })
+        });
+        store.close();
+
+        const sent = [];
+        const oldTweet = {
+            tweet_id: "old-catch-up",
+            created_at: new Date(Date.now() - 48 * 60 * 60 * 1000),
+            author_handle: "doorswiki",
+            text: "Outside the catch-up window",
+            url: "https://x.com/doorswiki/status/old-catch-up",
+            media: []
+        };
+        const chain = {
+            async start() {},
+            async close() {},
+            async fetchTweet() { return oldTweet; },
+            async fetchUserTimeline() { return []; }
+        };
+        await runTwitterWatchRound(null, {
+            watchConfig: {
+                enabled: true,
+                channelIds: ["channel-a", "channel-b"],
+                handles: ["doorswiki"],
+                catchUpMaxAgeHours: 24,
+                publishGapSeconds: 0
+            },
+            channels: [{ id: "channel-a", async send(payload) { sent.push(payload); } }],
+            chain,
+            dbPath,
+            skipPublishDelay: true
+        });
+
+        const verified = new StateStore(dbPath);
+        assert.equal(verified.get("old-catch-up").status, TweetStatus.FILTERED);
+        assert.equal(verified.get("old-catch-up").reason, "outside catch-up window");
+        assert.equal(sent.length, 0);
+        verified.close();
+    } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+});
+
+test("guild-watch acknowledgments are reconciled before the global watch resumes", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "wikiguy-tw-handoff-"));
+    try {
+        const globalDbPath = path.join(tmpDir, "global.db");
+        const guildDbPath = path.join(tmpDir, "guild.db");
+        const global = new StateStore(globalDbPath);
+        global.tryBegin("handoff-tweet");
+        global.mark("handoff-tweet", TweetStatus.PUBLISHED, {
+            resultJson: JSON.stringify({ deliveredChannels: ["channel-a"] })
+        });
+        global.close();
+
+        const guild = new StateStore(guildDbPath);
+        guild.tryBegin("handoff-tweet");
+        guild.mark("handoff-tweet", TweetStatus.PUBLISHED, {
+            resultJson: JSON.stringify({ deliveredChannels: ["channel-a", "channel-b"] })
+        });
+        guild.tryBegin("new-handoff-tweet");
+        guild.mark("new-handoff-tweet", TweetStatus.PUBLISHED, {
+            resultJson: JSON.stringify({ deliveredChannels: ["channel-a"] })
+        });
+        guild.close();
+
+        assert.equal(reconcileAcknowledgedDeliveries({
+            id: "global",
+            dbPath: globalDbPath,
+            watchConfig: { channelIds: ["channel-a", "channel-b"] }
+        }, [{
+            id: "guild-a",
+            dbPath: guildDbPath
+        }]), 2);
+
+        const reconciled = new StateStore(globalDbPath);
+        assert.equal(reconciled.get("handoff-tweet").status, TweetStatus.PUBLISHED);
+        assert.deepEqual(
+            JSON.parse(reconciled.get("handoff-tweet").result_json).deliveredChannels,
+            ["channel-a", "channel-b"]
+        );
+        assert.equal(reconciled.get("new-handoff-tweet").status, TweetStatus.FAILED);
+        assert.deepEqual(
+            JSON.parse(reconciled.get("new-handoff-tweet").result_json).deliveredChannels,
+            ["channel-a"]
+        );
+        reconciled.close();
     } finally {
         fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -798,6 +916,28 @@ test("buildMessageContent differentiates quote tweets from retweets", () => {
     assert.doesNotMatch(buildMessageContent(quote), /retweet/);
 });
 
+test("article labels preserve retweet and quote attribution", () => {
+    const base = {
+        author_handle: "DoorsWiki",
+        url: "https://x.com/DoorsWiki/status/123",
+        article: { title: "An article" }
+    };
+    const retweetArticle = {
+        ...base,
+        is_retweet: true,
+        retweeted_author_handle: "PM_FOUR4"
+    };
+    const quoteArticle = {
+        ...base,
+        is_quote: true,
+        quoted_author_handle: "bleebtown"
+    };
+
+    assert.match(buildMessageContent(retweetArticle), /New \*\*\[article\].*\*\* from \[@DoorsWiki\].*of \[@PM_FOUR4\].*tweet/);
+    assert.match(buildMessageContent(quoteArticle), /New \*\*\[article\].*\*\* from \[@DoorsWiki\].*on \[@bleebtown\].*tweet/);
+    assert.doesNotMatch(buildMessageContent(quoteArticle), /quote tweet/);
+});
+
 test("FxTwitterFetcher.normalize reads the quoted author", async () => {
     const { FxTwitterFetcher } = await import("../integrations/twitter/eyestalk/index.js");
     const fetcher = new FxTwitterFetcher();
@@ -979,6 +1119,23 @@ test("custom regex filters run with a hard execution deadline", async () => {
         assert.match(verdict.reason, /execution limit/);
     } finally {
         await filter.close();
+    }
+});
+
+test("a regex timeout drops one tweet without disabling the pattern for later tweets", async () => {
+    const { BoundedRegexMatcher } = require("../integrations/twitter/eyestalk/boundedRegex.js");
+    const matcher = new BoundedRegexMatcher(["^(a+)+$"], 20);
+    try {
+        const timedOut = await matcher.test(`${"a".repeat(36)}!`);
+        assert.equal(timedOut.timedOut, true);
+        assert.equal(timedOut.matched, true);
+
+        const later = await matcher.test("aaa");
+        assert.equal(later.timedOut, undefined);
+        assert.equal(later.matched, true);
+        assert.equal(later.index, 0);
+    } finally {
+        await matcher.close();
     }
 });
 

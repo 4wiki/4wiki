@@ -73,23 +73,21 @@ function buildMessageContent(tweet) {
     const handle = cleanHandle(tweet.author_handle);
     const link = tweetEmbedUrl(tweet.url);
 
-    if (tweet.article) {
-        return `New **[article](${link})** from ${handleLink(handle)} ⤵`;
-    }
     if (tweet.is_retweet) {
         const original = originalTweetHandle(tweet);
         const attribution = original
             ? ` from ${handleLink(handle)} of ${handleLink(original)}'s tweet`
             : ` from ${handleLink(handle)}`;
-        return `New **[retweet](${link})**${attribution} ⤵`;
+        return `New **[${tweet.article ? "article" : "retweet"}](${link})**${attribution} ⤵`;
     }
     if (tweet.is_quote) {
         const quoted = quotedTweetHandle(tweet);
         const attribution = quoted
             ? ` from ${handleLink(handle)} on ${handleLink(quoted)}'s tweet`
             : ` from ${handleLink(handle)}`;
-        return `New **[quote tweet](${link})**${attribution} ⤵`;
+        return `New **[${tweet.article ? "article" : "quote tweet"}](${link})**${attribution} ⤵`;
     }
+    if (tweet.article) return `New **[article](${link})** from ${handleLink(handle)} ⤵`;
     return `New **[tweet](${link})** from ${handleLink(handle)} ⤵`;
 }
 
