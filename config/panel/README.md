@@ -16,7 +16,7 @@ Other members cannot open or submit the panel.
 | Control                                                        | What it opens                                                                                                                                                                                                                 |
 | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [**Profile**](./#profile)                                      | Nickname, bio, profile picture and banner for the bot in this server.                                                                                                                                                         |
-| [**Wiki configuration**](../wiki-selection.md)                 | Default wiki, channel map, wiki catalogue and wiki removal.                                                                                                                                                                   |
+| **Wiki configuration**                                         | Default wiki, channel map, wiki catalogue and wiki removal.                                                                                                                                                                   |
 | [**Customise features**](./#features)                          | Background feature toggles.                                                                                                                                                                                                   |
 | [**Commands**](./#commands)                                    | Slash command toggles.                                                                                                                                                                                                        |
 | [**More features bundled here...**](./#more-settings)          | Speedrun, Cosmetic, Game shortcuts, Visit tracker, Update tracker, Event tracker, Contribs, Upload, Talk watcher, Deletion watcher and Twitter watcher. Each entry only appears when that command or feature is enabled here. |
@@ -99,51 +99,39 @@ These editors live in the two selects at the bottom of the panel and in the util
 
 Open the feature editors from **More features bundled here...**, and the configuration actions from the utility row.
 
-| Page                                                                      | Entry            | Covers                                            |
-| ------------------------------------------------------------------------- | ---------------- | ------------------------------------------------- |
-| [Visit tracker](../../utilities/trackers/visit-tracker.md)                | Visit tracker    | Roblox visit milestones per channel.              |
-| [Update tracker](../../utilities/trackers/update-tracker.md)              | Update tracker   | Roblox update announcements.                      |
-| [Event tracker](../../utilities/trackers/event-tracker.md)                | Event tracker    | Roblox experience events and Discord events.      |
-| [Talk watcher](../../utilities/watchers/talk-watcher.md)                  | Talk watcher     | New talk-page topics.                             |
-| [Deletion watcher](../../utilities/watchers/deletion-watcher.md)          | Deletion watcher | New deletion candidates.                          |
-| [Twitter watcher](../../utilities/watchers/twitter-watcher.md)            | Twitter watcher  | Twitter/X posts relayed to Discord.               |
-| [Game shortcuts](../../utilities/embedding/roblox-game-embedding.md)      | Game shortcuts   | Named shortcuts for `/game` and `[[game:...]]`.   |
-| [Upload](../../utilities/upload.md)                                       | Upload           | Upload expiry, size limits and session reuse.     |
-| [Contribution leaderboards](../../utilities/contribution-leaderboards.md) | Contribs         | Emoji used by the contribution score leaderboard. |
-| [Cosmetic](../../utilities/cosmetic.md)                                   | Cosmetic         | Wiki used for outfit lookups.                     |
+| Page                                                                        | Entry            | Covers                                            |
+| --------------------------------------------------------------------------- | ---------------- | ------------------------------------------------- |
+| [Visit tracker](../utilities/trackers/visit-tracker "relative-link")        | Visit tracker    | Roblox visit milestones per channel.              |
+| [Update tracker](../utilities/trackers/update-tracker "relative-link")      | Update tracker   | Roblox update announcements.                      |
+| [Event tracker](../utilities/trackers/event-tracker "relative-link")        | Event tracker    | Roblox experience events and Discord events.      |
+| [Talk watcher](../utilities/watchers/talk-watcher "relative-link")          | Talk watcher     | New talk-page topics.                             |
+| [Deletion watcher](../utilities/watchers/deletion-watcher "relative-link")  | Deletion watcher | New deletion candidates.                          |
+| [Twitter watcher](../utilities/watchers/twitter-watcher "relative-link")    | Twitter watcher  | Twitter/X posts relayed to Discord.               |
+| [Game shortcuts](../utilities/embedding/game-embedding "relative-link")     | Game shortcuts   | Named shortcuts for `/game` and `[[game:...]]`.   |
+| [Upload](../utilities/upload "relative-link")                               | Upload           | Upload expiry, size limits and session reuse.     |
+| [Contribution leaderboards](../utilities/edit-leaderboards "relative-link") | Contribs         | Emoji used by the contribution score leaderboard. |
+| [Cosmetic](../utilities/cosmetic "relative-link")                           | Cosmetic         | Wiki used for outfit lookups.                     |
 
 ### Server panel
 
-| Page                                           | Buttons                                          | Covers                                             |
-| ---------------------------------------------- | ------------------------------------------------ | -------------------------------------------------- |
-| [Export, import and reset](config-transfer.md) | Export config, Import config, Reset to config.js | Moving settings between servers and starting over. |
+| Page                     | Buttons                                          | Covers                                             |
+| ------------------------ | ------------------------------------------------ | -------------------------------------------------- |
+| Export, import and reset | Export config, Import config, Reset to config.js | Moving settings between servers and starting over. |
 
 ### Miscellaneous settings
 
 Open these from **Miscellaneous bot settings...**.
 
-| Page                                                          | Entry       | Covers                                     |
-| ------------------------------------------------------------- | ----------- | ------------------------------------------ |
-| [Interwiki](../../utilities/interwiki.md)                     | Permissions | Who can use interwiki links.               |
-| [User embedding](../../utilities/embedding/user-embedding.md) | User lookup | Which MediaWiki groups appear on profiles. |
-| [Appearance](appearance.md)                                   | Appearance  | Accent color for the bot's cards.          |
+| Page                                                                    | Entry       | Covers                                     |
+| ----------------------------------------------------------------------- | ----------- | ------------------------------------------ |
+| [Interwiki](../utilities/interwiki "relative-link")                     | Permissions | Who can use interwiki links.               |
+| [User embedding](../utilities/embedding/user-embedding "relative-link") | User lookup | Which MediaWiki groups appear on profiles. |
+| Appearance                                                              | Appearance  | Accent color for the bot's cards.          |
 
 ### Help
 
-| Page                                            | Covers                                           |
-| ----------------------------------------------- | ------------------------------------------------ |
-| [Troubleshooting](../../dev/troubleshooting.md) | Common problems and what each panel error means. |
+| Page                                                      | Covers                                           |
+| --------------------------------------------------------- | ------------------------------------------------ |
+| [Troubleshooting](../dev/troubleshooting "relative-link") | Common problems and what each panel error means. |
 
 ## Related pages
-
-{% content-ref url="../wiki-selection.md" %}
-[wiki-selection.md](../wiki-selection.md)
-{% endcontent-ref %}
-
-{% content-ref url="../../utilities/trackers/" %}
-[trackers](../../utilities/trackers/)
-{% endcontent-ref %}
-
-{% content-ref url="../../utilities/watchers/" %}
-[watchers](../../utilities/watchers/)
-{% endcontent-ref %}
