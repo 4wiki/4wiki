@@ -839,7 +839,7 @@ async function handleInteraction(interaction) {
     if (await handleAdminInteraction(interaction)) return;
     if (await handleUploadInteraction(interaction)) return;
 
-    if (interaction.isCommand() && interaction.inGuild() && !getServerCommandEnabled(interaction.guildId, interaction.commandName)) {
+    if (interaction.isCommand() && !getServerCommandEnabled(interaction.guildId, interaction.commandName)) {
         return interaction.reply({ content: 'This command is currently disabled in this server.', flags: MessageFlags.Ephemeral }).catch(() => {});
     }
 
@@ -1253,4 +1253,3 @@ module.exports = {
     pruneMap,
     trackCardOwner
 };
-

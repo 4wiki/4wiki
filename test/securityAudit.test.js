@@ -3,12 +3,20 @@ const test = require("node:test");
 
 const config = require("../config.js");
 const configExample = require("../config_example.js");
+const { buildDmCommands } = require("../bot/commands.js");
 const { exportConfig, importConfig, sanitizeConfig } = require("../functions/configTransfer.js");
 const { handleContribScoresRequest } = require("../functions/contribs.js");
 
-test("ADMIN_USER_IDS includes the bot owner in shipped config and is empty in the example", () => {
-    assert.deepEqual(config.ADMIN_USER_IDS, ["538674236127182866"]);
+test("ADMIN_USER_IDS example default is empty without constraining deployment configuration", () => {
+    assert.ok(Array.isArray(config.ADMIN_USER_IDS));
     assert.deepEqual(configExample.ADMIN_USER_IDS, []);
+});
+
+test("deployment-disabled commands are not registered in private contexts", () => {
+    const privateCommandNames = new Set(buildDmCommands().map(command => command.name));
+    for (const [name, enabled] of Object.entries(config.COMMANDS)) {
+        if (enabled === false) assert.equal(privateCommandNames.has(name), false, `/${name} should stay disabled`);
+    }
 });
 
 test("configTransfer preserves empty distribution, frequency bounds, requestStaggerMs, and query articlePath", () => {

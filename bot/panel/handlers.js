@@ -755,7 +755,14 @@ async function handleAdminModal(interaction) {
                 // channels not selected only stop visit posts, their update
                 // routes stay untouched.
                 visitChannels: mergeAspectChannels(selectedIds, tracker.visitChannels, knownDistribution),
-                updateChannels: Array.isArray(tracker.updateChannels) ? tracker.updateChannels : getRuntimeTrackerChannelIds(guildId)
+                updateChannels: Array.isArray(tracker.updateChannels)
+                    ? tracker.updateChannels
+                    : getRuntimeTrackerChannelIds(
+                        guildId,
+                        undefined,
+                        displayDistribution,
+                        selectedIds.filter(id => knownDistribution[id] === undefined)
+                    )
             };
             if (universesEdited) {
                 trackerPatch.distribution = applyTrackerAspect(knownDistribution, selectedIds, parsed.entries, "visit");
@@ -793,7 +800,14 @@ async function handleAdminModal(interaction) {
             const trackerPatch = {
                 updatePingAfterMs: pingAfterHours * 3600000,
                 updateChannels: mergeAspectChannels(selectedIds, tracker.updateChannels, knownDistribution),
-                visitChannels: Array.isArray(tracker.visitChannels) ? tracker.visitChannels : getRuntimeTrackerChannelIds(guildId)
+                visitChannels: Array.isArray(tracker.visitChannels)
+                    ? tracker.visitChannels
+                    : getRuntimeTrackerChannelIds(
+                        guildId,
+                        undefined,
+                        displayDistribution,
+                        selectedIds.filter(id => knownDistribution[id] === undefined)
+                    )
             };
             if (universesEdited) {
                 trackerPatch.distribution = applyTrackerAspect(knownDistribution, selectedIds, parsed.entries, "update");

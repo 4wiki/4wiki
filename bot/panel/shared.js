@@ -254,10 +254,19 @@ function getOwnedTrackerDistribution(guildId, distribution) {
     return owned;
 }
 
-function getRuntimeTrackerChannelIds(guildId, routes = getTrackerRoutes()) {
-    return [...routes.entries()]
-        .filter(([, route]) => !route.ownerGuildId || String(route.ownerGuildId) === String(guildId))
-        .map(([channelId]) => channelId);
+function getRuntimeTrackerChannelIds(
+    guildId,
+    routes = getTrackerRoutes(),
+    distribution = getTrackerDisplayDistribution(guildId),
+    excludedChannelIds = []
+) {
+    const excluded = new Set(excludedChannelIds.map(String));
+    const channelIds = new Set([...routes.keys(), ...Object.keys(distribution || {})]);
+    return [...channelIds].filter(channelId => {
+        const ownerGuildId = routes.get(channelId)?.ownerGuildId;
+        return !excluded.has(channelId) &&
+            (!ownerGuildId || String(ownerGuildId) === String(guildId));
+    });
 }
 
 // the channels a visit/update modal shows: the saved aspect list, or every

@@ -40,13 +40,22 @@ test("event tracker modal has a multi-channel select and the interval in Advance
     assert.equal(components.some(label => label.label.startsWith("Check interval")), false);
 });
 
-test("freezing a tracker aspect retains operator and owned routes, not other guild routes", () => {
+test("frozen tracker channels include legacy routes, preserve ownership, and exclude new opposite-aspect destinations", () => {
     const routes = new Map([
         ["operator-channel", { ownerGuildId: null }],
         ["owned-channel", { ownerGuildId: "guild-a" }],
+        ["new-channel", { ownerGuildId: "guild-a" }],
         ["foreign-channel", { ownerGuildId: "guild-b" }]
     ]);
-    assert.deepEqual(getRuntimeTrackerChannelIds("guild-a", routes), ["operator-channel", "owned-channel"]);
+    assert.deepEqual(
+        getRuntimeTrackerChannelIds(
+            "guild-a",
+            routes,
+            { "legacy-channel": ["10"], "foreign-channel": ["11"] },
+            ["new-channel"]
+        ),
+        ["operator-channel", "owned-channel", "legacy-channel"]
+    );
 });
 
 test("visit and update tracker channel selects allow more than five channels", () => {

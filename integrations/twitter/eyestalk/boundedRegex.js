@@ -107,7 +107,6 @@ class BoundedRegexMatcher {
             this.worker.ref();
             this.pending.timer = setTimeout(() => {
                 const index = this.activePatternIndex ?? this.firstEnabledIndex();
-                if (index !== null) this.disabled.add(index);
                 const stuck = this.worker;
                 this.worker = null;
                 this.ready = null;
