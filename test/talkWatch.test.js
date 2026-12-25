@@ -7,6 +7,7 @@ const {
     isNewTopic,
     extractAddedWikitext,
     parseSignatureTimestamp,
+    readRevisionText,
     sectionNameFromSummary,
     sectionNameFromRevision
 } = require("../functions/watchers/talkWatch.js");
@@ -32,6 +33,25 @@ test("talk watcher scans forward from its checkpoint, including custom talk name
 test("tagged topics can derive their heading from the creating revision", () => {
     assert.equal(sectionNameFromRevision("== New topic ==\nOpening post\n=== Details ===\nNested content"), "New topic");
     assert.equal(sectionNameFromRevision("No section heading"), null);
+});
+
+test("revision text distinguishes an empty parent from unavailable content", () => {
+    assert.deepEqual(readRevisionText({ slots: { main: { "*": "" } } }), {
+        wikitext: "",
+        textAvailable: true
+    });
+    assert.deepEqual(readRevisionText({ texthidden: "", slots: { main: {} } }), {
+        wikitext: null,
+        textAvailable: false
+    });
+    assert.deepEqual(readRevisionText({ slots: { main: { texthidden: "" } } }), {
+        wikitext: null,
+        textAvailable: false
+    });
+    assert.deepEqual(readRevisionText({ slots: { main: {} } }), {
+        wikitext: null,
+        textAvailable: false
+    });
 });
 
 test("topic extraction prefers exact headings and stops at the next peer heading", () => {

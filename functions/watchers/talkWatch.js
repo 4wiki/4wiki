@@ -306,6 +306,18 @@ async function getNewTopicChanges(wikiConfig, wikiKey, state, sinceMs = null) {
         .sort((a, b) => String(a.timestamp).localeCompare(String(b.timestamp)));
 }
 
+function readRevisionText(revision) {
+    const mainSlot = revision?.slots?.main;
+    const wikitext = mainSlot?.["*"] ?? revision?.["*"];
+    const textHidden = Object.hasOwn(revision || {}, "texthidden")
+        || (mainSlot && Object.hasOwn(mainSlot, "texthidden"));
+    const textAvailable = !textHidden && typeof wikitext === "string";
+    return {
+        wikitext: textAvailable ? wikitext : null,
+        textAvailable,
+    };
+}
+
 async function getRevision(wikiConfig, revid) {
     const params = new URLSearchParams({
         action: "query",
@@ -324,7 +336,7 @@ async function getRevision(wikiConfig, revid) {
     const revision = page?.revisions?.[0];
     if (!revision) return null;
     return {
-        wikitext: revision.slots?.main?.["*"] ?? revision["*"] ?? "",
+        ...readRevisionText(revision),
         timestamp: revision.timestamp,
         user: revision.user,
         parentId: Number(revision.parentid) || null,
@@ -870,6 +882,16 @@ function displayPageName(pageTitle) {
     return title.replace(/^Talk\s*:/i, "").trim() || title;
 }
 
+function markChangeProcessed(state, wikiConfig, change, sinceMs) {
+    const processedId = `${wikiConfig.apiEndpoint}|${change.rcid}`;
+    const changeMs = Date.parse(change.timestamp);
+    state.processedIds.push(processedId);
+    state.processedTimestamps = state.processedTimestamps || {};
+    state.processedTimestamps[processedId] = Number.isFinite(changeMs) ? changeMs : Date.now();
+    pruneProcessedIds(state, sinceMs);
+    saveState(state);
+}
+
 // --- main check ---
 
 async function checkForNewTopics(client) {
@@ -935,6 +957,11 @@ async function checkForNewTopics(client) {
                         deliveryFailed = true;
                         continue;
                     }
+                    if (!revision.textAvailable) {
+                        console.warn(`talkWatch: skipping topic "${sectionName || change.title}" on ${change.title}: revision ${change.revid} text is unavailable.`);
+                        markChangeProcessed(state, wikiConfig, change, sinceMs);
+                        continue;
+                    }
                     const isTaggedNewTopic = change.tags?.includes("discussiontools-newtopic");
                     let sectionWikitext;
                     if (isTaggedNewTopic) {
@@ -942,10 +969,17 @@ async function checkForNewTopics(client) {
                             ? extractSectionWikitext(revision.wikitext, sectionName)
                             : null;
                         if (!sectionName || sectionWikitext === null) {
-                            const parent = revision.parentId
-                                ? await getRevision(wikiConfig, revision.parentId)
-                                : null;
-                            const addedWikitext = extractAddedWikitext(parent?.wikitext || "", revision.wikitext);
+                            let previousWikitext = "";
+                            if (revision.parentId) {
+                                const parent = await getRevision(wikiConfig, revision.parentId);
+                                if (!parent?.textAvailable) {
+                                    console.warn(`talkWatch: skipping topic "${sectionName || change.title}" on ${change.title}: parent revision ${revision.parentId} text is unavailable.`);
+                                    markChangeProcessed(state, wikiConfig, change, sinceMs);
+                                    continue;
+                                }
+                                previousWikitext = parent.wikitext;
+                            }
+                            const addedWikitext = extractAddedWikitext(previousWikitext, revision.wikitext);
                             sectionName = sectionNameFromRevision(addedWikitext) || sectionName || displayPageName(change.title);
                             const addedSection = extractSectionWikitext(addedWikitext, sectionName);
                             sectionWikitext = addedSection === null ? addedWikitext : addedSection;
@@ -984,13 +1018,7 @@ async function checkForNewTopics(client) {
 
                     // the source endpoint is part of the id: the same rcid on
                     // another wiki is a different change.
-                    const processedId = `${wikiConfig.apiEndpoint}|${change.rcid}`;
-                    const changeMs = Date.parse(change.timestamp);
-                    state.processedIds.push(processedId);
-                    state.processedTimestamps = state.processedTimestamps || {};
-                    state.processedTimestamps[processedId] = Number.isFinite(changeMs) ? changeMs : Date.now();
-                    pruneProcessedIds(state, sinceMs);
-                    saveState(state);
+                    markChangeProcessed(state, wikiConfig, change, sinceMs);
                 } catch (err) {
                     // leave the change unprocessed so the next check can retry it.
                     deliveryFailed = true;
@@ -1073,6 +1101,8 @@ module.exports = {
     sectionNameFromRevision,
     extractSectionWikitext,
     extractAddedWikitext,
+    getRevision,
+    readRevisionText,
     extractSignatureAndBody,
     parseSignatureTimestamp,
     wikitextToDiscord,

@@ -20,7 +20,6 @@ class BoundedRegexMatcher {
     constructor(patterns, timeoutMs = 100) {
         this.patterns = patterns.map((source, index) => ({ index, source }));
         this.timeoutMs = timeoutMs;
-        this.disabled = new Set();
         this.worker = null;
         this.ready = null;
         this.pending = null;
@@ -30,15 +29,16 @@ class BoundedRegexMatcher {
     }
 
     createWorker() {
-        const patterns = this.patterns.filter(({ index }) => !this.disabled.has(index));
-        if (!patterns.length) return null;
+        if (!this.patterns.length) return null;
 
-        const worker = new Worker(WORKER_SOURCE, { eval: true, workerData: { patterns } });
+        const worker = new Worker(WORKER_SOURCE, { eval: true, workerData: { patterns: this.patterns } });
         worker.unref();
         this.worker = worker;
+        let isReady = false;
         this.ready = new Promise((resolve, reject) => {
             worker.on("message", message => {
                 if (message.type === "ready") {
+                    isReady = true;
                     resolve(worker);
                     return;
                 }
@@ -53,16 +53,15 @@ class BoundedRegexMatcher {
             worker.once("error", error => {
                 if (this.pending) {
                     const index = this.activePatternIndex ?? this.firstEnabledIndex();
-                    if (index !== null) this.disabled.add(index);
                     this.settle({ matched: true, index, timedOut: true });
                 }
                 if (this.worker === worker) this.worker = null;
-                reject(error);
+                if (!isReady) reject(error);
             });
             worker.once("exit", code => {
+                if (!isReady) reject(new Error(`Regex worker exited before ready (${code})`));
                 if (code !== 0 && this.pending) {
                     const index = this.activePatternIndex ?? this.firstEnabledIndex();
-                    if (index !== null) this.disabled.add(index);
                     this.settle({ matched: true, index, timedOut: true });
                 }
                 if (this.worker === worker) this.worker = null;
@@ -72,7 +71,7 @@ class BoundedRegexMatcher {
     }
 
     firstEnabledIndex() {
-        return this.patterns.find(({ index }) => !this.disabled.has(index))?.index ?? null;
+        return this.patterns[0]?.index ?? null;
     }
 
     settle(result) {
@@ -95,7 +94,6 @@ class BoundedRegexMatcher {
             await this.ready;
         } catch {
             const index = this.firstEnabledIndex();
-            if (index !== null) this.disabled.add(index);
             return { matched: true, index, timedOut: true };
         }
 
