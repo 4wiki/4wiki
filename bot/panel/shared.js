@@ -269,6 +269,16 @@ function getRuntimeTrackerChannelIds(
     });
 }
 
+function getNewTrackerChannelIds(
+    guildId,
+    selectedIds,
+    routes = getTrackerRoutes(),
+    distribution = getTrackerDisplayDistribution(guildId)
+) {
+    const runtimeIds = new Set(getRuntimeTrackerChannelIds(guildId, routes, distribution));
+    return selectedIds.filter(id => !runtimeIds.has(String(id)));
+}
+
 // the channels a visit/update modal shows: the saved aspect list, or every
 // route when that aspect was never restricted.
 function getAspectChannels(tracker, distribution, aspect) {
@@ -380,6 +390,7 @@ module.exports = {
     normalizeEmojiId,
     getOwnedTrackerDistribution,
     getRuntimeTrackerChannelIds,
+    getNewTrackerChannelIds,
     getAspectChannels,
     mergeAspectChannels,
     trackerUniversesEdited,

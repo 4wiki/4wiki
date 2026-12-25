@@ -1,6 +1,18 @@
 const { fetch, assertJsonResponse } = require("./utils/index.js");
 const { getBotUserAgent } = require("../bot/name.js");
 
+const CATEGORY_MEMBER_MAX_PAGES = 5;
+const CATEGORY_OPERATION_TIMEOUT_MS = 15_000;
+
+function categoryRequestOptions(deadline) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new Error("category lookup exceeded its time limit");
+    return {
+        headers: { "User-Agent": getBotUserAgent() },
+        signal: AbortSignal.timeout(remaining)
+    };
+}
+
 // redirect: true = only redirects, false = only non-redirects, null = both.
 async function getRandomPage(wikiConfig, { redirect = null } = {}) {
     const params = new URLSearchParams({ action: "query", format: "json", list: "random", rnnamespace: "0", rnlimit: "1" });
@@ -41,16 +53,18 @@ async function getRandomRootPage(wikiConfig) {
 async function getRandomCategoryMember(categoryTitle, wikiConfig) {
     const name = String(categoryTitle || "").trim().replace(/_/g, " ").replace(/^Category:\s*/i, "");
     if (!name) return null;
+    const deadline = Date.now() + CATEGORY_OPERATION_TIMEOUT_MS;
 
-    // picks one eligible member with reservoir sampling while following every
-    // continuation page: the sample stays uniform without keeping the category.
+    // Sample a bounded prefix so a large or malformed category cannot keep a
+    // random-page request running indefinitely.
     const pickMember = async categoryName => {
         // underscores keep titles with spaces exact.
         const title = `Category:${categoryName}`.replace(/ /g, "_");
         let cmcontinue = null;
+        const seenContinuations = new Set();
         let chosen = null;
         let seen = 0;
-        do {
+        for (let page = 0; page < CATEGORY_MEMBER_MAX_PAGES; page++) {
             const params = new URLSearchParams({
                 action: "query",
                 format: "json",
@@ -60,7 +74,10 @@ async function getRandomCategoryMember(categoryTitle, wikiConfig) {
                 cmprop: "title|type"
             });
             if (cmcontinue) params.set("cmcontinue", cmcontinue);
-            const res = await fetch(`${wikiConfig.apiEndpoint}?${params.toString()}`, { headers: { "User-Agent": getBotUserAgent() } });
+            const res = await fetch(
+                `${wikiConfig.apiEndpoint}?${params.toString()}`,
+                categoryRequestOptions(deadline)
+            );
             if (!res.ok) return null;
             await assertJsonResponse(res);
             const json = await res.json();
@@ -70,13 +87,17 @@ async function getRandomCategoryMember(categoryTitle, wikiConfig) {
                 seen++;
                 if (Math.random() < 1 / seen) chosen = member.title;
             }
-            cmcontinue = json.continue?.cmcontinue || null;
-        } while (cmcontinue);
+            const next = json.continue?.cmcontinue || null;
+            if (next && seenContinuations.has(next)) return null;
+            if (next) seenContinuations.add(next);
+            cmcontinue = next;
+            if (!cmcontinue) break;
+        }
         return chosen;
     };
 
     try {
-        const category = await resolveCategoryName(name, wikiConfig);
+        const category = await resolveCategoryName(name, wikiConfig, deadline);
         // null means several categories differ only by capitalisation, so
         // there is no safe one to pick.
         if (!category) return null;
@@ -88,7 +109,7 @@ async function getRandomCategoryMember(categoryTitle, wikiConfig) {
     }
 }
 
-async function findCanonicalCategory(name, wikiConfig) {
+async function findCanonicalCategory(name, wikiConfig, deadline) {
     const firstWord = name.split(/\s+/)[0];
     const params = new URLSearchParams({
         action: "query",
@@ -98,7 +119,12 @@ async function findCanonicalCategory(name, wikiConfig) {
         acprefix: firstWord,
         aclimit: "500"
     });
-    const res = await fetch(`${wikiConfig.apiEndpoint}?${params.toString()}`, { headers: { "User-Agent": getBotUserAgent() } });
+    const res = await fetch(
+        `${wikiConfig.apiEndpoint}?${params.toString()}`,
+        deadline === undefined
+            ? { headers: { "User-Agent": getBotUserAgent() } }
+            : categoryRequestOptions(deadline)
+    );
     if (!res.ok) return null;
     const categories = (await res.json()).query?.allcategories || [];
     const names = categories.map(category => String(category.name ?? category.category ?? category["*"] ?? ""));
@@ -113,7 +139,7 @@ const CATEGORY_LIST_PAGE_SIZE = "500";
 // stop after this many pages so a huge wiki is not read in full.
 const CATEGORY_LIST_MAX_PAGES = 5;
 
-async function getCategoryNames(wikiConfig) {
+async function getCategoryNames(wikiConfig, deadline) {
     const key = wikiConfig.apiEndpoint || wikiConfig.baseUrl;
     const cached = CATEGORY_LIST_CACHE.get(key);
     if (cached && cached.expiresAt > Date.now()) return cached.names;
@@ -132,7 +158,12 @@ async function getCategoryNames(wikiConfig) {
                 aclimit: CATEGORY_LIST_PAGE_SIZE,
                 ...continueParams
             });
-            const res = await fetch(`${wikiConfig.apiEndpoint}?${params.toString()}`, { headers: { "User-Agent": getBotUserAgent() } });
+            const res = await fetch(
+                `${wikiConfig.apiEndpoint}?${params.toString()}`,
+                deadline === undefined
+                    ? { headers: { "User-Agent": getBotUserAgent() } }
+                    : categoryRequestOptions(deadline)
+            );
             if (!res.ok) return null;
             await assertJsonResponse(res);
             const json = await res.json();
@@ -166,12 +197,12 @@ function sameCategoryTitle(a, b) {
 // the category a typed name means: an exact title first, then the permitted
 // first-letter case difference, then any unique case-insensitive match. an
 // ambiguous result is rejected instead of returning the first match.
-async function resolveCategoryName(name, wikiConfig) {
-    const names = await getCategoryNames(wikiConfig);
+async function resolveCategoryName(name, wikiConfig, deadline) {
+    const names = await getCategoryNames(wikiConfig, deadline);
     if (names === null) {
         // no full list: fall back to fixing up the capitalisation from the
         // category index, then to the exact title.
-        return await findCanonicalCategory(name, wikiConfig) || name;
+        return await findCanonicalCategory(name, wikiConfig, deadline) || name;
     }
 
     if (names.includes(name)) return name;

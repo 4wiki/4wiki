@@ -3,7 +3,9 @@ const test = require("node:test");
 
 const config = require("../config.js");
 const configExample = require("../config_example.js");
-const { buildDmCommands } = require("../bot/commands.js");
+const { buildDmCommands, buildGuildCommands } = require("../bot/commands.js");
+const { getServerCommandEnabled, getServerConfig } = require("../functions/serverConfig.js");
+const { getSavedState, setSavedState } = require("../functions/config/store.js");
 const { exportConfig, importConfig, sanitizeConfig } = require("../functions/configTransfer.js");
 const { handleContribScoresRequest } = require("../functions/contribs.js");
 
@@ -14,8 +16,38 @@ test("ADMIN_USER_IDS example default is empty without constraining deployment co
 
 test("deployment-disabled commands are not registered in private contexts", () => {
     const privateCommandNames = new Set(buildDmCommands().map(command => command.name));
-    for (const [name, enabled] of Object.entries(config.COMMANDS)) {
-        if (enabled === false) assert.equal(privateCommandNames.has(name), false, `/${name} should stay disabled`);
+    for (const name of Object.keys(config.COMMANDS)) {
+        if (!getServerCommandEnabled(null, name)) {
+            assert.equal(privateCommandNames.has(name), false, `/${name} should stay disabled`);
+        }
+    }
+    assert.equal(privateCommandNames.has("parse"), getServerCommandEnabled(null, "parse"));
+});
+
+test("deployment command stops override saved guild enables but explicit editMe defaults remain effective", () => {
+    const guildId = "999999999999999998";
+    const previousCommands = config.COMMANDS.random;
+    const previousState = structuredClone(getSavedState());
+    const hadParseDefault = Object.hasOwn(config.editMe.default.commands, "parse");
+    const previousParse = config.editMe.default.commands.parse;
+    try {
+        getServerConfig(guildId);
+        setSavedState({
+            ...getSavedState(),
+            [guildId]: { commands: { random: true } }
+        });
+        config.COMMANDS.random = false;
+        assert.equal(getServerCommandEnabled(guildId, "random"), false);
+        assert.equal(buildGuildCommands(guildId).some(command => command.name === "random"), false);
+
+        config.editMe.default.commands.parse = true;
+        assert.equal(getServerCommandEnabled(null, "parse"), true);
+        assert.equal(buildDmCommands().some(command => command.name === "parse"), true);
+    } finally {
+        config.COMMANDS.random = previousCommands;
+        if (hadParseDefault) config.editMe.default.commands.parse = previousParse;
+        else delete config.editMe.default.commands.parse;
+        setSavedState(previousState);
     }
 });
 

@@ -21,9 +21,9 @@ const WIKIS = {
 // map a channel or category id to a wiki.
 const WIKI_MAP = {};
 
-// enable or disable slash commands globally. disabled commands are not
-// registered with discord. servers can turn individual commands off/on with
-// `editMe` below or with /panel.
+// enable or disable slash commands globally. A disabled command is an operator
+// stop that server-saved settings cannot override; explicit `editMe` command
+// defaults below may still enable or disable it for deployment-managed servers.
 const COMMANDS = {
     speedrun: false,
     contribs: false,
