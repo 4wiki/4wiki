@@ -607,11 +607,9 @@ function reconcileAcknowledgedDeliveries(target, sourceTargets) {
     const channelIds = resolveTwitterChannelIds(target?.watchConfig).map(String);
     if (!target || target.id !== "global" || !target.dbPath || !channelIds.length) return 0;
 
+    const { resolveTargetHandles } = require("./eyestalk/index.js");
     const channelSet = new Set(channelIds);
-    const globalHandles = new Set([
-        ...(Array.isArray(target.watchConfig.handles) ? target.watchConfig.handles : []),
-        target.watchConfig.handle
-    ].map(normalizeHandle).filter(Boolean));
+    const globalHandles = new Set(resolveTargetHandles(target.watchConfig).map(normalizeHandle));
     const maxAgeDays = Number(target.watchConfig.maxTweetAgeDays ?? DEFAULT_MAX_TWEET_AGE_DAYS);
     const catchUpHours = Number(target.watchConfig.catchUpMaxAgeHours ?? DEFAULT_CATCH_UP_MAX_AGE_HOURS);
     const store = new StateStore(target.dbPath);
@@ -640,20 +638,25 @@ function reconcileAcknowledgedDeliveries(target, sourceTargets) {
                         if (!acknowledgements.length) continue;
 
                         const existing = store.get(row.tweet_id);
-                        if (!existing && !globalHandles.has(normalizeHandle(row.watched_handle))) continue;
+                        const handleMatchesGlobal = globalHandles.has(normalizeHandle(row.watched_handle));
+                        if (!existing && row.watched_handle && !handleMatchesGlobal) continue;
                         if (existing?.status === TweetStatus.FILTERED) continue;
                         const deliveredSet = new Set([
                             ...readDeliveredChannels(existing),
                             ...acknowledgements
                         ]);
-                        const missing = channelIds.filter(channelId => !deliveredSet.has(channelId));
+                        const missing = handleMatchesGlobal
+                            ? channelIds.filter(channelId => !deliveredSet.has(channelId))
+                            : [];
                         const createdAt = tweetDateFromId(row.tweet_id);
                         const expired = createdAt && (
                             (maxAgeDays > 0 && Date.now() - createdAt.getTime() > maxAgeDays * DAY_MS) ||
                             !(catchUpHours > 0) ||
                             createdAt.getTime() < Date.now() - catchUpHours * HOUR_MS
                         );
-                        const shouldRetry = missing.length > 0 && !expired;
+                        const handoffPending = !existing ||
+                            String(existing.last_error || "").startsWith("catch-up pending for destination(s):");
+                        const shouldRetry = missing.length > 0 && !(expired && handoffPending);
                         const status = shouldRetry ? TweetStatus.FAILED : TweetStatus.PUBLISHED;
                         const lastError = shouldRetry
                             ? existing
@@ -707,6 +710,7 @@ function getGuildWatchStateTargets() {
 function getActiveWatchTargets(env = process.env, client = null) {
     if (config.TWITTER_WATCH?.temporarilyDisabled === true) return [];
 
+    const { resolveTargetHandles } = require("./eyestalk/index.js");
     const envOverrides = resolveEnvOverrides(env);
     const targets = [];
 
@@ -726,14 +730,10 @@ function getActiveWatchTargets(env = process.env, client = null) {
     const globalChannelIds = resolveTwitterChannelIds(globalConfig);
     if (globalConfig.enabled && globalChannelIds.length) {
         const globalChannels = new Set(globalChannelIds);
-        const globalHandles = new Set(
-            (globalConfig.handles || []).map(h => String(h).trim().replace(/^@+/, "").toLowerCase()).filter(Boolean)
-        );
+        const globalHandles = new Set(resolveTargetHandles(globalConfig).map(normalizeHandle));
         const coveringTarget = targets.find((t) => {
             const tChannels = new Set(resolveTwitterChannelIds(t.watchConfig));
-            const tHandles = new Set(
-                (t.watchConfig.handles || []).map(h => String(h).trim().replace(/^@+/, "").toLowerCase()).filter(Boolean)
-            );
+            const tHandles = new Set(resolveTargetHandles(t.watchConfig).map(normalizeHandle));
             const coversIds = [...globalChannels].every(id => tChannels.has(id)) &&
                 [...globalHandles].every(h => tHandles.has(h));
             if (!coversIds) return false;
