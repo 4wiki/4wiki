@@ -71,16 +71,9 @@ function getServerCommandEnabled(guildId, commandName) {
             return config.features.robloxGame;
         }
     }
-    const id = guildId ? String(guildId) : null;
-    const guildDefault = id ? editMe?.[id]?.commands?.[commandName] : undefined;
-    const deploymentDefault = editMe?.default?.commands?.[commandName];
-    if (typeof guildDefault === "boolean") return guildDefault;
-    if (typeof deploymentDefault === "boolean") return deploymentDefault;
-    // COMMANDS=false is an operator stop: persisted per-server toggles cannot
-    // re-enable a command that the deployment has disabled.
-    if (COMMANDS[commandName] === false) return false;
     const config = getServerConfig(guildId);
     const value = config.commands?.[commandName];
+    // a per-server choice wins over the global default in config.js.
     if (typeof value === "boolean") return value;
     return COMMANDS[commandName] !== false;
 }
