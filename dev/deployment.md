@@ -6,7 +6,7 @@
 * FFmpeg and ffprobe on the `PATH` (or pointed at with `FFMPEG_PATH` / `FFPROBE_PATH`) if audio should be sent as voice messages
 * A Discord application and bot token from the [Discord Developer Portal](https://discord.com/developers/applications)
 
-For the first run, follow [Installation](../intro/installation.md).
+For the first run, follow [Installation](../installation.md).
 
 ## Web server
 

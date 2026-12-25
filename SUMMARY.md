@@ -1,10 +1,8 @@
 # Table of contents
 
-## Introduction <a href="#intro" id="intro"></a>
-
 * [4wiki documentation](README.md "Landing")
 * [Repository](https://github.com/4wiki/4wiki)
-* [Installation](intro/installation.md)
+* [Installation](installation.md)
 
 ## <i class="fa-gears">:gears:</i> Configuration <a href="#config" id="config"></a>
 
