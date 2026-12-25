@@ -4,44 +4,6 @@ description: Which wikis a server can use, and how 4wiki chooses one for a messa
 
 # Wiki selection
 
-## Choosing the wiki
-
-Each channel can be mapped to a wiki with `WIKI_MAP`. Without a match, the wiki marked `default: true` is used; if none is marked, the first wiki is used. A server can replace its map with the **Wiki configuration** editor in `/panel` (see [Wiki map](wiki-selection.md#wiki-map)).
-
-## Adding a wiki
-
-Add its entry to `WIKIS`, then update `WIKI_MAP` or any status messages that should mention it. Discord channel, category and emoji IDs can be copied with Discord's Developer Mode. Emoji values are optional.
-
-### Example: add a wiki and map channels to it
-
-```js
-const WIKIS = {
-    "wikipedia-en": {
-        name: "English Wikipedia",
-        baseUrl: "https://en.wikipedia.org",
-        apiEndpoint: "https://en.wikipedia.org/w/api.php",
-        articlePath: "https://en.wikipedia.org/wiki/",
-        prefix: "wikipedia",
-        default: true
-    },
-    "example-wiki": {
-        name: "Example Wiki",
-        baseUrl: "https://wiki.example.com",
-        apiEndpoint: "https://wiki.example.com/w/api.php",
-        articlePath: "https://wiki.example.com/wiki/",
-        prefix: "example",
-        emoji: "123456789012345678"
-    }
-};
-
-const WIKI_MAP = {
-    "123456789012345678": "example-wiki", // a channel ID
-    "987654321098765432": "wikipedia-en"  // a category ID
-};
-```
-
-`emoji` is optional, and `default: true` marks the fallback wiki when a channel has no mapping.
-
 ## Configuring wikis in the panel
 
 The **Wiki configuration** modal manages which wikis the server can use. It has four parts: the default wiki select, the wiki map, the wiki catalogue as JSON, and a removal field. All four are validated together, so an error in any field leaves the saved configuration untouched.
@@ -52,22 +14,27 @@ To find it in the admin panel, open **Wiki configuration**.
 
 The select sets the wiki used when no channel mapping matches. Its description shows the wiki's address.
 
-* If a new wiki is added with `"default": true` and the select still shows the current default, the new wiki becomes the default.
-* A choice in the select wins over `"default": true`.
-* Save a newly added wiki first, reopen the editor, then select it as default.
+* If a new wiki is added with `"default": true` in [the JSON](wiki-selection.md#wikis-json) and the select still shows the current default, the new wiki becomes the default.
+* However, a choice in the select wins over `"default": true`.
+
+{% hint style="info" %}
+Recommended method: save a newly added wiki first, reopen the editor, then select it as default.
+{% endhint %}
 
 ### Wiki map
+
+Wiki maps are an optional way to make specific channels have different default wikis. This is useful for wiki servers which focus on multiple wiki sites.&#x20;
 
 Maps a Discord channel or category ID to a wiki. One entry per line:
 
 ```
+<channel/category ID>: Wiki name,
 123456789012345678: Doors,
 987654321098765432: Untitled Tag Game
 ```
 
 * The left side is a Discord channel or category ID (17-20 digits).
 * The right side is a wiki **name** or **prefix**. Names are matched case-insensitively; if two wikis share a name, use the exact capitalisation.
-* Quotes and commas are optional.
 * The placeholder `000000000000000000: Wiki Name` is ignored when submitted unchanged.
 * An empty field clears the map.
 * A mapped wiki must already be in the catalogue. Add it in the JSON field in the same save, or save it first.
@@ -143,9 +110,50 @@ Old Wiki, DOORS Wiki
 
 * A single value that matches a wiki name exactly is treated as one name, even if it contains a comma.
 * At least one wiki must remain; removing everything fails with "At least one wiki is required."
-* Removing a wiki takes it out of the catalogue. Update any channel mapping or default that still points at it.
 
-### Common error messages
+{% hint style="danger" %}
+Removing a wiki takes it out of the catalogue. Update any channel mapping or default that still points at it.
+{% endhint %}
+
+## Configuration in config.js
+
+Each channel can be mapped to a wiki with `WIKI_MAP`. Without a match, the wiki marked `default: true` is used; if none is marked, the first wiki is used. A server can replace its map with the **Wiki configuration** editor in `/panel` (see [Wiki map](wiki-selection.md#wiki-map)).
+
+### Adding a wiki in config.js
+
+Add its entry to `WIKIS`, then update `WIKI_MAP` or any status messages that should mention it. Discord channel, category and emoji IDs can be copied with Discord's Developer Mode. Emoji values are optional.
+
+#### Example: add a wiki and map channels to it
+
+```js
+const WIKIS = {
+    "wikipedia-en": {
+        name: "English Wikipedia",
+        baseUrl: "https://en.wikipedia.org",
+        apiEndpoint: "https://en.wikipedia.org/w/api.php",
+        articlePath: "https://en.wikipedia.org/wiki/",
+        prefix: "wikipedia",
+        default: true
+    },
+    "example-wiki": {
+        name: "Example Wiki",
+        baseUrl: "https://wiki.example.com",
+        apiEndpoint: "https://wiki.example.com/w/api.php",
+        articlePath: "https://wiki.example.com/wiki/",
+        prefix: "example",
+        emoji: "123456789012345678"
+    }
+};
+
+const WIKI_MAP = {
+    "123456789012345678": "example-wiki", // a channel ID
+    "987654321098765432": "wikipedia-en"  // a category ID
+};
+```
+
+`emoji` is optional, and `default: true` marks the fallback wiki when a channel has no mapping.
+
+## Common error messages
 
 | Message                                                                            | Fix                                                                      |
 | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
