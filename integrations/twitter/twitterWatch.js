@@ -651,6 +651,8 @@ function getGuildWatchStateTargets() {
 }
 
 function getActiveWatchTargets(env = process.env, client = null) {
+    if (config.TWITTER_WATCH?.temporarilyDisabled === true) return [];
+
     const envOverrides = resolveEnvOverrides(env);
     const targets = [];
 
@@ -742,6 +744,7 @@ async function reconcileRetainedChains(activeIds) {
 }
 
 async function prefetchConfiguredChannels(client, env = process.env) {
+    if (config.TWITTER_WATCH?.temporarilyDisabled === true) return;
     if (!client?.channels?.fetch) return;
     const envOverrides = resolveEnvOverrides(env);
     const watchConfigs = getTwitterWatchGuildConfigs().map(entry => ({
@@ -764,6 +767,8 @@ async function prefetchConfiguredChannels(client, env = process.env) {
 }
 
 function hasConfiguredWatchTarget(env = process.env) {
+    if (config.TWITTER_WATCH?.temporarilyDisabled === true) return false;
+
     const envOverrides = resolveEnvOverrides(env);
     const guildTargetExists = getTwitterWatchGuildConfigs().some(entry => {
         const watchConfig = { ...entry.config, ...envOverrides };

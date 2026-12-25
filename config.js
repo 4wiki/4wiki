@@ -53,6 +53,9 @@ const FEATURES = {
     contributionScores: false
 };
 
+// Optional follow-up notice sent ephemerally after an authorized /panel opens.
+const ADMIN_PANEL_NOTICE = "Heads up, the Twitter watcher is off for now because our Twitter APIs aren't working. We'll turn it back on once they're back up!";
+
 // named shortcuts for /game and [[game:...]]: add entries here to grow the
 // list. a value is a roblox place id or a game link. servers can override the
 // whole list with Game shortcuts in /panel.
@@ -245,6 +248,8 @@ const TALK_WIKI = "doors-en";
 // disabled by default so existing deployments are unaffected until configured.
 const TWITTER_WATCH = {
     enabled: false,
+    // temporary global kill switch; this takes precedence over saved server settings.
+    temporarilyDisabled: true,
     channelId: "",
     handles: [],
     intervalMs: 10 * 60 * 1000,
@@ -281,6 +286,7 @@ module.exports = {
     WIKI_MAP,
     COMMANDS,
     FEATURES,
+    ADMIN_PANEL_NOTICE,
     GAME_SHORTCUTS,
     ADMIN_USER_IDS,
     CONFIG_BACKUP,

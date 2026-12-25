@@ -1,5 +1,6 @@
 const { CheckboxBuilder, LabelBuilder, MessageFlags, ModalBuilder, TextInputStyle } = require("discord.js");
 
+const { ADMIN_PANEL_NOTICE } = require("../config.js");
 const { resetServerOverrides, getServerProfile, applyServerProfile, getContainerColor } = require("../functions/serverConfig.js");
 
 const { registerPanelModal, getPanelModal } = require("./panel/registry.js");
@@ -28,7 +29,15 @@ async function handleAdminCommand(interaction) {
     }
 
     try {
-        return await interaction.reply(buildPanelPayload(interaction.guild));
+        const reply = await interaction.reply(buildPanelPayload(interaction.guild));
+        const notice = typeof ADMIN_PANEL_NOTICE === "string" ? ADMIN_PANEL_NOTICE.trim() : "";
+        if (notice) {
+            await interaction.followUp({
+                content: notice,
+                flags: MessageFlags.Ephemeral
+            }).catch(error => console.warn("Failed to send admin panel notice:", error.message));
+        }
+        return reply;
     } catch (error) {
         console.error("Failed to open the admin panel:", error);
         return interaction.reply({
