@@ -1,52 +1,47 @@
-const {
-    findCanonicalTitle,
-    getPageData,
-    getSectionContent,
-    getSectionChoices,
-    linkIntroductionPageName,
-    resolveInterwikiPage,
-} = require("../functions/page.js");
-const { getRandomPage, getRandomRootPage } = require("../functions/random.js");
-const { getUserProfile } = require("../functions/user.js");
+const { findCanonicalTitle, getPageData, getSectionContent, getSectionChoices, linkIntroductionPageName, resolveInterwikiPage, buildPageEmbed, getPageUrl } = require("../functions/page.js");
+const { getRandomPage, getRandomRootPage, getRandomCategoryMember } = require("../functions/random.js");
+const { getUserProfile, buildUserEmbed } = require("../functions/user.js");
 const { handleFileRequest } = require("../functions/file.js");
 const { handleContribScoresRequest } = require("../functions/contribs.js");
-const {
-    handleSpeedrunRequest,
-    SB64_VARIABLES,
-    SB64_DEFAULTS,
-    SR_CATEGORY_IDS,
-    SR_VARIABLES,
-    SR_DEFAULTS
-} = require("../functions/speedrun.js");
-const {
-    WIKIS,
-    COMMANDS,
-    EMOJIS,
-    NOT_FOUND_DELETE_MS
-} = require("../config.js");
-const { getBotName, getBotUserAgent } = require("./name.js");
-const { fetch, truncateToParagraphs: truncateContentToParagraphs, assertJsonResponse } = require("../functions/utils.js");
+const { handleSpeedrunRequest, SB64_VARIABLES, SB64_DEFAULTS, SR_CATEGORY_IDS, SR_VARIABLES, SR_DEFAULTS, UTG_VARIABLES } = require("../integrations/speedrun/speedrun.js");
+const { findOutfit, getOutfitChoices, buildOutfitResponse } = require("../exclusive/utgwiki/cosmetic.js");
+const { resolveGameInput, searchRobloxGames, fetchRobloxGame, buildGameMessage, fetchUniversePlaces, fetchPlaceIcon, buildPlaceDetailsMessage } = require("../functions/robloxGame.js");
+const { handleAdminInteraction, buildModal } = require("./adminPanel.js");
+const { handleUploadInteraction } = require("../exclusive/doorswiki/uploadfile.js");
+const { getWikiChoicesFor } = require("./commands.js");
+const { getServerCommandEnabled, isSpeedrunGameEnabled, getEnabledWikiKeys, getDefaultWikiKey, getServerWiki, getServerWikis, getServerConfig, getSavedConfig, getContribsEmoji, getGameShortcuts, getUserLookupConfig, getInterwikiRoles, getServerFeature, isWikiEnabled } = require("../functions/serverConfig.js");
+const { WIKIS, NOT_FOUND_DELETE_MS, COSMETIC } = require("../config.js");
+const { getBotUserAgent } = require("./name.js");
+const { fetch, truncateToParagraphs: truncateContentToParagraphs, assertJsonResponse, markEmojiInvalid } = require("../functions/utils/index.js");
+const { isPrivateAddress, assertPublicDestination } = require("../functions/utils/net.js");
 
-const {
-    ContainerBuilder,
-    SectionBuilder,
-    TextDisplayBuilder,
-    MediaGalleryBuilder,
-    MediaGalleryItemBuilder,
-    ButtonBuilder,
-    ButtonStyle,
-    ActionRowBuilder,
-    MessageFlags
-} = require("discord.js");
+const { ButtonBuilder, ButtonStyle, ActionRowBuilder, AttachmentBuilder, MessageFlags } = require("discord.js");
 
 
 const responseMap = new Map();
 const botToAuthorMap = new Map();
 const SINGLE_WIKI_KEY = Object.keys(WIKIS).length === 1 ? Object.keys(WIKIS)[0] : null;
-const toggleContribScore = COMMANDS.contribs === true;
+
+function isContribScoreEnabled(guildId) {
+    // dms have no server configuration, and /contribs is registered there.
+    if (!guildId) return true;
+    return getServerCommandEnabled(guildId, 'contribs') && getServerFeature(guildId, 'contributionScores');
+}
+
+function getStringOption(interaction, name) {
+    try {
+        return interaction.options.getString(name);
+    } catch {
+        return null;
+    }
+}
 
 function getInteractionWikiKey(interaction, allowRandom = false) {
-    return interaction.options.getString('wiki') || SINGLE_WIKI_KEY || (allowRandom ? nextRandomWikiKey() : null);
+    const requested = getStringOption(interaction, 'wiki');
+    if (requested) return requested;
+    const serverDefault = getDefaultWikiKey(interaction.guildId);
+    if (serverDefault) return serverDefault;
+    return SINGLE_WIKI_KEY || (allowRandom ? nextRandomWikiKey(interaction.guildId) : null);
 }
 
 function getEphemeralReplyOptions(interaction) {
@@ -57,9 +52,121 @@ function getWikiDisplayName(wikiConfig) {
     return String(wikiConfig.name || '').replace(/\s+Wiki$/i, '');
 }
 
-function nextRandomWikiKey() {
-    const keys = Object.keys(WIKIS);
+function nextRandomWikiKey(guildId) {
+    const enabled = getEnabledWikiKeys(guildId);
+    const keys = enabled.length ? enabled : Object.keys(WIKIS);
     return keys[Math.floor(Math.random() * keys.length)];
+}
+
+// suggested wiki hosts for the url option (autocomplete only; any URL works).
+const WIKI_URL_SUGGESTIONS = [
+    "tagging.wiki", "farm.miraheze.org", "fischipedia.org", "sb64.conecorp.cc", "sr.conecorp.cc",
+    "abj.conecorp.cc", "doorsgame.wiki", "zh.doorsgame.wiki", "pt-br.doorsgame.wiki",
+    "fr.doorsgame.wiki", "pl.doorsgame.wiki", "de.doorsgame.wiki", "ru.doorsgame.wiki",
+    "wiki.blockate.com", "housing.miraheze.org", "sewh.miraheze.org", "cafe.miraheze.org"
+];
+
+function isPublicHostname(host) {
+    const lower = String(host || "").toLowerCase();
+    if (!lower || lower === "localhost" || lower.endsWith(".localhost") ||
+        lower.endsWith(".local") || lower.endsWith(".internal")) return false;
+    // ip literals (v4, v6 or v4-mapped) are classified like any other destination.
+    return !isPrivateAddress(lower);
+}
+
+const articlePathCache = new Map();
+const ARTICLE_PATH_CACHE_MS = 6 * 60 * 60 * 1000;
+
+// dms (and private channels) take a wiki URL instead of a preset key.
+function wikiFromUrl(rawUrl) {
+    const cleaned = String(rawUrl || "").trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+    const host = cleaned.split("/")[0].toLowerCase();
+    if (!host) return null;
+    // validate the hostname without its port (or IPv6 brackets) so
+    // "127.0.0.1:8080" is still recognised as a private destination.
+    const hostname = host
+        .replace(/^(\[[^\]]+\])(?::\d+)?$/, "$1")
+        .replace(/:\d+$/, "");
+    // only public destinations are allowed for URL-derived wikis.
+    if (!isPublicHostname(hostname)) return null;
+
+    const match = Object.values(WIKIS).find(wiki => {
+        try {
+            return new URL(wiki.baseUrl).host.toLowerCase() === host;
+        } catch {
+            return false;
+        }
+    });
+    if (match) return match;
+
+    const cached = articlePathCache.get(host);
+    const cachedArticlePath = cached && Date.now() < cached.expiresAt ? cached.articlePath : null;
+    const cachedApiEndpoint = cached && Date.now() < cached.expiresAt ? cached.apiEndpoint : null;
+
+    return {
+        name: host,
+        baseUrl: `https://${host}`,
+        apiEndpoint: cachedApiEndpoint || `https://${host}/w/api.php`,
+        articlePath: cachedArticlePath || `https://${host}/`,
+        prefix: host.split(".")[0].slice(0, 16),
+        _fromUrlHost: cachedArticlePath ? null : host
+    };
+}
+
+async function resolveWikiArticlePath(wikiConfig) {
+    if (!wikiConfig?._fromUrlHost) return wikiConfig;
+    const host = wikiConfig._fromUrlHost;
+    const cached = articlePathCache.get(host);
+    if (cached && Date.now() < cached.expiresAt) {
+        return { ...wikiConfig, articlePath: cached.articlePath, apiEndpoint: cached.apiEndpoint };
+    }
+
+    for (const apiPath of ["/w/api.php", "/api.php"]) {
+        const apiEndpoint = `https://${host}${apiPath}`;
+        try {
+            const res = await fetch(`${apiEndpoint}?action=query&meta=siteinfo&siprop=general&format=json&formatversion=2`, {
+                headers: { "User-Agent": getBotUserAgent() },
+                signal: AbortSignal.timeout(3000),
+                validateDestination: true,
+                logLabel: "resolveWikiArticlePath"
+            });
+            if (!res.ok) continue;
+            const general = (await res.json()).query?.general;
+            if (!general) continue;
+            let server = String(general.server || `https://${host}`).replace(/\/+$/, "");
+            if (server.startsWith("//")) server = `https:${server}`;
+            await assertPublicDestination(server);
+            let articlePath = String(general.articlepath || "/").replace(/\$1$/, "");
+            if (!articlePath.startsWith("/")) articlePath = `/${articlePath}`;
+            if (!articlePath.endsWith("/") && !articlePath.includes("?") && !articlePath.endsWith("=")) {
+                articlePath += "/";
+            }
+            const resolved = `${server}${articlePath}`;
+            articlePathCache.set(host, { articlePath: resolved, apiEndpoint, expiresAt: Date.now() + ARTICLE_PATH_CACHE_MS });
+            pruneMap(articlePathCache, 500);
+            return { ...wikiConfig, articlePath: resolved, apiEndpoint };
+        } catch {
+            // try next path
+        }
+    }
+    return wikiConfig;
+}
+
+function resolveWikiConfig(interaction, allowRandom = false) {
+    const url = getStringOption(interaction, 'url');
+    if (url) return wikiFromUrl(url);
+    const key = getInteractionWikiKey(interaction, allowRandom);
+    return getServerWiki(interaction.guildId, key);
+}
+
+async function resolveWikiConfigAsync(interaction, allowRandom = false) {
+    return resolveWikiArticlePath(resolveWikiConfig(interaction, allowRandom));
+}
+
+// /cosmetic reads the wiki configured for this server (defaults to the UTG wiki).
+function getCosmeticWikiConfig(guildId) {
+    const key = getServerConfig(guildId)?.cosmeticWiki || 'untitled-tag-game';
+    return getServerWiki(guildId, key) || getServerWiki(guildId, 'untitled-tag-game');
 }
 
 function pruneMap(map, maxSize = 1000) {
@@ -69,6 +176,23 @@ function pruneMap(map, maxSize = 1000) {
     }
 }
 
+// remembers who a card belongs to, so its buttons can check the owner later.
+function trackCardOwner(response, userId) {
+    if (!response?.id || !userId) return response;
+    botToAuthorMap.set(response.id, userId);
+    pruneMap(botToAuthorMap);
+    return response;
+}
+
+function replyWithError(target, payload) {
+    if (target.replied) return target.followUp(payload).catch(() => {});
+    if (target.deferred) {
+        if (target.isMessageComponent?.()) return target.followUp(payload).catch(() => {});
+        return target.editReply({ content: payload.content }).catch(() => {});
+    }
+    return target.reply(payload).catch(() => {});
+}
+
 function sendInteractionError(interaction, error, tag) {
     console.error(`Error handling ${tag} interaction:`, error);
     if (error?.code === 10062) {
@@ -76,19 +200,16 @@ function sendInteractionError(interaction, error, tag) {
         return;
     }
 
-    const errorMsg = { content: 'An error occurred while processing your request.', flags: MessageFlags.Ephemeral };
-    if (interaction.replied || interaction.deferred) {
-        return interaction.followUp(errorMsg).catch(() => {});
-    } else {
-        return interaction.reply(errorMsg).catch(() => {});
-    }
+    return replyWithError(interaction, { content: 'An error occurred while processing your request.', flags: MessageFlags.Ephemeral });
 }
 
 async function fetchWikiChoices(wikiConfig, params, listKey, isFileSearch) {
     try {
         const res = await fetch(`${wikiConfig.apiEndpoint}?${params.toString()}`, {
             headers: { "User-Agent": getBotUserAgent() },
-            signal: AbortSignal.timeout(3000)
+            signal: AbortSignal.timeout(3000),
+            validateDestination: true,
+            logLabel: "fetchWikiChoices"
         });
         if (!res.ok) {
             console.warn(`Wiki API returned ${res.status} for ${listKey} (${wikiConfig.apiEndpoint})`);
@@ -115,6 +236,58 @@ async function fetchWikiChoices(wikiConfig, params, listKey, isFileSearch) {
         return results;
     } catch (err) {
         console.error(`Fetch error for ${listKey}:`, err);
+        return [];
+    }
+}
+
+async function getCategoryChoices(wikiConfig, prefix) {
+    try {
+        const request = async acprop => {
+            const params = new URLSearchParams({
+                action: 'query',
+                format: 'json',
+                formatversion: '2',
+                list: 'allcategories',
+                acprefix: String(prefix || '').trim(),
+                aclimit: '25',
+                acprop
+            });
+            const res = await fetch(`${wikiConfig.apiEndpoint}?${params.toString()}`, {
+                headers: { "User-Agent": getBotUserAgent() },
+                signal: AbortSignal.timeout(3000),
+                validateDestination: true,
+                logLabel: "getCategoryChoices"
+            });
+            if (!res.ok) return null;
+            const json = await res.json();
+            if (json.error) return null;
+            return json.query?.allcategories || [];
+        };
+
+        // page/file counts distinguish a category with only subcategories from
+        // one with members. older wikis only know the aggregate size.
+        const categories = await request('size|pages|files') ?? await request('size') ?? [];
+        // older wikis return the name as `*`, some as `category`, newer as `name`.
+        return categories
+            .map(category => ({
+                name: String(category.name ?? category.category ?? category["*"] ?? ""),
+                size: category.size,
+                pages: category.pages,
+                files: category.files
+            }))
+            .filter(category => {
+                if (!category.name || category.name.length > 100) return false;
+                // when the API reports page/file counts, a category holding
+                // only subcategories has none of them and is skipped.
+                if (category.pages !== undefined || category.files !== undefined) {
+                    return (Number(category.pages) || 0) + (Number(category.files) || 0) > 0;
+                }
+                // fallback for wikis that only provide the aggregate size.
+                return category.size === undefined || Number(category.size) > 0;
+            })
+            .map(category => ({ name: category.name, value: category.name }));
+    } catch (err) {
+        console.warn("Failed to fetch categories:", err.message);
         return [];
     }
 }
@@ -181,91 +354,114 @@ async function getAutocompleteChoices(wikiConfig, listType, prefix) {
     return finalChoices;
 }
 
-function buildPageEmbed(title, content, imageUrl, wikiConfig, gallery = null, buttonEmoji = null) {
-    const container = new ContainerBuilder();
-
-    const hasContent = content && content !== "No content available.";
-    const hasGallery = gallery && gallery.length > 0;
-    // This is used by both the media gallery and its overflow button.
-    const galleryLimit = hasGallery
-        ? (gallery.length >= 9 ? 9 : gallery.length >= 6 ? 6 : gallery.length >= 4 ? 4 : 1)
-        : 0;
-
-    const isOnlyGalleryHeader = hasContent && content.trim() === "## Gallery";
-    const shouldShowTextSection = hasContent && !(isOnlyGalleryHeader && hasGallery);
-
-    const showEmbed = shouldShowTextSection || hasGallery;
-
-    if (showEmbed) {
-        const mainSection = new SectionBuilder();
-
-        if (shouldShowTextSection) {
-            const hasImage = !hasGallery && typeof imageUrl === "string" && imageUrl.trim() !== "";
-            if (hasImage) {
-                mainSection.addTextDisplayComponents([new TextDisplayBuilder().setContent(content)]);
-                mainSection.setThumbnailAccessory(thumbnail => thumbnail.setURL(imageUrl));
-                container.addSectionComponents(mainSection);
-            } else {
-                container.addTextDisplayComponents(new TextDisplayBuilder().setContent(content));
-            }
-        }
-
-        if (hasGallery) {
-            const mediaGallery = new MediaGalleryBuilder();
-            gallery.slice(0, galleryLimit).forEach(item => {
-                const galleryItem = new MediaGalleryItemBuilder().setURL(item.url);
-                if (item.caption) {
-                    galleryItem.setDescription(item.caption.slice(0, 1000));
-                }
-                mediaGallery.addItems(galleryItem);
-            });
-            container.addMediaGalleryComponents(mediaGallery);
-        }
+const sharp = (() => {
+    try {
+        return require("sharp");
+    } catch {
+        return null;
     }
+})();
 
-    if (title) {
-        try {
-            const pageUrl = getPageUrl(title, wikiConfig);
+// interwiki links can be restricted to specific roles per server.
+function canUseInterwiki(source) {
+    const guildId = source?.guildId;
+    if (!guildId) return true;
 
-            const row = new ActionRowBuilder();
-            const btn = new ButtonBuilder()
-                .setLabel((title === "Special:ContributionScores" ? "View list" : String(title)).slice(0, 80))
-                .setStyle(ButtonStyle.Link)
-                .setURL(pageUrl);
+    const roles = getInterwikiRoles(guildId);
+    // empty (or @everyone) means everyone.
+    if (roles.length === 0 || roles.includes(String(guildId))) return true;
 
-            if (buttonEmoji || wikiConfig.emoji) {
-                btn.setEmoji(buttonEmoji || wikiConfig.emoji);
-            }
-
-            if (btn) row.addComponents(btn);
-            if (hasGallery && gallery.length > galleryLimit) {
-                row.addComponents(new ButtonBuilder()
-                    .setLabel(`View ${gallery.length - galleryLimit} more`.slice(0, 80))
-                    .setStyle(ButtonStyle.Link)
-                    .setURL(pageUrl));
-            }
-            if (row.components.length > 0) container.addActionRowComponents(row);
-        } catch (err) {
-            console.warn("Failed to build link button:", err.message);
-        }
-    }
-
-    return container;
+    const member = source.member;
+    if (!member) return false;
+    return Boolean(member.roles?.cache?.some(role => roles.includes(role.id)));
 }
 
-function getPageUrl(title, wikiConfig) {
-    if (title === "Special:ContributionScores") {
-        return `${wikiConfig.articlePath}Special:ContributionScores?utm_source=${encodeURIComponent(getBotName())}`;
-    }
+// resolves a discord username (from wiki socials) to a user id. cached users
+// first, then a member search when the GuildMembers intent allows it; with no
+// match the caller keeps the normal wiki link.
+async function resolveDiscordUserId(source, discordUsername) {
+    const name = String(discordUsername || "").trim().toLowerCase();
+    if (!name) return null;
 
-    const titleStr = String(title);
-    const separator = titleStr.includes(" § ") ? " § " : "#";
-    const index = titleStr.indexOf(separator);
-    const pageOnly = index === -1 ? titleStr : titleStr.slice(0, index);
-    const fragment = index === -1 ? undefined : titleStr.slice(index + separator.length);
-    const parts = pageOnly.split(':').map(part => encodeURIComponent(part.replace(/ /g, "_")));
-    const anchor = fragment ? `#${encodeURIComponent(fragment.replace(/ /g, '_'))}` : '';
-    return `${wikiConfig.articlePath}${parts.join(':')}?utm_source=${encodeURIComponent(getBotName())}${anchor}`;
+    // exact username only: display names are not unique, so matching a global
+    // name could mention the wrong user.
+    const matchesName = user =>
+        String(user?.username || "").toLowerCase() === name;
+
+    const cached = source.client?.users?.cache?.find(matchesName);
+    if (cached) return cached.id;
+
+    const guild = source.guild;
+    if (guild?.members) {
+        try {
+            const members = await guild.members.search({ query: discordUsername, limit: 10 });
+            const member = members?.find?.(item => matchesName(item.user));
+            if (member) return member.id;
+        } catch (error) {
+            // missing intent or permissions: fall back to the wiki link.
+            console.warn(`Member search for "${discordUsername}" failed (${error.code || "error"}):`, error.message);
+        }
+    }
+    return null;
+}
+
+function isSvgUrl(value) {
+    return /\.svg($|[?/])/i.test(String(value || ""));
+}
+
+function isPublicHttpUrl(value) {
+    try {
+        const url = new URL(String(value));
+        if (url.protocol !== "http:" && url.protocol !== "https:") return false;
+        return isPublicHostname(url.hostname);
+    } catch {
+        return false;
+    }
+}
+
+async function resolvePageImage(imageUrl, imageSvgUrl) {
+    // only rasterize when there really is an SVG to convert.
+    if (!imageSvgUrl || !isSvgUrl(imageSvgUrl) || !sharp || !isPublicHttpUrl(imageSvgUrl)) {
+        return { url: imageUrl, files: [] };
+    }
+    try {
+        const res = await fetch(imageSvgUrl, {
+            headers: { "User-Agent": getBotUserAgent() },
+            signal: AbortSignal.timeout(8000),
+            validateDestination: true
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const body = Buffer.from(await res.arrayBuffer());
+        if (!/svg/i.test(res.headers.get("content-type") || "") && !/<svg[\s>]/i.test(body.subarray(0, 512).toString("utf8"))) {
+            throw new Error("response is not an SVG");
+        }
+        const buffer = await sharp(body, { density: 192 }).png().toBuffer();
+        const name = `page-image-${Date.now()}.png`;
+        return { url: `attachment://${name}`, files: [new AttachmentBuilder(buffer, { name })] };
+    } catch (error) {
+        console.warn("Could not rasterize the page image, using the wiki thumbnail:", error.message);
+        return { url: imageUrl, files: [] };
+    }
+}
+
+function isInvalidEmojiError(error) {
+    const text = JSON.stringify(error?.rawError || error?.message || "");
+    return error?.code === 50035 && text.includes("COMPONENT_INVALID_EMOJI");
+}
+
+// converts builders to raw component json with every emoji removed.
+function withoutEmojis(components) {
+    const walk = node => {
+        if (!node || typeof node !== "object") return node;
+        if (Array.isArray(node)) return node.map(walk);
+        const copy = { ...node };
+        delete copy.emoji;
+        for (const [key, value] of Object.entries(copy)) copy[key] = walk(value);
+        return copy;
+    };
+    return (components || []).map(component =>
+        walk(typeof component?.toJSON === "function" ? component.toJSON() : component)
+    );
 }
 
 function buildPageButtons(pageRequests) {
@@ -291,8 +487,23 @@ function isInteractionTarget(target) {
     return Boolean(target && (target.editReply || target.followUp));
 }
 
+// /game cards are owned by the user who ran the command. when that record is
+// gone (restart, pruning) nobody may operate the card: ask for a fresh /game.
+function checkCardOwner(interaction) {
+    const authorId = botToAuthorMap.get(interaction.message?.id);
+    if (!authorId) {
+        interaction.reply({ content: "I lost track of who ran this command. Run /game again.", flags: MessageFlags.Ephemeral }).catch(() => {});
+        return false;
+    }
+    if (interaction.user.id !== authorId) {
+        interaction.reply({ content: "You don't have permission to do this action", flags: MessageFlags.Ephemeral }).catch(() => {});
+        return false;
+    }
+    return true;
+}
+
 function scheduleNotFoundDeletion(response, target) {
-    // Single-link "not found" replies are temporary, and only regular
+    // single-link "not found" replies are temporary, and only regular
     // messages (not interactions) can be deleted by the bot.
     if (isInteractionTarget(target) || !response?.delete) return;
     const deleteTimeout = setTimeout(() => response.delete().catch(() => {}), NOT_FOUND_DELETE_MS);
@@ -300,7 +511,7 @@ function scheduleNotFoundDeletion(response, target) {
 }
 
 async function handleMultiplePageRequests(pageRequests, messageOrInteraction, botMessageToEdit = null) {
-    // Confirm each page exists and keep its canonical title so button labels
+    // confirm each page exists and keep its canonical title so button labels
     // use the page's real capitalisation instead of the text the user typed.
     const resolved = await Promise.all(pageRequests.map(async request => {
         const rawName = String(request.rawPageName);
@@ -316,7 +527,9 @@ async function handleMultiplePageRequests(pageRequests, messageOrInteraction, bo
             };
         }
 
-        const interwikiPage = await resolveInterwikiPage(request.rawPageName, request.wikiConfig);
+        const interwikiPage = canUseInterwiki(messageOrInteraction)
+            ? await resolveInterwikiPage(request.rawPageName, request.wikiConfig)
+            : null;
         if (!interwikiPage) return { request, label: null };
 
         return {
@@ -367,12 +580,12 @@ async function handleMultiplePageRequests(pageRequests, messageOrInteraction, bo
             buttonsResponse = await messageOrInteraction.channel?.send(payload);
         }
     } else if (botMessageToEdit) {
-        // Nothing valid remains after an edit, so remove the stale button message.
+        // nothing valid remains after an edit, so remove the stale button message.
         await botMessageToEdit.delete().catch(() => {});
     }
 
-    // Missing pages are reported in a separate, temporary message. When several
-    // are missing from the same wiki they are joined with commas in one notice.
+    // missing pages are reported in a separate, temporary message. when several
+    // are missing from the same wiki they're joined with commas in one notice.
     for (const { wikiConfig, pageNames } of missingByWiki.values()) {
         const subject = pageNames.length === 1
             ? `Page "${pageNames[0]}"`
@@ -402,55 +615,18 @@ async function handleMultiplePageRequests(pageRequests, messageOrInteraction, bo
     return buttonsResponse;
 }
 
-function buildUserEmbed(profile, wikiConfig) {
-    const container = new ContainerBuilder();
-    const groupText = profile.groups.length > 1
-        ? `${profile.groups.slice(0, -1).join(", ")} & ${profile.groups.at(-1)}`
-        : profile.groups[0] || "";
-    const groupLine = groupText ? `-# ${groupText}` : "";
-    const content = [
-        `## [@${profile.username}](${profile.profileUrl})`,
-        groupLine,
-        profile.content ? truncateContentToParagraphs(profile.content, 2, 500) : ""
-    ].filter(Boolean).join("\n");
-
-    const section = new SectionBuilder();
-    section.addTextDisplayComponents([new TextDisplayBuilder().setContent(content)]);
-    if (profile.avatarUrl) {
-        section.setThumbnailAccessory(thumbnail => thumbnail.setURL(profile.avatarUrl));
-    }
-    if (profile.avatarUrl) {
-        container.addSectionComponents(section);
-    } else {
-        container.addTextDisplayComponents(new TextDisplayBuilder().setContent(content));
-    }
-
-    const row = new ActionRowBuilder();
-    const button = new ButtonBuilder()
-        .setLabel(`User:${profile.username}`.slice(0, 80))
-        .setStyle(ButtonStyle.Link)
-        .setURL(`${profile.profileUrl}?utm_source=${encodeURIComponent(getBotName())}`);
-    if (wikiConfig.emoji) button.setEmoji(wikiConfig.emoji);
-    row.addComponents(button);
-    if (Number.isFinite(profile.editCount)) {
-        row.addComponents(new ButtonBuilder()
-            .setLabel(`${profile.editCount.toLocaleString('en-US')} edits`.slice(0, 80))
-            .setStyle(ButtonStyle.Link)
-            .setURL(`${profile.contribsUrl}?utm_source=${encodeURIComponent(getBotName())}`));
-    }
-    container.addActionRowComponents(row);
-    return container;
-}
-
 async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, botMessageToEdit = null, buttonEmoji = null) {
-    if (String(rawPageName).trim().toLowerCase() === "special:contributionscores") {
+    // only intercept the special page while contribution scores are enabled;
+    // otherwise it's handled like any other page.
+    const contribScoreEnabled = isContribScoreEnabled(messageOrInteraction.guildId);
+    if (String(rawPageName).trim().toLowerCase() === "special:contributionscores" && contribScoreEnabled) {
         return await handleContribScoresRequest(messageOrInteraction, {
-            toggleContribScore,
-            WIKIS,
+            toggleContribScore: contribScoreEnabled,
+            emoji: getContribsEmoji(messageOrInteraction.guildId),
+            WIKIS: getServerWikis(messageOrInteraction.guildId),
             buildPageEmbed,
             botToAuthorMap,
             pruneMap,
-            MessageFlags,
             wikiConfig
         });
     }
@@ -461,19 +637,21 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
     );
 
     if (explicitWiki) {
-        // Keep config.js prefixes ahead of the interwiki map, including for
+        // keep config.js prefixes ahead of the interwiki map, including for
         // callers such as slash commands that bypass initialise.js.
         wikiConfig = explicitWiki;
         rawPageName = explicitPrefix[2].trim();
     } else {
         // namespace links are also valid page names. check the configured wiki
-        // first so [[File:...]] and [[User:...]] do not trigger a slow
+        // first so [[File:...]] and [[User:...]] don't trigger a slow
         // interwiki lookup when the local page exists.
         const localPageName = String(rawPageName).split('#', 1)[0].trim();
         const localPage = await getPageData(localPageName, wikiConfig, { allowSearch: false });
 
         if (!localPage) {
-            const interwikiPage = await resolveInterwikiPage(rawPageName, wikiConfig);
+            const interwikiPage = canUseInterwiki(messageOrInteraction)
+                ? await resolveInterwikiPage(rawPageName, wikiConfig)
+                : null;
             if (interwikiPage) {
                 wikiConfig = interwikiPage.wikiConfig;
                 rawPageName = interwikiPage.pageName;
@@ -485,9 +663,7 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
         return await handleFileRequest(wikiConfig, rawPageName.slice(5).trim(), messageOrInteraction);
     }
 
-    const isInteraction = (interaction) => interaction && (interaction.editReply || interaction.followUp);
-
-    const smartReply = async (payload) => {
+    const send = async (payload) => {
         if (botMessageToEdit) {
             try {
                 return await botMessageToEdit.edit(payload);
@@ -495,7 +671,7 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
                 console.warn("Failed to edit message, sending new one instead:", err.message);
             }
         }
-        if (isInteraction(messageOrInteraction)) {
+        if (isInteractionTarget(messageOrInteraction)) {
             if (messageOrInteraction.replied) {
                 return messageOrInteraction.followUp(payload);
             }
@@ -513,10 +689,22 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
         }
     };
 
-    const contextMessage = messageOrInteraction;
+    const smartReply = async (payload) => {
+        try {
+            return await send(payload);
+        } catch (error) {
+            if (!isInvalidEmojiError(error) || !payload?.components) throw error;
+            // remember the rejected emoji and retry without any emoji.
+            if (wikiConfig.emoji) markEmojiInvalid(wikiConfig.emoji);
+            if (buttonEmoji) markEmojiInvalid(buttonEmoji);
+            console.warn("Discord rejected an emoji in the components, retrying without emojis.");
+            return send({ ...payload, components: withoutEmojis(payload.components) });
+        }
+    };
+
     let typingInterval;
     let typingTimeout;
-    if (!isInteraction(messageOrInteraction) && !botMessageToEdit && contextMessage.channel?.sendTyping) {
+    if (!isInteractionTarget(messageOrInteraction) && !botMessageToEdit && messageOrInteraction.channel?.sendTyping) {
         messageOrInteraction.channel.sendTyping().catch(() => {});
         typingInterval = setInterval(() => messageOrInteraction.channel.sendTyping().catch(() => {}), 8000);
         typingTimeout = setTimeout(() => {
@@ -533,16 +721,37 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
         // page in the user namespace and must go through the page lookup.
         if (userMatch && !userMatch[1].includes("/")) {
             const username = userMatch[1].trim();
-            const profile = await getUserProfile(username, wikiConfig);
+            const profile = await getUserProfile(username, wikiConfig, getUserLookupConfig(messageOrInteraction.guildId));
             if (!profile) {
                 return await smartReply({ content: `User "${username}" not found on [${getWikiDisplayName(wikiConfig)}](<${wikiConfig.baseUrl}>).`, components: [], flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
             }
-            const container = buildUserEmbed(profile, wikiConfig);
+            const discordId = await resolveDiscordUserId(messageOrInteraction, profile.discordUsername);
+            const container = buildUserEmbed(profile, wikiConfig, discordId, messageOrInteraction.guildId);
+            // the heading may mention the user, so never allow pings.
             return await smartReply({ content: "", components: [container], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } });
         }
 
         const requestedPageName = String(rawPageName).trim().toLowerCase();
-        if (requestedPageName === "special:random" || requestedPageName === "special:randomrootpage") {
+        // a random redirect previews its target's content, but the link should
+        // stay on the redirect page that was picked.
+        let linkTitleOverride = null;
+        // match the prefix case-insensitively but keep the category's case.
+        const randomInCategory = String(rawPageName).trim().match(/^special:randomincategory\/(.+)$/i);
+        if (randomInCategory) {
+            const category = randomInCategory[1].trim().replace(/_/g, " ");
+            const member = await getRandomCategoryMember(category, wikiConfig);
+            if (!member) {
+                return await smartReply({ content: `No pages found in that category on [${getWikiDisplayName(wikiConfig)}](<${wikiConfig.baseUrl}>).`, components: [], flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
+            }
+            rawPageName = member;
+        } else if (requestedPageName === "special:randomredirect") {
+            const redirectTitle = await getRandomPage(wikiConfig, { redirect: true });
+            if (!redirectTitle) {
+                return await smartReply({ content: `Unable to find a random redirect on [${getWikiDisplayName(wikiConfig)}](<${wikiConfig.baseUrl}>).`, components: [], flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
+            }
+            rawPageName = redirectTitle;
+            linkTitleOverride = redirectTitle;
+        } else if (requestedPageName === "special:random" || requestedPageName === "special:randomrootpage") {
             const randomTitle = requestedPageName === "special:randomrootpage"
                 ? await getRandomRootPage(wikiConfig)
                 : await getRandomPage(wikiConfig);
@@ -565,6 +774,7 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
         let displayTitle = null;
         let gallery = null;
         let imageUrl = null;
+        let imageSvgUrl = null;
         let canonical = null;
 
         if (sectionName) {
@@ -582,6 +792,7 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
 
                 const pageData = await getPageData(canonical, wikiConfig);
                 imageUrl = pageData?.imageUrl;
+                imageSvgUrl = pageData?.imageSvgUrl;
             }
         } else {
             const pageData = await getPageData(rawPageName, wikiConfig);
@@ -589,7 +800,8 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
                 canonical = pageData.canonical;
                 content = linkIntroductionPageName(pageData.extract, pageData.canonical, wikiConfig);
                 imageUrl = pageData.imageUrl;
-                displayTitle = canonical;
+                imageSvgUrl = pageData.imageSvgUrl;
+                displayTitle = linkTitleOverride || canonical;
             }
         }
 
@@ -598,41 +810,25 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
                 content = "No content available.";
             }
 
-            const container = buildPageEmbed(displayTitle, truncateContentToParagraphs(content), imageUrl, wikiConfig, gallery, buttonEmoji);
+            const image = await resolvePageImage(imageUrl, imageSvgUrl);
+            const embedContent = truncateContentToParagraphs(content).replace(/\\n/g, "\n");
+            const container = buildPageEmbed(displayTitle, embedContent, image.url, wikiConfig, gallery, buttonEmoji, messageOrInteraction.guildId);
 
             return await smartReply({
                 content: "",
                 components: [container],
+                ...(image.files.length > 0 ? { files: image.files } : {}),
                 flags: MessageFlags.IsComponentsV2,
                 allowedMentions: { repliedUser: false },
             });
         } else {
             const response = await smartReply({ content: `Page "${rawPageName}" not found on [${getWikiDisplayName(wikiConfig)}](<${wikiConfig.baseUrl}>).`, components: [], flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] }});
-            if (!isInteraction(messageOrInteraction) && response?.delete) {
-                const deleteTimeout = setTimeout(() => response.delete().catch(() => {}), NOT_FOUND_DELETE_MS);
-                deleteTimeout.unref?.();
-            }
+            scheduleNotFoundDeletion(response, messageOrInteraction);
             return response;
         }
 
     } catch (err) {
-        console.error("Error handling request:", err);
-        const errorMsg = { content: "An error occurred while processing your request.", flags: MessageFlags.Ephemeral };
-        if (isInteraction(messageOrInteraction)) {
-            if (err?.code === 10062) {
-                console.error("Failed to send request error: interaction expired or was already acknowledged.");
-                return;
-            }
-            if (messageOrInteraction.replied) {
-                await messageOrInteraction.followUp(errorMsg).catch(() => {});
-            } else if (messageOrInteraction.deferred) {
-                await messageOrInteraction.editReply(errorMsg).catch(() => {});
-            } else {
-                await messageOrInteraction.reply(errorMsg).catch(() => {});
-            }
-        } else {
-            await messageOrInteraction.reply(errorMsg).catch(() => {});
-        }
+        return sendInteractionError(messageOrInteraction, err, "request");
     } finally {
         if (typingInterval) clearInterval(typingInterval);
         if (typingTimeout) clearTimeout(typingTimeout);
@@ -640,48 +836,201 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
 }
 
 async function handleInteraction(interaction) {
-    if (interaction.isCommand() && COMMANDS[interaction.commandName] === false) {
-        return interaction.reply({ content: 'This command is currently disabled.', flags: MessageFlags.Ephemeral }).catch(() => {});
+    if (await handleAdminInteraction(interaction)) return;
+    if (await handleUploadInteraction(interaction)) return;
+
+    if (interaction.isCommand() && !getServerCommandEnabled(interaction.guildId, interaction.commandName)) {
+        return interaction.reply({ content: 'This command is currently disabled in this server.', flags: MessageFlags.Ephemeral }).catch(() => {});
+    }
+
+    if (interaction.isCommand()) {
+        const requestedWiki = getStringOption(interaction, 'wiki');
+        if (requestedWiki && !isWikiEnabled(interaction.guildId, requestedWiki)) {
+            return interaction.reply({
+                content: `The **${getServerWiki(interaction.guildId, requestedWiki)?.name || requestedWiki}** wiki is not enabled in this server.`,
+                flags: MessageFlags.Ephemeral
+            }).catch(() => {});
+        }
+    }
+
+    // /game select: game:place:<universeId>:<placeId>; picking a place shows it.
+    if (interaction.isStringSelectMenu() && interaction.customId.startsWith('game:place:')) {
+        const [, , universeId, placeId] = interaction.customId.split(':');
+        const selectedPlaceId = interaction.values[0];
+        if (!/^\d+$/.test(universeId || '') || !/^\d+$/.test(placeId || '') || !/^\d+$/.test(selectedPlaceId || '')) return;
+        // only the user who ran /game may change the card.
+        if (!checkCardOwner(interaction)) return;
+        try {
+            await interaction.deferUpdate();
+            const [places, iconUrl] = await Promise.all([
+                fetchUniversePlaces(universeId),
+                fetchPlaceIcon(selectedPlaceId)
+            ]);
+            const place = places.find(candidate => String(candidate.id) === selectedPlaceId);
+            if (!place) {
+                return await interaction.followUp({ content: 'That place is no longer available.', flags: MessageFlags.Ephemeral }).catch(() => {});
+            }
+            return await interaction.editReply(buildPlaceDetailsMessage({ universeId, placeId, place, places, iconUrl, guildId: interaction.guildId }));
+        } catch (err) {
+            return sendInteractionError(interaction, err, 'game select');
+        }
+    }
+
+    // /game back button: game:back:<placeId>
+    if (interaction.isButton() && interaction.customId.startsWith('game:back:')) {
+        const placeId = interaction.customId.split(':')[2];
+        if (!/^\d+$/.test(placeId || '')) return;
+        // only the user who ran /game may change the card.
+        if (!checkCardOwner(interaction)) return;
+        try {
+            await interaction.deferUpdate();
+            const game = await fetchRobloxGame(placeId);
+            if (game.error) {
+                return await interaction.followUp({ content: 'That game is no longer available.', flags: MessageFlags.Ephemeral }).catch(() => {});
+            }
+            return await interaction.editReply(buildGameMessage(game, interaction.guildId));
+        } catch (err) {
+            return sendInteractionError(interaction, err, 'game button');
+        }
     }
 
     if (interaction.isButton() && interaction.customId === 'contribs:help') {
+        const emojiId = getContribsEmoji(interaction.guildId);
         return interaction.reply({
-            content: `In contribution score lists, ${EMOJIS?.contribs ? `<:playerpoint:${EMOJIS.contribs}> ` : ""}is the score: \`unique pages edited + 2 × √(total edits − unique pages edited)\`. ✏️ is the number of edits (revisions) counted for the selected period.`,
+            content: `In contribution score lists, ${emojiId ? `<:playerpoint:${emojiId}> ` : ""}is the score: \`unique pages edited + 2 × √(total edits − unique pages edited)\`. ✏️ is the number of edits (revisions) counted for the selected period.`,
             flags: MessageFlags.Ephemeral
         }).catch(() => {});
     }
 
     if (interaction.isAutocomplete()) {
+        const focused = interaction.options.getFocused(true);
+
+        // every command with a wiki option autocompletes the enabled wiki names.
+        if (focused.name === 'wiki') {
+            const prefix = String(focused.value || '').toLowerCase();
+            // /contribs applies the same ContributionScores filter as its
+            // command registration; other commands see every enabled wiki.
+            const wikiChoices = interaction.commandName === 'contribs'
+                ? getWikiChoicesFor(interaction.guildId, 'contribs')
+                : getEnabledWikiKeys(interaction.guildId)
+                    .map(key => ({ name: getServerWiki(interaction.guildId, key)?.name || key, value: key }));
+            const choices = wikiChoices
+                .filter(choice => choice.name.toLowerCase().includes(prefix) || choice.value.includes(prefix))
+                .slice(0, 25);
+            return interaction.respond(choices).catch(() => {});
+        }
+
+        // in dms the wiki is a URL option; suggest known hosts (any URL works).
+        if (focused.name === 'url') {
+            const prefix = String(focused.value || '').toLowerCase().replace(/^https?:\/\//, '');
+            const choices = WIKI_URL_SUGGESTIONS
+                .filter(host => host.includes(prefix))
+                .slice(0, 25)
+                .map(host => ({ name: host, value: host }));
+            return interaction.respond(choices).catch(() => {});
+        }
+
+        // /game autocompletes the shortcut names configured for this server.
+        // when nothing matches what was typed, the roblox search results for
+        // it become the suggestions instead.
+        if (interaction.commandName === 'game' && focused.name === 'game') {
+            // a stale registration may still ask while the feature is off.
+            if (!getServerFeature(interaction.guildId, 'robloxGame')) return interaction.respond([]).catch(() => {});
+            const prefix = String(focused.value || '').trim().toLowerCase().replace(/^game:/, '');
+            const shortcuts = Object.entries(getGameShortcuts(interaction.guildId))
+                .filter(([name]) => name.toLowerCase().includes(prefix))
+                .slice(0, 25)
+                .map(([name, value]) => ({
+                    name: name.slice(0, 100),
+                    value: name.slice(0, 100),
+                    description: `Game shortcut for ${value}`.slice(0, 100)
+                }));
+            if (shortcuts.length > 0 || prefix.length < 2) {
+                return interaction.respond(shortcuts).catch(() => {});
+            }
+            // a short timeout keeps the answer inside discord's window.
+            const games = await searchRobloxGames(prefix, { limit: 25, timeoutMs: 2500 }).catch(() => []);
+            const choices = games.map(game => ({
+                name: game.name.slice(0, 100),
+                // the place id is what /game needs, so it skips another search.
+                value: game.placeId,
+                description: [
+                    game.creatorName ? `by ${game.creatorName}` : null,
+                    game.playerCount > 0 ? `${game.playerCount} playing` : null
+                ].filter(Boolean).join(' · ').slice(0, 100)
+            }));
+            return interaction.respond(choices).catch(() => {});
+        }
+
+        // /random category autocomplete lists categories that have members.
+        if (focused.name === 'category') {
+            const wikiConfig = await resolveWikiConfigAsync(interaction, true);
+            if (!wikiConfig) return interaction.respond([]).catch(() => {});
+            return interaction.respond(await getCategoryChoices(wikiConfig, focused.value)).catch(() => {});
+        }
+
+        if (interaction.commandName === 'cosmetic') {
+            if (focused.name !== 'name') return interaction.respond([]).catch(() => {});
+            const choices = await getOutfitChoices(focused.value, getCosmeticWikiConfig(interaction.guildId));
+            return interaction.respond(choices.slice(0, 25)).catch(() => {});
+        }
+
         if (interaction.commandName === 'parse' || interaction.commandName === 'wiki' || interaction.commandName === 'user') {
-            const focusedOption = interaction.options.getFocused(true);
-            const wikiKey = getInteractionWikiKey(interaction);
-            const wikiConfig = WIKIS[wikiKey];
+            const wikiConfig = await resolveWikiConfigAsync(interaction);
 
             if (!wikiConfig) {
                 return interaction.respond([]).catch(() => {});
             }
 
-            if (focusedOption.name === 'section') {
+            if (focused.name === 'section') {
                 const pageName = interaction.options.getString('page');
-                return interaction.respond(await getSectionChoices(pageName, focusedOption.value, wikiConfig)).catch(() => {});
+                return interaction.respond(await getSectionChoices(pageName, focused.value, wikiConfig)).catch(() => {});
             }
-            const listType = (focusedOption.name === 'page') ? 'allpages'
-                : (focusedOption.name === 'file' ? 'allimages'
-                : (focusedOption.name === 'username' ? 'allusers' : null));
+            const listType = (focused.name === 'page') ? 'allpages'
+                : (focused.name === 'file' ? 'allimages'
+                : (focused.name === 'username' ? 'allusers' : null));
             if (!listType) return interaction.respond([]).catch(() => {});
 
-            const choices = await getAutocompleteChoices(wikiConfig, listType, focusedOption.value);
-            return interaction.respond(choices).catch(err => console.error(`Failed to respond to ${focusedOption.name} autocomplete:`, err));
+            const choices = await getAutocompleteChoices(wikiConfig, listType, focused.value);
+            return interaction.respond(choices).catch(err => console.error(`Failed to respond to ${focused.name} autocomplete:`, err));
         }
         return;
     }
 
     if (!interaction.isCommand()) return;
 
+    // Public export of the server's saved configuration (same code as the panel).
+    if (interaction.commandName === 'config') {
+        const subCommand = interaction.options.getSubcommand();
+        if (subCommand === 'export') {
+            const saved = getSavedConfig(interaction.guildId);
+            if (!interaction.guild) {
+                return interaction.reply({ content: "This only works in a server.", flags: MessageFlags.Ephemeral }).catch(() => {});
+            }
+            if (Object.keys(saved).length === 0) {
+                return interaction.reply({ content: "Nothing to export yet: change a setting with /panel first.", flags: MessageFlags.Ephemeral }).catch(() => {});
+            }
+            // Same section picker as the panel's Export button.
+            const modal = buildModal("export", interaction.guild, { origin: "command" });
+            return interaction.showModal(modal).catch(error => {
+                console.warn("Failed to show the export modal:", error.message);
+            });
+        }
+        return;
+    }
+
     if (interaction.commandName === 'contribs') {
         try {
             const category = interaction.options.getString('category') || '7';
-            await handleContribScoresRequest(interaction, { toggleContribScore, WIKIS, buildPageEmbed, botToAuthorMap, pruneMap, MessageFlags, category });
+            const toggleContribScore = isContribScoreEnabled(interaction.guildId);
+            // defer before the wiki resolver runs, so a slow URL discovery can't
+            // exhaust Discord's 3 second first-response window.
+            if (toggleContribScore && !interaction.deferred && !interaction.replied) {
+                const ephemeral = interaction.options.getBoolean('ephemeral');
+                await interaction.deferReply(ephemeral ? { flags: MessageFlags.Ephemeral } : {});
+            }
+            const wikiConfig = await resolveWikiConfigAsync(interaction);
+            await handleContribScoresRequest(interaction, { toggleContribScore, emoji: getContribsEmoji(interaction.guildId), WIKIS: getServerWikis(interaction.guildId), buildPageEmbed, botToAuthorMap, pruneMap, MessageFlags, category, wikiConfig });
             return;
         } catch (err) {
             return sendInteractionError(interaction, err, 'contribs');
@@ -689,22 +1038,30 @@ async function handleInteraction(interaction) {
     } else if (interaction.commandName === 'speedrun') {
         try {
             const subCommand = interaction.options.getSubcommand();
+
+            if (!isSpeedrunGameEnabled(interaction.guildId, subCommand)) {
+                return interaction.reply({
+                    content: "That speedrun game is disabled in this server.",
+                    flags: MessageFlags.Ephemeral
+                }).catch(() => {});
+            }
+
             let response;
             if (subCommand === 'sb64') {
                 const categoryId = interaction.options.getString('category');
-                const character = interaction.options.getString('character') || SB64_DEFAULTS.CHARACTER; // Default to Both
+                const character = interaction.options.getString('character') || SB64_DEFAULTS.CHARACTER; // default to both
                 const glitches = interaction.options.getBoolean('glitches');
 
                 const variables = {};
                 variables[SB64_VARIABLES.CHARACTER] = character;
-                variables[SB64_VARIABLES.GLITCHES] = glitches ? SB64_DEFAULTS.GLITCHES_ON : SB64_DEFAULTS.GLITCHES_OFF; // true = Glitches, false/null = Glitchless
+                variables[SB64_VARIABLES.GLITCHES] = glitches ? SB64_DEFAULTS.GLITCHES_ON : SB64_DEFAULTS.GLITCHES_OFF; // true = glitches, false/null = glitchless
 
                 response = await handleSpeedrunRequest(interaction, 'sb64', categoryId, null, variables);
             } else if (subCommand === 'sr') {
                 const filter = interaction.options.getString('filter');
                 const version = interaction.options.getString('version');
                 let levelId = interaction.options.getString('level');
-                const events = interaction.options.getString('events') || SR_DEFAULTS.EVENTS; // Default to No Events
+                const events = interaction.options.getString('events') || SR_DEFAULTS.EVENTS; // default to no events
 
                 const variables = {};
                 variables[SR_VARIABLES.EVENTS] = events;
@@ -722,9 +1079,9 @@ async function handleInteraction(interaction) {
                         categoryId = SR_CATEGORY_IDS.INDIVIDUAL_LEVELS_V10;
                     }
                 } else {
-                    // Full game or Full game with lobby
+                    // full game or full game with lobby
                     categoryId = SR_CATEGORY_IDS.ALL_MAPS;
-                    levelId = null; // Ensure levelId is cleared for full-game categories
+                    levelId = null; // ensure levelId is cleared for full-game categories
 
                     if (filter === 'full_game_lobby') {
                         variables[SR_VARIABLES.VERSIONS] = SR_DEFAULTS.VERSION_LOBBY;
@@ -734,7 +1091,7 @@ async function handleInteraction(interaction) {
                         } else if (version === 'v12') {
                             variables[SR_VARIABLES.VERSIONS] = SR_DEFAULTS.VERSION_V12;
                         } else if (version === 'v10') {
-                            variables[SR_VARIABLES.VERSIONS] = SR_DEFAULTS.VERSION_V11; // Map V10 to V11 for full game
+                            variables[SR_VARIABLES.VERSIONS] = SR_DEFAULTS.VERSION_V11; // map V10 to V11 for full game
                         }
                     }
                 }
@@ -743,82 +1100,132 @@ async function handleInteraction(interaction) {
             } else if (subCommand === 'abj') {
                 const categoryId = interaction.options.getString('category');
                 response = await handleSpeedrunRequest(interaction, 'abj', categoryId);
+            } else if (subCommand === 'utg') {
+                const categoryId = interaction.options.getString('category');
+                const subcategoryId = interaction.options.getString('subcategory');
+                const variables = (subcategoryId && categoryId === 'w2077y8k')
+                    ? { [UTG_VARIABLES.SUB_CATEGORY]: subcategoryId }
+                    : {};
+                response = await handleSpeedrunRequest(interaction, 'utg', categoryId, null, variables);
+            } else if (subCommand === 'ufg') {
+                const categoryId = interaction.options.getString('category');
+                response = await handleSpeedrunRequest(interaction, 'ufg', categoryId);
             } else {
                 return interaction.reply({ content: 'Unknown subcommand.', flags: MessageFlags.Ephemeral }).catch(() => {});
             }
 
-            if (response && response.id) {
-                botToAuthorMap.set(response.id, interaction.user.id);
-                pruneMap(botToAuthorMap);
-            }
+            trackCardOwner(response, interaction.user.id);
         } catch (err) {
             return sendInteractionError(interaction, err, 'speedrun');
         }
+    } else if (interaction.commandName === 'cosmetic') {
+        try {
+            if (interaction.guildId !== COSMETIC.guildId) {
+                return interaction.reply({ content: 'This command is not available in this server.', flags: MessageFlags.Ephemeral }).catch(() => {});
+            }
+            const subCommand = interaction.options.getSubcommand();
+            if (subCommand !== 'outfit') {
+                return interaction.reply({ content: 'Unknown cosmetic type.', flags: MessageFlags.Ephemeral }).catch(() => {});
+            }
+            if (!interaction.deferred && !interaction.replied) await interaction.deferReply(getEphemeralReplyOptions(interaction));
+
+            const name = interaction.options.getString('name');
+            const game = interaction.options.getString('game');
+            const wikiConfig = getCosmeticWikiConfig(interaction.guildId);
+            if (!wikiConfig) {
+                return interaction.editReply({ content: "No wiki is configured for cosmetics in this server.", components: [] }).catch(() => {});
+            }
+            const outfit = await findOutfit(name, game, wikiConfig);
+            if (!outfit) {
+                return interaction.editReply({ content: `Outfit "${name}" not found.`, components: [] }).catch(() => {});
+            }
+            const container = await buildOutfitResponse(outfit, wikiConfig, interaction.guildId);
+            const response = await interaction.editReply({
+                content: "",
+                components: [container],
+                flags: MessageFlags.IsComponentsV2,
+                allowedMentions: { parse: [] }
+            });
+            trackCardOwner(response, interaction.user.id);
+        } catch (err) {
+            return sendInteractionError(interaction, err, 'cosmetic');
+        }
+    } else if (interaction.commandName === 'game') {
+        if (!getServerFeature(interaction.guildId, 'robloxGame')) {
+            return interaction.reply({ content: 'Roblox game cards are disabled in this server.', flags: MessageFlags.Ephemeral }).catch(() => {});
+        }
+        const input = resolveGameInput(interaction.options.getString('game'), getGameShortcuts(interaction.guildId));
+        if (!input) {
+            return interaction.reply({ content: 'Give me a Roblox game name, game link, place ID (e.g. `16732694052`) or a configured shortcut.', flags: MessageFlags.Ephemeral }).catch(() => {});
+        }
+        try {
+            if (!interaction.deferred && !interaction.replied) await interaction.deferReply();
+            const game = await fetchRobloxGame(input);
+            if (game.error) {
+                // a name that roblox search had no game for is echoed back; an
+                // id that resolved to nothing shows the id itself.
+                const shown = String(game.placeId ?? game.query ?? input).slice(0, 1900);
+                const label = game.query !== undefined ? "" : "place ID ";
+                return interaction.editReply({ content: `No Roblox game found for ${label}\`${shown}\`.`, components: [] }).catch(() => {});
+            }
+            const response = await interaction.editReply(buildGameMessage(game, interaction.guildId));
+            trackCardOwner(response, interaction.user.id);
+        } catch (err) {
+            return sendInteractionError(interaction, err, 'game');
+        }
     } else if (interaction.commandName === 'wiki') {
-        const wikiKey = getInteractionWikiKey(interaction);
-        const wikiConfig = WIKIS[wikiKey];
+        // acknowledge before URL-based wiki discovery: it can take longer than
+        // the 3 seconds Discord allows for the first response.
+        if (!interaction.deferred && !interaction.replied) await interaction.deferReply(getEphemeralReplyOptions(interaction));
+        const wikiConfig = await resolveWikiConfigAsync(interaction);
 
         if (!wikiConfig) {
-            await interaction.reply({ content: 'Unknown wiki selection.', ephemeral: true }).catch(() => {});
+            await interaction.editReply({ content: 'Unknown wiki selection.' }).catch(() => {});
             return;
         }
 
         try {
-            if (!interaction.deferred && !interaction.replied) await interaction.deferReply(getEphemeralReplyOptions(interaction));
-
-            // Just the wiki link, per user request
+            // just the wiki link, per user request
             const response = await interaction.editReply({
                 content: wikiConfig.baseUrl
             });
 
-            if (response && response.id) {
-                botToAuthorMap.set(response.id, interaction.user.id);
-                pruneMap(botToAuthorMap);
-            }
+            trackCardOwner(response, interaction.user.id);
         } catch (err) {
             console.error(`Error executing wiki command:`, err);
-            const errorMsg = { content: "An error occurred while executing the command.", ephemeral: true };
-            if (interaction.replied) {
-                await interaction.followUp(errorMsg).catch(() => {});
-            } else if (interaction.deferred) {
-                await interaction.editReply({ content: errorMsg.content }).catch(() => {});
-            } else {
-                await interaction.reply(errorMsg).catch(() => {});
-            }
+            return replyWithError(interaction, { content: "An error occurred while executing the command.", flags: MessageFlags.Ephemeral });
         }
     } else if (interaction.commandName === 'user' || interaction.commandName === 'random') {
-        const wikiKey = getInteractionWikiKey(interaction, true);
-        const wikiConfig = WIKIS[wikiKey];
+        if (!interaction.deferred && !interaction.replied) await interaction.deferReply(getEphemeralReplyOptions(interaction));
+        const wikiConfig = await resolveWikiConfigAsync(interaction, true);
         if (!wikiConfig) {
-            await interaction.reply({ content: 'Unknown wiki selection.', ephemeral: true }).catch(() => {});
+            await interaction.editReply({ content: 'Unknown wiki selection.' }).catch(() => {});
             return;
         }
         try {
-            if (!interaction.deferred && !interaction.replied) await interaction.deferReply(getEphemeralReplyOptions(interaction));
             const pageName = interaction.commandName === 'user'
                 ? `User:${interaction.options.getString('username')}`
-                : interaction.options.getBoolean('rootpage') ? 'Special:RandomRootPage' : 'Special:Random';
+                : interaction.options.getString('category')
+                    ? `Special:RandomInCategory/${interaction.options.getString('category')}`
+                    : interaction.options.getBoolean('redirect') === true
+                        ? 'Special:RandomRedirect'
+                        : interaction.options.getBoolean('rootpage') ? 'Special:RandomRootPage' : 'Special:Random';
             const response = await handleUserRequest(wikiConfig, pageName, interaction, null, interaction.commandName === 'random' ? '🎲' : null);
-            if (response && response.id) {
-                botToAuthorMap.set(response.id, interaction.user.id);
-                pruneMap(botToAuthorMap);
-            }
+            trackCardOwner(response, interaction.user.id);
         } catch (err) {
             return sendInteractionError(interaction, err, interaction.commandName);
         }
     } else if (interaction.commandName === 'parse') {
         const subCommand = interaction.options.getSubcommand();
-        const wikiKey = getInteractionWikiKey(interaction);
-        const wikiConfig = WIKIS[wikiKey];
+        if (!interaction.deferred && !interaction.replied) await interaction.deferReply(getEphemeralReplyOptions(interaction));
+        const wikiConfig = await resolveWikiConfigAsync(interaction);
 
         if (!wikiConfig) {
-            await interaction.reply({ content: 'Unknown wiki selection.', ephemeral: true }).catch(() => {});
+            await interaction.editReply({ content: 'Unknown wiki selection.' }).catch(() => {});
             return;
         }
 
         try {
-            if (!interaction.deferred && !interaction.replied) await interaction.deferReply(getEphemeralReplyOptions(interaction));
-
             let response;
             if (subCommand === 'page') {
                 const pageName = interaction.options.getString('page');
@@ -829,20 +1236,10 @@ async function handleInteraction(interaction) {
                 response = await handleFileRequest(wikiConfig, fileName, interaction);
             }
 
-            if (response && response.id) {
-                botToAuthorMap.set(response.id, interaction.user.id);
-                pruneMap(botToAuthorMap);
-            }
+            trackCardOwner(response, interaction.user.id);
         } catch (err) {
             console.error(`Error executing parse command:`, err);
-            const errorMsg = { content: "An error occurred while executing the command.", ephemeral: true };
-            if (interaction.replied) {
-                await interaction.followUp(errorMsg).catch(() => {});
-            } else if (interaction.deferred) {
-                await interaction.editReply({ content: errorMsg.content }).catch(() => {});
-            } else {
-                await interaction.reply(errorMsg).catch(() => {});
-            }
+            return replyWithError(interaction, { content: "An error occurred while executing the command.", flags: MessageFlags.Ephemeral });
         }
     }
 }
@@ -850,10 +1247,9 @@ async function handleInteraction(interaction) {
 module.exports = {
     handleInteraction,
     handleUserRequest,
-    buildPageEmbed,
     handleMultiplePageRequests,
     responseMap,
     botToAuthorMap,
-    pruneMap
+    pruneMap,
+    trackCardOwner
 };
-

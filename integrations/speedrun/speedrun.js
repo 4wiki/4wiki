@@ -1,8 +1,11 @@
-const { fetch, assertJsonResponse } = require("./utils.js");
-const { ContainerBuilder, SectionBuilder, TextDisplayBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags } = require("discord.js");
-const { WIKIS, EMOJIS } = require("../config.js");
-const { getBotUserAgent } = require("../bot/name.js");
-const { getPageData } = require("./page.js");
+const { fetch, assertJsonResponse } = require("../../functions/utils/index.js");
+const { SectionBuilder, TextDisplayBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, LabelBuilder } = require("discord.js");
+const { newContainer } = require("../../functions/container.js");
+const { getServerWiki, getSpeedrunEmoji, getServerConfig, isSpeedrunGameEnabled } = require("../../functions/serverConfig.js");
+const { getBotUserAgent } = require("../../bot/name.js");
+const { getPageData } = require("../../functions/page.js");
+const { registerPanelModal } = require("../../bot/panel/registry.js");
+const { textInput, checkboxGroup } = require("../../bot/panel/fields.js");
 
 const SB64_CATEGORY_IDS = {
     ANY_PERCENT: 'z27jz052',
@@ -156,6 +159,37 @@ const ABJ_CATEGORIES = [
     { name: 'Gearshock Beach', value: ABJ_LEVEL_IDS.GEARSHOCK_BEACH }
 ];
 
+// untitled tag game / untitled farming game (from derik)
+const UTG_CATEGORY_IDS = {
+    FIRST_TO_THE_TOKEN: 'w2077y8k',
+    NOTHING_LEFT_BEHIND_PT1: '02qn6lj2'
+};
+
+const UTG_CATEGORIES = [
+    { name: 'First to the Token', value: UTG_CATEGORY_IDS.FIRST_TO_THE_TOKEN },
+    { name: 'Nothing Left Behind Part 1', value: UTG_CATEGORY_IDS.NOTHING_LEFT_BEHIND_PT1 }
+];
+
+const UTG_FIRST_TO_THE_TOKEN_SUBCATEGORIES = [
+    { name: 'Runthrough', value: 'q75wzdp1' },
+    { name: 'Intended Route', value: 'qked60dq' },
+    { name: 'No Limits', value: '1gn7od6l' }
+];
+
+const UTG_VARIABLES = {
+    SUB_CATEGORY: 'ql6mr2j8'
+};
+
+const UFG_CATEGORY_IDS = {
+    BEAT_UNTITLED_FARMING: '5dw3wr52',
+    ANY_PERCENT: 'wk6qlzo2'
+};
+
+const UFG_CATEGORIES = [
+    { name: 'Beat untitled farming%', value: UFG_CATEGORY_IDS.BEAT_UNTITLED_FARMING },
+    { name: 'Any%', value: UFG_CATEGORY_IDS.ANY_PERCENT }
+];
+
 const SB64_PER_LEVEL_CATEGORIES = new Set([
     SB64_LEVEL_IDS.W1_HUB,
     SB64_LEVEL_IDS.W2_HUB,
@@ -183,16 +217,26 @@ const GAMES = {
     abj: {
         id: "v1pponz1",
         name: "A Block's Journey"
+    },
+    utg: {
+        id: "m1zy4336",
+        name: "untitled tag game"
+    },
+    ufg: {
+        id: "nd27z731",
+        name: "untitled farming game"
     }
 };
 
 const GAME_WIKI_MAP = {
     sb64: 'super-blox-64',
     sr: 'superstar-racers',
-    abj: 'a-blocks-journey'
+    abj: 'a-blocks-journey',
+    utg: 'untitled-tag-game',
+    ufg: 'untitled-farming-game'
 };
 
-function formatTime(seconds, forceMinutes = false) {
+function formatTime(seconds) {
     const totalMs = Math.round(seconds * 1000);
     const h = Math.floor(totalMs / 3600000);
     const m = Math.floor((totalMs % 3600000) / 60000);
@@ -263,12 +307,10 @@ async function handleSpeedrunRequest(interaction, gameKey, categoryId, levelId =
         const leaderboard = responseJson.data;
 
         if (!leaderboard.runs || leaderboard.runs.length === 0) {
-            const noRunsMsg = { content: `No runs found for this category.`, ephemeral: true };
+            const noRunsMsg = { content: "No runs found for this category.", flags: MessageFlags.Ephemeral };
             await interaction.deleteReply().catch(e => console.warn("Failed to delete reply:", e.message));
             return await interaction.followUp(noRunsMsg);
         }
-
-        const forceMinutes = leaderboard.runs.some(runItem => runItem.run.times.primary_t >= 60);
 
         const playersMap = new Map();
         leaderboard.players.data.forEach(p => {
@@ -304,27 +346,35 @@ async function handleSpeedrunRequest(interaction, gameKey, categoryId, levelId =
                 if (p.rel === "user") return playersMap.get(p.id) || "Unknown";
                 return p.name || "Guest";
             }).join(" @");
-            const time = formatTime(run.times.primary_t, forceMinutes);
+            const time = formatTime(run.times.primary_t);
             description += `${place}. \`${time}\`   [**@${players}**](${run.weblink})\n`;
         });
 
-        const container = new ContainerBuilder();
+        const container = newContainer(interaction.guildId);
         const leaderboardSection = new SectionBuilder();
         leaderboardSection.addTextDisplayComponents([new TextDisplayBuilder().setContent(description)]);
 
-        const wikiConfig = WIKIS[GAME_WIKI_MAP[gameKey]];
-        const mapPage = await getPageData(mainTitle, wikiConfig);
-        if (mapPage?.imageUrl) {
-            leaderboardSection.setThumbnailAccessory(thumbnail => thumbnail.setURL(mapPage.imageUrl));
+        const wikiConfig = getServerWiki(interaction.guildId, GAME_WIKI_MAP[gameKey]);
+        let thumbnailUrl = null;
+        if (wikiConfig) {
+            const mapPage = await getPageData(mainTitle, wikiConfig).catch(() => null);
+            thumbnailUrl = mapPage?.imageUrl || null;
         }
-        container.addSectionComponents(leaderboardSection);
+        if (thumbnailUrl) {
+            leaderboardSection.setThumbnailAccessory(thumbnail => thumbnail.setURL(thumbnailUrl));
+            container.addSectionComponents(leaderboardSection);
+        } else {
+            // a Section without an accessory is invalid.
+            container.addTextDisplayComponents(new TextDisplayBuilder().setContent(description));
+        }
 
         const row = new ActionRowBuilder();
         const button = new ButtonBuilder()
             .setLabel("View list")
             .setStyle(ButtonStyle.Link)
             .setURL(leaderboard.weblink);
-        if (EMOJIS?.speedrun) button.setEmoji(EMOJIS.speedrun);
+        const emojiId = getSpeedrunEmoji(interaction.guildId);
+        if (emojiId) button.setEmoji(emojiId);
         row.addComponents(button);
 
         container.addActionRowComponents(row);
@@ -337,7 +387,7 @@ async function handleSpeedrunRequest(interaction, gameKey, categoryId, levelId =
     } catch (err) {
         console.error("Error fetching speedrun leaderboard:", err);
         const errorMessage = err.status === 400 ? `Speedrun.com: ${err.message}` : "An error occurred while fetching the leaderboard.";
-        const errorMsg = { content: errorMessage, ephemeral: true };
+        const errorMsg = { content: errorMessage, flags: MessageFlags.Ephemeral };
         if (interaction.deferred || interaction.replied) {
             await interaction.deleteReply().catch(() => {});
             return await interaction.followUp(errorMsg).catch(() => null);
@@ -346,6 +396,27 @@ async function handleSpeedrunRequest(interaction, gameKey, categoryId, levelId =
         }
     }
 }
+
+// the speedrun presets editor belongs to the speedrun integration.
+registerPanelModal("speedrun", (guild, { modal, SPEEDRUN_GAMES }) => {
+    modal.setTitle("Speedrun configuration").addLabelComponents(
+        new LabelBuilder().setLabel("Games shown in /speedrun").setCheckboxGroupComponent(
+            checkboxGroup({
+                id: "speedrunGames",
+                options: SPEEDRUN_GAMES.map(game => ({
+                    label: game.label,
+                    value: game.value,
+                    description: game.description,
+                    default: isSpeedrunGameEnabled(guild.id, game.value)
+                }))
+            })
+        ),
+        new LabelBuilder().setLabel("Button emoji ID (empty = default)").setTextInputComponent(
+            textInput({ id: "speedrunEmoji", value: getServerConfig(guild.id).speedrunEmoji || "" })
+        )
+    );
+    return modal;
+});
 
 module.exports = {
     handleSpeedrunRequest,
@@ -363,6 +434,10 @@ module.exports = {
     SR_EVENTS_CHOICES,
     SB64_DEFAULTS,
     SR_DEFAULTS,
-    ABJ_CATEGORIES
+    ABJ_CATEGORIES,
+    UTG_CATEGORIES,
+    UTG_FIRST_TO_THE_TOKEN_SUBCATEGORIES,
+    UTG_VARIABLES,
+    UFG_CATEGORIES
 };
 

@@ -1,4 +1,5 @@
 const { BOT_NAME } = require("../config.js");
+const { REPOSITORY_URL } = require("./version.js");
 
 let discordBotName;
 
@@ -10,12 +11,12 @@ function setDiscordBotName(name) {
     if (!BOT_NAME && name) discordBotName = name;
 }
 
-// Single source of truth for the HTTP User-Agent sent to MediaWiki APIs.
-// Format follows the target wiki's user agent policy (e.g. Miraheze Tech:User Agents):
+// single source of truth for the HTTP User-Agent sent to mediawiki APIs.
+// format follows the target wiki's user agent policy (e.g. Miraheze Tech:User Agents):
 //   "Wiki bot for Discord (<bot name>); <repository URL>"
-// Do not mimic a browser UA; keep contact details (repo URL) present.
+// don't mimic a browser UA; keep contact details (repo URL) present.
 function getBotUserAgent() {
-    return `Wiki bot for Discord (${getBotName()}); https://github.com/conecorpwiki/wikiguy`;
+    return `Wiki bot for Discord (${getBotName()}); ${REPOSITORY_URL}`;
 }
 
 module.exports = { getBotName, setDiscordBotName, getBotUserAgent };
