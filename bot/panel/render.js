@@ -178,7 +178,7 @@ function buildPanelPayload(guild, { ephemeral = true, note = null, notice = ADMI
     if (noticeText) {
         const noticeContainer = newContainer(guild.id);
         noticeContainer.addTextDisplayComponents(new TextDisplayBuilder().setContent(noticeText));
-        components.unshift(noticeContainer);
+        components.splice(1, 0, noticeContainer);
     }
 
     return {
