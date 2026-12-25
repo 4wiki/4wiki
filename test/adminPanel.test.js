@@ -1,11 +1,12 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 
-const { buildModal, resolveDeletionChannelSelection } = require("../bot/adminPanel.js");
+const { buildModal, handleAdminInteraction, resolveDeletionChannelSelection } = require("../bot/adminPanel.js");
 const { normalizeCategoryTitle } = require("../functions/serverConfig.js");
 const { exportConfig, importConfig } = require("../functions/configTransfer.js");
-const { ChannelType } = require("discord.js");
+const { ChannelType, MessageFlags } = require("discord.js");
 const { getRuntimeTrackerChannelIds, getNewTrackerChannelIds } = require("../bot/panel/shared.js");
+const { ADMIN_PANEL_NOTICE, ADMIN_USER_IDS } = require("../config.js");
 
 // an unknown server: only the config.js defaults apply.
 const GUILD = { id: "000000000000000000" };
@@ -13,6 +14,52 @@ const GUILD = { id: "000000000000000000" };
 function labels(type) {
     return buildModal(type, GUILD).toJSON().components;
 }
+
+test("/panel sends the configured notice ephemerally after an authorized reply", async () => {
+    const replies = [];
+    const followUps = [];
+    const interaction = {
+        commandName: "panel",
+        guild: { id: GUILD.id, name: "Test server" },
+        user: { id: ADMIN_USER_IDS[0] },
+        inGuild: () => true,
+        isChatInputCommand: () => true,
+        memberPermissions: { has: () => false },
+        async reply(payload) {
+            replies.push(payload);
+            return "panel reply";
+        },
+        async followUp(payload) {
+            followUps.push(payload);
+        }
+    };
+
+    assert.equal(await handleAdminInteraction(interaction), true);
+    assert.equal(replies.length, 1);
+    assert.equal(replies[0].flags & MessageFlags.Ephemeral, MessageFlags.Ephemeral);
+    assert.equal(followUps.length, 1);
+    assert.equal(followUps[0].content, ADMIN_PANEL_NOTICE);
+    assert.equal(followUps[0].flags, MessageFlags.Ephemeral);
+});
+
+test("/panel does not send its notice to users without admin access", async () => {
+    const followUps = [];
+    const interaction = {
+        commandName: "panel",
+        guild: { id: GUILD.id, name: "Test server" },
+        user: { id: "unauthorized-user" },
+        inGuild: () => true,
+        isChatInputCommand: () => true,
+        memberPermissions: { has: () => false },
+        async reply() {},
+        async followUp(payload) {
+            followUps.push(payload);
+        }
+    };
+
+    assert.equal(await handleAdminInteraction(interaction), true);
+    assert.equal(followUps.length, 0);
+});
 
 test("event tracker modal keeps five components with visibility as a radio group", () => {
     const components = labels("eventtracker");

@@ -18,10 +18,8 @@ const { buildModal } = require("../bot/adminPanel.js");
 const { EMBED_HOST, buildMessageContent } = require("../integrations/twitter/eyestalk/message.js");
 const { getTwitterWatchConfig, resolveTwitterChannelIds } = require("../functions/serverConfig.js");
 
-test("startTwitterWatch returns null when TWITTER_WATCH is disabled by default", (t) => {
-    // a local data/server-config.json can enable the watcher for a server, so
-    // only assert the default when nothing is configured in this checkout.
-    if (getActiveWatchTargets().length > 0) return t.skip("local server config enables the Twitter watcher");
+test("the temporary global disable switch blocks saved server targets", () => {
+    assert.equal(getActiveWatchTargets().length, 0);
     const timer = startTwitterWatch({});
     assert.equal(timer, null);
 });

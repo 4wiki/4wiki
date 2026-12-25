@@ -48,6 +48,9 @@ const FEATURES = {
     contributionScores: true
 };
 
+// Optional follow-up notice sent ephemerally after an authorized /panel opens.
+const ADMIN_PANEL_NOTICE = "";
+
 // named shortcuts for /game and [[game:...]]: add entries here to grow the
 // list. a value is a roblox place id or a game link. servers can override the
 // whole list with Game shortcuts in /panel.
@@ -152,6 +155,7 @@ const TALK_WIKI = "example-wiki";
 // optional Twitter/X watcher powered by the shared `eyestalk` library.
 const TWITTER_WATCH = {
     enabled: false,
+    temporarilyDisabled: false,
     channelId: "",
     handles: [],
     intervalMs: 10 * 60 * 1000,
@@ -187,6 +191,7 @@ module.exports = {
     WIKI_MAP,
     COMMANDS,
     FEATURES,
+    ADMIN_PANEL_NOTICE,
     GAME_SHORTCUTS,
     ADMIN_USER_IDS,
     CONFIG_BACKUP,
