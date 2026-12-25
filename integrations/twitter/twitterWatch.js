@@ -101,6 +101,14 @@ function tweetDate(tweet) {
     return Number.isNaN(date.getTime()) ? null : date;
 }
 
+function tweetDateFromId(tweetId) {
+    const id = String(tweetId ?? "");
+    if (!/^\d{16,}$/.test(id)) return null;
+    const timestamp = Number((BigInt(id) >> 22n) + 1288834974657n);
+    const date = new Date(timestamp);
+    return Number.isNaN(date.getTime()) ? null : date;
+}
+
 // a tweet with no usable timestamp is treated as fresh rather than dropped.
 function isStaleTweet(tweet, maxAgeDays, now = Date.now()) {
     if (!maxAgeDays || maxAgeDays <= 0) return false;
@@ -150,6 +158,21 @@ function readDeliveredChannels(row) {
     } catch {
         return [];
     }
+}
+
+const CATCH_UP_PENDING_PREFIX = "catch-up pending for destination(s):";
+
+function failureErrorForRow(row, channels, deliveryFailures, deliveredChannels, fallbackError) {
+    if (!String(row?.last_error || "").startsWith(CATCH_UP_PENDING_PREFIX)) return fallbackError;
+    const delivered = new Set(deliveredChannels.map(String));
+    const destinations = new Set([
+        ...channels.map(channel => channel.id),
+        ...deliveryFailures.map(failure => failure.channelId)
+    ].filter(Boolean).map(String));
+    const missing = [...destinations].filter(channelId => !delivered.has(channelId));
+    return missing.length
+        ? `${CATCH_UP_PENDING_PREFIX} ${missing.join(", ")}`
+        : fallbackError;
 }
 
 async function publishTweetToChannels(channels, tweet, buildTweetMessage, alreadyDelivered = [], unresolvedFailures = []) {
@@ -223,7 +246,13 @@ async function processTweet({
         const resultJson = JSON.stringify({ deliveredChannels });
         if (failures.length) {
             store.mark(tid, TweetStatus.FAILED, {
-                error: `could not relay to ${failures.join("; ")}`,
+                error: failureErrorForRow(
+                    row,
+                    channels,
+                    deliveryFailures,
+                    deliveredChannels,
+                    `could not relay to ${failures.join("; ")}`
+                ),
                 mediaKind: mediaKind(tweet),
                 resultJson,
                 incAttempt: true
@@ -238,7 +267,7 @@ async function processTweet({
         return { status: TweetStatus.PUBLISHED, skipped: false, newlyDelivered };
     } catch (err) {
         store.mark(tid, TweetStatus.FAILED, {
-            error: err.message,
+            error: failureErrorForRow(row, channels, deliveryFailures, previousDelivered, err.message),
             mediaKind: mediaKind(tweet),
             ...(previousDelivered.length ? { resultJson: JSON.stringify({ deliveredChannels: previousDelivered }) } : {}),
             incAttempt: true
@@ -248,6 +277,7 @@ async function processTweet({
 }
 
 const handleRotationOffsets = new Map();
+const recoveryRotationOffsets = new Map();
 
 async function runTwitterWatchRound(client, options = {}) {
     const watchConfig = options.watchConfig || resolveWatchConfig(config.TWITTER_WATCH, options.env);
@@ -341,9 +371,17 @@ async function runTwitterWatchRound(client, options = {}) {
             ...store.pendingRows(),
             ...store.retryableFailed(cfg.poll.max_attempts)
         ];
+        const recoveryKey = String(options.targetId || options.dbPath || watchConfig.dbPath || "global");
+        const recoveryOffset = resumeRows.length
+            ? (recoveryRotationOffsets.get(recoveryKey) || 0) % resumeRows.length
+            : 0;
+        const maxRecoveryFetchesPerRound = Math.max(0, Math.floor(maxPerRound));
+        let recoveryRowsVisited = 0;
         const configuredHandles = new Set(handles.map(normalizeHandle));
-        for (const row of resumeRows) {
+        for (let index = 0; index < Math.min(resumeRows.length, maxRecoveryFetchesPerRound); index += 1) {
             if (publicationCount >= maxPerRound) break;
+            const row = resumeRows[(recoveryOffset + index) % resumeRows.length];
+            recoveryRowsVisited = index + 1;
             if (row.watched_handle && !configuredHandles.has(normalizeHandle(row.watched_handle))) continue;
             let tweet;
             try {
@@ -382,6 +420,9 @@ async function runTwitterWatchRound(client, options = {}) {
                 stats.published += 1;
             }
             await accountDelivery(outcome);
+        }
+        if (resumeRows.length) {
+            recoveryRotationOffsets.set(recoveryKey, (recoveryOffset + recoveryRowsVisited) % resumeRows.length);
         }
 
         let stopRound = false;
@@ -571,6 +612,8 @@ function reconcileAcknowledgedDeliveries(target, sourceTargets) {
         ...(Array.isArray(target.watchConfig.handles) ? target.watchConfig.handles : []),
         target.watchConfig.handle
     ].map(normalizeHandle).filter(Boolean));
+    const maxAgeDays = Number(target.watchConfig.maxTweetAgeDays ?? DEFAULT_MAX_TWEET_AGE_DAYS);
+    const catchUpHours = Number(target.watchConfig.catchUpMaxAgeHours ?? DEFAULT_CATCH_UP_MAX_AGE_HOURS);
     const store = new StateStore(target.dbPath);
     let reconciled = 0;
     try {
@@ -581,8 +624,9 @@ function reconcileAcknowledgedDeliveries(target, sourceTargets) {
                     !fs.existsSync(source.dbPath)) continue;
                 const metaKey = `twitter-watch:handoff:${source.id}:${[...channelIds].sort().join(",")}`;
                 const lastSync = store.getMeta(metaKey);
-                const sourceDb = new DatabaseSync(source.dbPath, { readOnly: true });
+                let sourceDb = null;
                 try {
+                    sourceDb = new DatabaseSync(source.dbPath, { readOnly: true });
                     const hasWatchedHandle = sourceDb.prepare("PRAGMA table_info(tweets)")
                         .all()
                         .some(column => column.name === "watched_handle");
@@ -603,8 +647,15 @@ function reconcileAcknowledgedDeliveries(target, sourceTargets) {
                             ...acknowledgements
                         ]);
                         const missing = channelIds.filter(channelId => !deliveredSet.has(channelId));
-                        const status = missing.length ? TweetStatus.FAILED : TweetStatus.PUBLISHED;
-                        const lastError = missing.length
+                        const createdAt = tweetDateFromId(row.tweet_id);
+                        const expired = createdAt && (
+                            (maxAgeDays > 0 && Date.now() - createdAt.getTime() > maxAgeDays * DAY_MS) ||
+                            !(catchUpHours > 0) ||
+                            createdAt.getTime() < Date.now() - catchUpHours * HOUR_MS
+                        );
+                        const shouldRetry = missing.length > 0 && !expired;
+                        const status = shouldRetry ? TweetStatus.FAILED : TweetStatus.PUBLISHED;
+                        const lastError = shouldRetry
                             ? existing
                                 ? existing.last_error || ""
                                 : `catch-up pending for destination(s): ${missing.join(", ")}`
@@ -623,8 +674,11 @@ function reconcileAcknowledgedDeliveries(target, sourceTargets) {
                         });
                         reconciled += 1;
                     }
+                } catch (err) {
+                    console.warn(`twitterWatch: could not reconcile guild state for ${source.id}:`, err.message);
+                    continue;
                 } finally {
-                    sourceDb.close();
+                    sourceDb?.close();
                 }
                 store.setMeta(metaKey, new Date().toISOString().slice(0, 19) + "Z");
             }

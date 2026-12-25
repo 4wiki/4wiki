@@ -328,6 +328,76 @@ test("failed lookups for acknowledged destinations do not block recovery or its 
     }
 });
 
+test("failed catch-up relays retain the cutoff marker for still-missing destinations", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "wikiguy-tw-catchup-retry-"));
+    const dbPath = path.join(tmpDir, "state.db");
+    const initial = new StateStore(dbPath);
+    initial.tryBegin("catch-up-retry");
+    initial.mark("catch-up-retry", TweetStatus.FAILED, {
+        error: "catch-up pending for destination(s): channel-b",
+        resultJson: JSON.stringify({ deliveredChannels: ["channel-a"] }),
+        watchedHandle: "doorswiki"
+    });
+    initial.close();
+
+    let tweetAgeHours = 23;
+    let channelBAttempts = 0;
+    const tweet = {
+        tweet_id: "catch-up-retry",
+        get created_at() { return new Date(Date.now() - tweetAgeHours * 60 * 60 * 1000); },
+        author_handle: "doorswiki",
+        text: "Catch-up retry",
+        url: "https://x.com/doorswiki/status/catch-up-retry",
+        media: []
+    };
+    const chain = {
+        async start() {},
+        async close() {},
+        async fetchTweet() { return tweet; },
+        async fetchUserTimeline() { return []; }
+    };
+    const options = {
+        watchConfig: {
+            enabled: true,
+            channelIds: ["channel-a", "channel-b"],
+            handles: ["doorswiki"],
+            catchUpMaxAgeHours: 24,
+            maxTweetAgeDays: 30,
+            publishGapSeconds: 0
+        },
+        channels: [
+            { id: "channel-a", async send() { assert.fail("already-acknowledged channel must not receive a duplicate"); } },
+            { id: "channel-b", async send() {
+                channelBAttempts += 1;
+                if (channelBAttempts === 1) throw new Error("temporarily unavailable");
+            } }
+        ],
+        chain,
+        dbPath,
+        skipPublishDelay: true
+    };
+
+    try {
+        await runTwitterWatchRound(null, options);
+        const afterFailure = new StateStore(dbPath);
+        assert.equal(
+            afterFailure.get("catch-up-retry").last_error,
+            "catch-up pending for destination(s): channel-b"
+        );
+        afterFailure.close();
+
+        tweetAgeHours = 25;
+        await runTwitterWatchRound(null, options);
+        const afterExpiry = new StateStore(dbPath);
+        assert.equal(afterExpiry.get("catch-up-retry").status, TweetStatus.FILTERED);
+        assert.equal(afterExpiry.get("catch-up-retry").reason, "outside catch-up window");
+        assert.equal(channelBAttempts, 1);
+        afterExpiry.close();
+    } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+});
+
 test("recovered migration rows use tweet publication time for the catch-up cutoff", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "wikiguy-tw-migration-age-"));
     try {
@@ -379,6 +449,57 @@ test("recovered migration rows use tweet publication time for the catch-up cutof
     }
 });
 
+test("recovery fetches are bounded per round and rotate across retry rows", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "wikiguy-tw-recovery-limit-"));
+    const dbPath = path.join(tmpDir, "state.db");
+    const store = new StateStore(dbPath);
+    for (const id of ["retry-a", "retry-b", "retry-c", "retry-d", "retry-e"]) {
+        store.tryBegin(id);
+        store.setWatchedHandle(id, "doorswiki");
+    }
+    store.close();
+
+    const fetched = [];
+    let timelineCalls = 0;
+    const chain = {
+        async start() {},
+        async close() {},
+        async fetchTweet(id) {
+            fetched.push(id);
+            throw new Error("temporary fetch failure");
+        },
+        async fetchUserTimeline() {
+            timelineCalls += 1;
+            return [];
+        }
+    };
+    const options = {
+        watchConfig: {
+            enabled: true,
+            channelIds: ["channel-a"],
+            handles: ["doorswiki"],
+            maxPublishPerRound: 2,
+            publishGapSeconds: 0
+        },
+        channels: [{ id: "channel-a", async send() {} }],
+        chain,
+        dbPath,
+        skipPublishDelay: true
+    };
+
+    try {
+        await runTwitterWatchRound(null, options);
+        assert.equal(fetched.length, 2);
+        assert.equal(timelineCalls, 1);
+        await runTwitterWatchRound(null, options);
+        assert.equal(fetched.length, 4);
+        assert.equal(new Set(fetched).size, 4);
+        assert.equal(timelineCalls, 2);
+    } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+});
+
 test("guild-watch acknowledgments are reconciled before the global watch resumes", () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "wikiguy-tw-handoff-"));
     try {
@@ -421,14 +542,22 @@ test("guild-watch acknowledgments are reconciled before the global watch resumes
         });
         guild.close();
 
+        const emptyDbPath = path.join(tmpDir, "empty.db");
+        fs.writeFileSync(emptyDbPath, Buffer.alloc(0));
+        const missingTableDbPath = path.join(tmpDir, "missing-table.db");
+        const missingTable = new DatabaseSync(missingTableDbPath);
+        missingTable.exec("CREATE TABLE unrelated (id TEXT)");
+        missingTable.close();
+
         assert.equal(reconcileAcknowledgedDeliveries({
             id: "global",
             dbPath: globalDbPath,
             watchConfig: { channelIds: ["channel-a", "channel-b", "channel-c"], handles: ["doorswiki"] }
-        }, [{
-            id: "guild-a",
-            dbPath: guildDbPath
-        }]), 3);
+        }, [
+            { id: "zero-byte", dbPath: emptyDbPath },
+            { id: "no-tweets-table", dbPath: missingTableDbPath },
+            { id: "guild-a", dbPath: guildDbPath }
+        ]), 3);
 
         const reconciled = new StateStore(globalDbPath);
         assert.equal(reconciled.get("handoff-tweet").status, TweetStatus.PUBLISHED);
@@ -450,6 +579,44 @@ test("guild-watch acknowledgments are reconciled before the global watch resumes
         );
         assert.ok(reconciled.retryableFailed(3).some(row => row.tweet_id === "retryable-global-tweet"));
         reconciled.close();
+    } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+});
+
+test("expired acknowledged tweets keep their delivery record without catch-up retries", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "wikiguy-tw-expired-handoff-"));
+    try {
+        const globalDbPath = path.join(tmpDir, "global.db");
+        const guildDbPath = path.join(tmpDir, "guild.db");
+        const twitterEpoch = 1288834974657n;
+        const expiredTweetId = String((BigInt(Date.now() - 48 * 60 * 60 * 1000) - twitterEpoch) << 22n);
+
+        const guild = new StateStore(guildDbPath);
+        guild.tryBegin(expiredTweetId);
+        guild.mark(expiredTweetId, TweetStatus.PUBLISHED, {
+            resultJson: JSON.stringify({ deliveredChannels: ["channel-a"] }),
+            watchedHandle: "doorswiki"
+        });
+        guild.close();
+
+        assert.equal(reconcileAcknowledgedDeliveries({
+            id: "global",
+            dbPath: globalDbPath,
+            watchConfig: {
+                channelIds: ["channel-a", "channel-b"],
+                handles: ["doorswiki"],
+                maxTweetAgeDays: 30,
+                catchUpMaxAgeHours: 24
+            }
+        }, [{ id: "guild-a", dbPath: guildDbPath }]), 1);
+
+        const global = new StateStore(globalDbPath);
+        const row = global.get(expiredTweetId);
+        assert.equal(row.status, TweetStatus.PUBLISHED);
+        assert.equal(row.last_error, "");
+        assert.deepEqual(JSON.parse(row.result_json).deliveredChannels, ["channel-a"]);
+        global.close();
     } finally {
         fs.rmSync(tmpDir, { recursive: true, force: true });
     }

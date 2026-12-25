@@ -312,7 +312,7 @@ async function getRevision(wikiConfig, revid) {
         format: "json",
         prop: "revisions",
         revids: String(revid),
-        rvprop: "content|timestamp|user",
+        rvprop: "content|ids|timestamp|user",
         rvslots: "main",
     });
     const res = await fetch(`${wikiConfig.apiEndpoint}?${params.toString()}`, {
@@ -327,6 +327,7 @@ async function getRevision(wikiConfig, revid) {
         wikitext: revision.slots?.main?.["*"] ?? revision["*"] ?? "",
         timestamp: revision.timestamp,
         user: revision.user,
+        parentId: Number(revision.parentid) || null,
     };
 }
 
@@ -391,6 +392,24 @@ function extractSectionWikitext(wikitext, sectionName) {
 
     const next = headings.find(h => h.index > section.index && h.level <= section.level);
     return lines.slice(section.index + 1, next ? next.index : lines.length).join("\n").trim();
+}
+
+function extractAddedWikitext(previousWikitext, currentWikitext) {
+    const previous = String(previousWikitext || "").split(/\r?\n/);
+    const current = String(currentWikitext || "").split(/\r?\n/);
+    if (!String(previousWikitext || "").trim()) return String(currentWikitext || "").trim() || null;
+
+    let previousIndex = 0;
+    const added = [];
+    for (const line of current) {
+        if (previousIndex < previous.length && line === previous[previousIndex]) {
+            previousIndex += 1;
+        } else {
+            added.push(line);
+        }
+    }
+    if (previousIndex !== previous.length) return null;
+    return added.join("\n").trim() || null;
 }
 
 const MONTH_LOOKUP = new Map();
@@ -916,14 +935,29 @@ async function checkForNewTopics(client) {
                         deliveryFailed = true;
                         continue;
                     }
-                    if (!sectionName && change.tags?.includes("discussiontools-newtopic")) {
-                        sectionName = sectionNameFromRevision(revision.wikitext);
+                    const isTaggedNewTopic = change.tags?.includes("discussiontools-newtopic");
+                    let sectionWikitext;
+                    if (isTaggedNewTopic) {
+                        sectionWikitext = sectionName
+                            ? extractSectionWikitext(revision.wikitext, sectionName)
+                            : null;
+                        if (!sectionName || sectionWikitext === null) {
+                            const parent = revision.parentId
+                                ? await getRevision(wikiConfig, revision.parentId)
+                                : null;
+                            const addedWikitext = extractAddedWikitext(parent?.wikitext || "", revision.wikitext);
+                            sectionName = sectionNameFromRevision(addedWikitext) || sectionName || displayPageName(change.title);
+                            const addedSection = extractSectionWikitext(addedWikitext, sectionName);
+                            sectionWikitext = addedSection === null ? addedWikitext : addedSection;
+                        }
                     }
                     if (!sectionName) {
                         deliveryFailed = true;
                         continue;
                     }
-                    const sectionWikitext = extractSectionWikitext(revision.wikitext, sectionName);
+                    if (sectionWikitext === undefined) {
+                        sectionWikitext = extractSectionWikitext(revision.wikitext, sectionName);
+                    }
                     if (sectionWikitext === null) continue;
 
                     const { body: rawBody, unix } = extractSignatureAndBody(sectionWikitext, revision.timestamp);
@@ -1038,6 +1072,7 @@ module.exports = {
     sectionNameFromSummary,
     sectionNameFromRevision,
     extractSectionWikitext,
+    extractAddedWikitext,
     extractSignatureAndBody,
     parseSignatureTimestamp,
     wikitextToDiscord,
