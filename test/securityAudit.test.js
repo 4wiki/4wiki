@@ -8,6 +8,7 @@ const { getServerCommandEnabled, getServerConfig } = require("../functions/serve
 const { getSavedState, setSavedState } = require("../functions/config/store.js");
 const { exportConfig, importConfig, sanitizeConfig } = require("../functions/configTransfer.js");
 const { handleContribScoresRequest } = require("../functions/contribs.js");
+const { getModalCommands } = require("../bot/panel/shared.js");
 
 test("ADMIN_USER_IDS example default is empty without constraining deployment configuration", () => {
     assert.ok(Array.isArray(config.ADMIN_USER_IDS));
@@ -31,10 +32,11 @@ test("stats and docs register by default while editcount follows its feature tog
         setSavedState({
             ...getSavedState(),
             [guildId]: {
-                defaultWiki: "wikipedia-en",
-                features: { editCountNeue: false }
+                defaultWiki: "wikipedia-en"
             }
         });
+        assert.equal(getServerCommandEnabled(guildId, "editcount"), false);
+        assert.ok(!getModalCommands(guildId).includes("editcount"));
         let guildCommands = buildGuildCommands(guildId);
         assert.ok(guildCommands.some(command => command.name === "stats"));
         assert.ok(guildCommands.some(command => command.name === "docs"));
@@ -47,6 +49,8 @@ test("stats and docs register by default while editcount follows its feature tog
                 features: { editCountNeue: true }
             }
         });
+        assert.equal(getServerCommandEnabled(guildId, "editcount"), true);
+        assert.ok(getModalCommands(guildId).includes("editcount"));
         guildCommands = buildGuildCommands(guildId);
         const editcount = guildCommands.find(command => command.name === "editcount");
         assert.ok(editcount);

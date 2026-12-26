@@ -62,6 +62,8 @@ function getServerCommandEnabled(guildId, commandName) {
     if (commandName === "panel" || commandName === "setup") return true;
     const lockedGuild = GUILD_LOCKED_COMMANDS[commandName];
     if (lockedGuild && String(guildId) !== String(lockedGuild)) return false;
+    // /editcount cannot be enabled independently of its feature.
+    if (commandName === "editcount" && !getServerFeature(guildId, "editCountNeue")) return false;
     // /game only exists while Roblox game cards are enabled, and an explicit
     // robloxGame feature value takes precedence over the legacy commands.game toggle.
     if (commandName === "game") {
