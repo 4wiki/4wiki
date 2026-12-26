@@ -123,6 +123,8 @@ For example:
 [[File:The Rock.jpg]]
 ```
 
+Link buttons use the wiki's configured emoji when one is set. For page links, a title or page extract containing `Bucket:` uses the bucket emoji instead. File links use the configured wiki emoji, or 🔊 for audio files and 📁 for other files when no wiki emoji is set.
+
 <figure><img src="../../.gitbook/assets/image (1).png" alt="" width="245"><figcaption><p>The Rock.jpg transcluded under<br>Goggofang persona</p></figcaption></figure>
 
 Audio files (`mp3`, `wav`, `ogg` and other audio types) are converted to Opus with FFmpeg and sent as Discord voice messages when **Voice messages** is enabled. If FFmpeg/ffprobe is unavailable or the feature is disabled, the bot posts the usual file card instead.
