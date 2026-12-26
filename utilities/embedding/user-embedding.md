@@ -22,7 +22,7 @@ Typically, users without linking their Discord profile in their wiki page will s
 
 ## Edit counts
 
-The [EditCountNeue extension](https://www.mediawiki.org/wiki/Extension:EditCountNeue/en) provides per-namespace edit counts. Enable **EditCountNeue** under `/panel` → **Features**. 4wiki checks each selected wiki for the extension and only offers `/editcount` for supported wikis.
+The [EditCountNeue extension](https://www.mediawiki.org/wiki/Extension:EditCountNeue/en) provides per-namespace edit counts. Enable **EditCountNeue** under `/panel` → **Features**. When the feature is off, `/editcount` is not registered and is hidden from the Commands modal. When it is on, 4wiki checks each selected wiki for the extension and only registers `/editcount` for supported wikis.
 
 Use `[[Special:EditCount/Username]]` to show a count table with each namespace's edits and percentage of the total, plus a **View page** button. `[[Special:EditCount]]` displays instructions because the special page needs a username.
 
