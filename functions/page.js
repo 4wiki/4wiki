@@ -16,9 +16,15 @@ function isBadTitle(title) {
 // --- caching ---
 const CANONICAL_CACHE = createCache({ ttlMs: PAGE_CACHE_MS });
 const PAGE_DATA_CACHE = createCache({ ttlMs: PAGE_CACHE_MS });
+const REDIRECT_FRAGMENT_CACHE = createCache({ ttlMs: PAGE_CACHE_MS });
 const INTERWIKI_CACHE = createCache({ ttlMs: PAGE_CACHE_MS });
 
 // --- utilities ---
+function getRedirectFragment(json) {
+    const redirects = json?.query?.redirects || [];
+    return redirects.reduce((fragment, redirect) => redirect.tofragment || fragment, null);
+}
+
 function getFullSizeImageUrl(url) {
     if (!url || !url.includes('/thumb/')) return url;
     try {
@@ -244,6 +250,7 @@ async function findCanonicalTitle(input, wikiConfig) {
             const canonical = page.title;
             if (isBadTitle(canonical)) return null;
             CANONICAL_CACHE.set(cacheKey, canonical);
+            REDIRECT_FRAGMENT_CACHE.set(cacheKey, getRedirectFragment(json));
             return canonical;
         }
 
@@ -268,6 +275,7 @@ async function findCanonicalTitle(input, wikiConfig) {
             const canonical = topResult.title;
             if (isBadTitle(canonical)) return null;
             CANONICAL_CACHE.set(cacheKey, canonical);
+            REDIRECT_FRAGMENT_CACHE.set(cacheKey, null);
             return canonical;
         }
     } catch (err) {
@@ -316,7 +324,7 @@ async function getPageData(input, wikiConfig, { allowSearch = true } = {}) {
         const pageCacheKey = `${wikiKey}:${canonical}`;
         const cachedPageData = PAGE_DATA_CACHE.get(pageCacheKey);
         if (cachedPageData !== undefined) {
-            return { canonical, ...cachedPageData };
+            return { canonical, ...cachedPageData, redirectFragment: REDIRECT_FRAGMENT_CACHE.get(cacheKey) || null };
         }
     }
 
@@ -341,6 +349,7 @@ async function getPageData(input, wikiConfig, { allowSearch = true } = {}) {
 
         let pageId = json.query?.pageids?.[0];
         let page = json.query?.pages?.[pageId];
+        const redirectFragment = getRedirectFragment(json);
 
         // 3. if missing, try intitle search
         if (!page || page.missing !== undefined) {
@@ -388,10 +397,11 @@ async function getPageData(input, wikiConfig, { allowSearch = true } = {}) {
 
         // 5. update cache
         CANONICAL_CACHE.set(cacheKey, canonical);
+        REDIRECT_FRAGMENT_CACHE.set(cacheKey, redirectFragment);
 
         PAGE_DATA_CACHE.set(`${wikiKey}:${canonical}`, data);
 
-        return { canonical, ...data };
+        return { canonical, ...data, redirectFragment };
 
     } catch (err) {
         console.warn("getPageData failed:", err.message);
@@ -799,12 +809,16 @@ function buildPageEmbed(title, content, imageUrl, wikiConfig, gallery = null, bu
     if (title) {
         try {
             const pageUrl = getPageUrl(title, wikiConfig);
+            const titleString = String(title);
+            const sectionSeparator = titleString.indexOf(" § ");
+            const pageTitle = sectionSeparator === -1 ? titleString : titleString.slice(0, sectionSeparator);
+            const sectionTitle = sectionSeparator === -1 ? null : titleString.slice(sectionSeparator + 3);
 
             const row = new ActionRowBuilder();
             const btn = new ButtonBuilder()
-                .setLabel((title === "Special:ContributionScores" ? "View list" : String(title)).slice(0, 80))
+                .setLabel((title === "Special:ContributionScores" ? "View list" : pageTitle).slice(0, 80))
                 .setStyle(ButtonStyle.Link)
-                .setURL(pageUrl);
+                .setURL(getPageUrl(pageTitle, wikiConfig));
 
             const emoji = safeEmoji(buttonEmoji || wikiConfig.emoji);
             if (emoji) {
@@ -812,6 +826,12 @@ function buildPageEmbed(title, content, imageUrl, wikiConfig, gallery = null, bu
             }
 
             row.addComponents(btn);
+            if (sectionTitle) {
+                row.addComponents(new ButtonBuilder()
+                    .setLabel(`§ ${sectionTitle}`.slice(0, 80))
+                    .setStyle(ButtonStyle.Link)
+                    .setURL(pageUrl));
+            }
             if (hasGallery && gallery.length > galleryLimit) {
                 row.addComponents(new ButtonBuilder()
                     .setLabel(`View ${gallery.length - galleryLimit} more`.slice(0, 80))
@@ -833,6 +853,7 @@ function buildPageEmbed(title, content, imageUrl, wikiConfig, gallery = null, bu
 module.exports = {
     findCanonicalTitle,
     getPageData,
+    getRedirectFragment,
     getSectionContent,
     getSectionChoices,
     getFullSizeImageUrl,

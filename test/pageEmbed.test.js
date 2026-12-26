@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 
-const { buildPageEmbed } = require("../functions/page.js");
+const { buildPageEmbed, getRedirectFragment } = require("../functions/page.js");
 
 const WIKI = {
     name: "Fischipedia",
@@ -20,7 +20,40 @@ function textContents(node, found = []) {
     return found;
 }
 
+function buttons(node, found = []) {
+    if (!node || typeof node !== "object") return found;
+    if (Array.isArray(node)) {
+        for (const item of node) buttons(item, found);
+        return found;
+    }
+    if (node.type === 2) found.push(node);
+    for (const value of Object.values(node)) buttons(value, found);
+    return found;
+}
+
 test("page embeds show the content without a wiki source line", () => {
     const embed = buildPageEmbed("Fisch", "## Fisch\nA fish.", null, WIKI);
     assert.deepEqual(textContents(embed.toJSON()), ["## Fisch\nA fish."]);
+});
+
+test("section embeds link to the page and its section separately", () => {
+    const embed = buildPageEmbed("Totems § Northstar Borealis Totem", "## Northstar Borealis Totem\nDetails.", null, WIKI);
+    const [pageButton, sectionButton] = buttons(embed.toJSON());
+
+    assert.equal(pageButton.label, "Totems");
+    assert.match(pageButton.url, /\/wiki\/Totems\?/);
+    assert.doesNotMatch(pageButton.url, /#Northstar/);
+    assert.equal(sectionButton.label, "§ Northstar Borealis Totem");
+    assert.match(sectionButton.url, /\/wiki\/Totems\?.*#Northstar_Borealis_Totem$/);
+});
+
+test("redirect metadata preserves a target section fragment", () => {
+    assert.equal(getRedirectFragment({
+        query: {
+            redirects: [
+                { from: "Northstar Borealis Totem", to: "Totems", tofragment: "Northstar Borealis Totem" }
+            ]
+        }
+    }), "Northstar Borealis Totem");
+    assert.equal(getRedirectFragment({ query: { redirects: [{ from: "Alias", to: "Page" }] } }), null);
 });

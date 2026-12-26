@@ -787,7 +787,7 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
                     gallery = sectionData.gallery;
                 } else {
                     content = "No content available.";
-                    displayTitle = `${canonical}#${sectionName}`;
+                    displayTitle = `${canonical} § ${sectionName}`;
                 }
 
                 const pageData = await getPageData(canonical, wikiConfig);
@@ -802,6 +802,20 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
                 imageUrl = pageData.imageUrl;
                 imageSvgUrl = pageData.imageSvgUrl;
                 displayTitle = linkTitleOverride || canonical;
+
+                if (pageData.redirectFragment) {
+                    sectionName = pageData.redirectFragment;
+                    const sectionData = await getSectionContent(canonical, sectionName, wikiConfig);
+                    const sectionPageTitle = linkTitleOverride || canonical;
+                    if (sectionData) {
+                        content = sectionData.content;
+                        displayTitle = `${sectionPageTitle} § ${sectionData.displayTitle}`;
+                        gallery = sectionData.gallery;
+                    } else {
+                        content = "No content available.";
+                        displayTitle = `${sectionPageTitle} § ${sectionName}`;
+                    }
+                }
             }
         }
 
