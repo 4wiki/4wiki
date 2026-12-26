@@ -820,7 +820,10 @@ function buildPageEmbed(title, content, imageUrl, wikiConfig, gallery = null, bu
                 .setStyle(ButtonStyle.Link)
                 .setURL(getPageUrl(pageTitle, wikiConfig));
 
-            const emoji = safeEmoji(buttonEmoji || wikiConfig.emoji);
+            const hasBucketMarker = /Bucket:/i.test(`${titleString}\n${content || ""}`);
+            const emoji = safeEmoji(hasBucketMarker
+                ? "1586318493509484627"
+                : buttonEmoji || wikiConfig.emoji);
             if (emoji) {
                 btn.setEmoji(emoji);
             }

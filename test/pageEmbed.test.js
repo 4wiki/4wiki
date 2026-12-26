@@ -47,6 +47,13 @@ test("section embeds link to the page and its section separately", () => {
     assert.match(sectionButton.url, /\/wiki\/Totems\?.*#Northstar_Borealis_Totem$/);
 });
 
+test("page links use the bucket emoji when the page contains Bucket:", () => {
+    const embed = buildPageEmbed("Rod", "## Rod\nBucket: [[Bucket:Basic]]", null, { ...WIKI, emoji: "🌊" });
+    const [pageButton] = buttons(embed.toJSON());
+
+    assert.deepEqual(pageButton.emoji, { id: "1586318493509484627" });
+});
+
 test("redirect metadata preserves a target section fragment", () => {
     assert.equal(getRedirectFragment({
         query: {

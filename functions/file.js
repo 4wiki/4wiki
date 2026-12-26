@@ -64,7 +64,7 @@ function buildFileContainer(url, mime, title, wikiConfig, guildId = null) {
         );
     }
 
-    container.addActionRowComponents(buildFileButtonRow(title, wikiConfig));
+    container.addActionRowComponents(buildFileButtonRow(title, wikiConfig, mime, url));
 
     return container;
 }
@@ -75,7 +75,7 @@ function buildFileContainer(url, mime, title, wikiConfig, guildId = null) {
  * @param {object} wikiConfig - the wiki configuration.
  * @returns {ActionRowBuilder}
  */
-function buildFileButtonRow(title, wikiConfig) {
+function buildFileButtonRow(title, wikiConfig, mime = "", url = title) {
     const pageUrl = `${wikiConfig.articlePath}${encodeWikiTitle(title)}`;
 
     const row = new ActionRowBuilder();
@@ -84,9 +84,10 @@ function buildFileButtonRow(title, wikiConfig) {
         .setStyle(ButtonStyle.Link)
         .setURL(pageUrl);
 
-    if (wikiConfig.emoji) {
+    const emoji = wikiConfig.emoji || (isAudioFile(mime, url) ? "🔊" : "📁");
+    if (emoji) {
         try {
-            btn.setEmoji(wikiConfig.emoji);
+            btn.setEmoji(emoji);
         } catch (err) {
             console.warn("Failed to set emoji on button:", err.message);
         }
@@ -147,7 +148,7 @@ async function handleAudioFile(interaction, wikiConfig, { url, mime, title }) {
         // be an interaction response, so it follows in the channel.
         const buttonMessage = voice
             ? await respondToInteraction(interaction, {
-                components: [buildFileButtonRow(title, wikiConfig)],
+                components: [buildFileButtonRow(title, wikiConfig, mime, url)],
                 allowedMentions: NO_MENTIONS
             })
             : await respondToInteraction(interaction, {
@@ -211,7 +212,7 @@ async function handleAudioFile(interaction, wikiConfig, { url, mime, title }) {
 
     try {
         return await channel.send({
-            components: [buildFileButtonRow(title, wikiConfig)],
+            components: [buildFileButtonRow(title, wikiConfig, mime, url)],
             allowedMentions: NO_MENTIONS
         });
     } catch (err) {
@@ -302,7 +303,7 @@ async function handleFileRequest(wikiConfig, fileName, interaction) {
             const mediaGallery = new MediaGalleryBuilder();
             mediaGallery.addItems(new MediaGalleryItemBuilder().setURL(preview.url));
             container.addMediaGalleryComponents(mediaGallery);
-            container.addActionRowComponents(buildFileButtonRow(title, wikiConfig));
+            container.addActionRowComponents(buildFileButtonRow(title, wikiConfig, mime, url));
         } else {
             container = buildFileContainer(url, mime, title, wikiConfig, interaction.guildId);
         }

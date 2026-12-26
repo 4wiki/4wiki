@@ -16,6 +16,7 @@ test("file cards preview pictures and videos and link to the encoded wiki title"
         assert.deepEqual(gallery.items.map(item => item.media.url), [url]);
         assert.equal(row.components[0].style, ButtonStyle.Link);
         assert.equal(row.components[0].url, `https://wiki.example/wiki/File:For%C3%AAt_%231.${extension}`);
+        assert.deepEqual(row.components[0].emoji, { id: undefined, name: "📁", animated: false });
     }
 });
 
@@ -32,4 +33,22 @@ test("file cards provide direct downloads when a gallery cannot display the file
         assert.equal(components[0].content, `[Download File:Example](<${url}>)`);
         assert.equal(components[1].components[0].url, "https://wiki.example/wiki/File:Example");
     }
+});
+
+test("file buttons use the audio emoji for audio and preserve a configured wiki emoji", () => {
+    const audio = buildFileContainer(
+        "https://media.example/clip.ogg",
+        "audio/ogg",
+        "File:clip.ogg",
+        wiki
+    ).toJSON().components.at(-1).components[0];
+    assert.deepEqual(audio.emoji, { id: undefined, name: "🔊", animated: false });
+
+    const configured = buildFileContainer(
+        "https://media.example/image.png",
+        "image/png",
+        "File:image.png",
+        { ...wiki, emoji: "🌊" }
+    ).toJSON().components.at(-1).components[0];
+    assert.deepEqual(configured.emoji, { id: undefined, name: "🌊", animated: false });
 });
