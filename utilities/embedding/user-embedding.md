@@ -2,6 +2,8 @@
 
 4wiki has its own way of showcasing user profiles on wikis. To output a user page, use the syntax `[[User:Name]]` . User subpages like `[[User:Name/subpage]]` will embed like a proper [page embed](page-embedding.md#embed-a-subpage).
 
+When the wiki API provides a registration timestamp, the profile also shows the registration date and the user's account age using Discord timestamps.
+
 <figure><img src="../../.gitbook/assets/image (13).png" alt="" width="380"><figcaption><p>Basic profile being displayed under Goggofang persona.</p></figcaption></figure>
 
 ## Displaying socials
@@ -17,6 +19,14 @@ The **UserProfileV2 extension** must be installed and enabled on the wiki.
 Typically, users without linking their Discord profile in their wiki page will show a plain hyperlink to their user page. In order for the bot to add a mention to their profile, `$wgUserProfileV2ProfileFields` must include `'profile-discord'`.
 
 <figure><img src="../../.gitbook/assets/image (12).png" alt=""><figcaption><p>Profile with Discord ping being displayed under Goggofang persona.</p></figcaption></figure>
+
+## Edit counts
+
+The [EditCountNeue extension](https://www.mediawiki.org/wiki/Extension:EditCountNeue/en) provides per-namespace edit counts. Enable **EditCountNeue** under `/panel` → **Features**. 4wiki checks each selected wiki for the extension and only offers `/editcount` for supported wikis.
+
+Use `[[Special:EditCount/Username]]` to show a count table with each namespace's edits and percentage of the total, plus a **View page** button. `[[Special:EditCount]]` displays instructions because the special page needs a username.
+
+The `/editcount` command requires a wiki username (with autocomplete) and has an optional `ephemeral` setting to make the response visible only to you.
 
 ## User groups
 
