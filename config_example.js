@@ -27,6 +27,9 @@ const COMMANDS = {
     parse: true,
     user: true,
     random: true,
+    stats: true,
+    docs: true,
+    editcount: true,
     cosmetic: true,
     panel: true,
     upload: true
@@ -45,7 +48,8 @@ const FEATURES = {
     talkWatch: false,
     twitterWatch: false,
     uploads: false,
-    contributionScores: true
+    contributionScores: true,
+    editCountNeue: false
 };
 
 // Optional follow-up notice sent ephemerally after an authorized /panel opens.

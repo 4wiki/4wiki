@@ -5,6 +5,7 @@ const { checkboxGroup, MAX_CHECKBOX_OPTIONS } = require("./panel/fields.js");
 const { getEnabledWikiKeys, getServerWikis, getServerCommandEnabled, isSpeedrunGameEnabled, getServerFeature, isServerConfigured, getDefaultWikiKey } = require("../functions/serverConfig.js");
 const { uploadCommand } = require("../exclusive/doorswiki/uploadfile.js");
 const { hasContributionScores } = require("../functions/contribs.js");
+const { getEditCountExtensionStatus } = require("../functions/editCountNeue.js");
 const { SB64_CATEGORIES, SB64_CHARACTER_CHOICES, SR_FILTER_CHOICES, SR_VERSION_CHOICES, SR_LEVELS, SR_EVENTS_CHOICES, ABJ_CATEGORIES, UTG_CATEGORIES, UTG_FIRST_TO_THE_TOKEN_SUBCATEGORIES, UFG_CATEGORIES } = require("../integrations/speedrun/speedrun.js");
 
 const wikiChoices = Object.entries(WIKIS).map(([key, wiki]) => ({
@@ -284,6 +285,34 @@ const commands = [
         ]
     },
     {
+        name: 'stats',
+        description: 'View statistics about a wiki',
+        integrationTypes: [0, 1],
+        contexts: [0, 1, 2],
+        options: [
+            wikiOption(true),
+            ephemeralOption
+        ]
+    },
+    {
+        name: 'docs',
+        description: 'Get a link to the 4wiki documentation',
+        integrationTypes: [0, 1],
+        contexts: [0, 1, 2],
+        options: []
+    },
+    {
+        name: 'editcount',
+        description: 'View a user’s edits by namespace',
+        integrationTypes: [0, 1],
+        contexts: [0, 1, 2],
+        options: [
+            wikiOption(true),
+            { name: 'username', description: 'The wiki username', type: 3, required: true, autocomplete: true },
+            ephemeralOption
+        ]
+    },
+    {
         name: 'panel',
         description: 'Configure & setup the bot for this server in an admin panel',
         integrationTypes: [0],
@@ -350,6 +379,8 @@ function getWikiChoicesFor(guildId, commandName = null) {
     return getEnabledWikiKeys(guildId)
         // /contribs only offers wikis that have the ContributionScores extension.
         .filter(key => commandName !== "contribs" || contribsSupport.get(catalogue[key]?.apiEndpoint) !== false)
+        // /editcount only offers wikis that have EditCountNeue enabled.
+        .filter(key => commandName !== "editcount" || editCountSupport.get(catalogue[key]?.apiEndpoint) !== false)
         .map(key => ({ name: catalogue[key].name, value: key }));
 }
 
@@ -360,6 +391,20 @@ async function refreshContribsSupport(guildId) {
         const wiki = catalogue[key];
         if (!wiki?.apiEndpoint) return;
         contribsSupport.set(wiki.apiEndpoint, await hasContributionScores(wiki));
+    }));
+}
+
+// apiEndpoint -> whether the wiki has the EditCountNeue extension.
+const editCountSupport = new Map();
+
+async function refreshEditCountSupport(guildId) {
+    if (!getServerFeature(guildId, "editCountNeue")) return;
+    const catalogue = getServerWikis(guildId);
+    await Promise.all(getEnabledWikiKeys(guildId).map(async key => {
+        const wiki = catalogue[key];
+        if (!wiki?.apiEndpoint) return;
+        const enabled = await getEditCountExtensionStatus(wiki, { refresh: true });
+        editCountSupport.set(wiki.apiEndpoint, enabled);
     }));
 }
 
@@ -420,12 +465,15 @@ function buildGuildCommands(guildId) {
         if (base.name === 'game' && !getServerFeature(guildId, 'robloxGame')) continue;
         // /contribs only exists while contribution scores are enabled.
         if (base.name === 'contribs' && !getServerFeature(guildId, 'contributionScores')) continue;
+        // /editcount is controlled by its per-server feature toggle.
+        if (base.name === 'editcount' && !getServerFeature(guildId, 'editCountNeue')) continue;
         const command = structuredClone(base);
         const wikiChoices = getWikiChoicesFor(guildId, base.name);
+        if (base.name === 'editcount' && wikiChoices.length === 0) continue;
         // /contribs can have a single supported wiki that differs from the
         // server default: keep its picker so the default (unsupported) wiki
         // isn't used implicitly. everything else keeps the single-wiki shortcut.
-        const keepWhenSingle = base.name === 'contribs' &&
+        const keepWhenSingle = ['contribs', 'editcount'].includes(base.name) &&
             wikiChoices.length === 1 &&
             wikiChoices[0].value !== getDefaultWikiKey(guildId);
         command.options = applyWikiChoices(command.options, wikiChoices, command.name !== 'random', keepWhenSingle);
@@ -476,6 +524,7 @@ function buildDmCommands() {
         if (!getServerCommandEnabled(null, base.name)) continue;
         if (base.name === 'game' && !getServerFeature(null, 'robloxGame')) continue;
         if (base.name === 'contribs' && !getServerFeature(null, 'contributionScores')) continue;
+        if (base.name === 'editcount' && !getServerFeature(null, 'editCountNeue')) continue;
         const command = structuredClone(base);
         // keep the wiki option even with a single wiki, and drop ephemeral.
         command.options = stripEphemeral(applyWikiChoices(command.options, wikiChoices, base.name !== 'random', true));
@@ -495,6 +544,7 @@ async function syncGuildCommands(guild) {
     if (!guild?.commands?.set) return null;
     // Know which wikis support contribution scores before building the choices.
     await refreshContribsSupport(guild.id);
+    await refreshEditCountSupport(guild.id);
     return guild.commands.set(buildGuildCommands(guild.id));
 }
 

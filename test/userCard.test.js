@@ -61,3 +61,10 @@ test("an unlinked profile with no edit count or valid socials omits those extras
     assert.equal(profileLink.label, "User:Example");
     assert.equal(overflow.groups.length, 1);
 });
+
+test("user profiles show registration date and relative account age when available", () => {
+    const registrationTimestamp = 1_600_000_000;
+    const [heading] = card({ registrationTimestamp });
+    assert.match(heading.content, new RegExp(`<t:${registrationTimestamp}:D>`));
+    assert.match(heading.content, new RegExp(`<t:${registrationTimestamp}:R>`));
+});

@@ -60,6 +60,7 @@ const FEATURE_LABELS = {
     eventTracker: "Event tracker",
     discordEvents: "Create Discord events for new game events",
     contributionScores: "Contribution score leaderboard",
+    editCountNeue: "EditCountNeue",
     deletionWatch: "Deletion watcher",
     talkWatch: "Talk page watcher",
     twitterWatch: "Twitter watcher",
@@ -75,6 +76,7 @@ const FEATURE_DESCRIPTIONS = {
     eventTracker: "Roblox feature; posts Roblox experience events",
     discordEvents: "Roblox feature; mirrors Roblox events as Discord scheduled events",
     contributionScores: "View wiki contribution scores. Requires ContributionScores extension.",
+    editCountNeue: "Enable [[Special:EditCount/USERNAME]] and /editcount. Requires EditCountNeue on the selected wiki.",
     deletionWatch: "Post new pages in the deletion category",
     talkWatch: "Mirror new talk page topics",
     twitterWatch: "Forward Twitter/X posts to Discord channels",
@@ -84,7 +86,7 @@ const FEATURE_DESCRIPTIONS = {
 // display order, with updateTracker right after visitTracker.
 const FEATURE_ORDER = [
     "inlineText", "voiceMessages", "robloxGame", "visitTracker", "updateTracker", "eventTracker",
-    "discordEvents", "contributionScores", "deletionWatch", "talkWatch", "twitterWatch", "uploads"
+    "discordEvents", "contributionScores", "editCountNeue", "deletionWatch", "talkWatch", "twitterWatch", "uploads"
 ];
 
 // the panel command itself is always available, so it's not a toggle.
@@ -103,7 +105,8 @@ function getModalCommands(guildId) {
         // /game is configured by the robloxGame feature, not here.
         .filter(name => name !== "game")
         .filter(name => name !== "upload" || getServerFeature(guildId, "uploads"))
-        .filter(name => name !== "contribs" || getServerFeature(guildId, "contributionScores"));
+        .filter(name => name !== "contribs" || getServerFeature(guildId, "contributionScores"))
+        .filter(name => name !== "editcount" || getServerFeature(guildId, "editCountNeue"));
 }
 
 function getAvailableFeatures(guildId) {

@@ -236,6 +236,7 @@ test("the upload server's feature picker continues after Discord's ten-option li
 
     const options = groups.flatMap(group => group.options);
     assert.equal(new Set(options.map(option => option.value)).size, options.length);
+    assert.ok(options.some(option => option.value === "editCountNeue"));
     assert.ok(groups[1].options.some(option => option.value === "uploads"));
     assert.ok(options.some(option => option.value === "talkWatch"));
     for (const feature of ["robloxGame", "visitTracker", "updateTracker", "eventTracker"]) {

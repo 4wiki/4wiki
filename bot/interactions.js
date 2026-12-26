@@ -1,6 +1,8 @@
 const { findCanonicalTitle, getPageData, getSectionContent, getSectionChoices, linkIntroductionPageName, resolveInterwikiPage, buildPageEmbed, getPageUrl } = require("../functions/page.js");
 const { getRandomPage, getRandomRootPage, getRandomCategoryMember } = require("../functions/random.js");
 const { getUserProfile, buildUserEmbed } = require("../functions/user.js");
+const { getEditCountExtensionStatus, getUserEditCounts, buildEditCountContainer } = require("../functions/editCountNeue.js");
+const { getWikiStats, buildWikiStatsContainer } = require("../functions/wikiStats.js");
 const { handleFileRequest } = require("../functions/file.js");
 const { handleContribScoresRequest } = require("../functions/contribs.js");
 const { handleSpeedrunRequest, SB64_VARIABLES, SB64_DEFAULTS, SR_CATEGORY_IDS, SR_VARIABLES, SR_DEFAULTS, UTG_VARIABLES } = require("../integrations/speedrun/speedrun.js");
@@ -631,30 +633,35 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
         });
     }
 
-    const explicitPrefix = String(rawPageName).match(/^([A-Za-z][A-Za-z0-9_-]*):(.+)$/s);
-    const explicitWiki = explicitPrefix && Object.values(WIKIS).find(wiki =>
-        wiki.prefix?.toLowerCase() === explicitPrefix[1].toLowerCase()
-    );
+    const editCountMatch = getServerFeature(messageOrInteraction.guildId, "editCountNeue")
+        ? String(rawPageName).trim().match(/^special:editcount(?:\/(.*))?$/i)
+        : null;
+    if (!editCountMatch) {
+        const explicitPrefix = String(rawPageName).match(/^([A-Za-z][A-Za-z0-9_-]*):(.+)$/s);
+        const explicitWiki = explicitPrefix && Object.values(WIKIS).find(wiki =>
+            wiki.prefix?.toLowerCase() === explicitPrefix[1].toLowerCase()
+        );
 
-    if (explicitWiki) {
-        // keep config.js prefixes ahead of the interwiki map, including for
-        // callers such as slash commands that bypass initialise.js.
-        wikiConfig = explicitWiki;
-        rawPageName = explicitPrefix[2].trim();
-    } else {
-        // namespace links are also valid page names. check the configured wiki
-        // first so [[File:...]] and [[User:...]] don't trigger a slow
-        // interwiki lookup when the local page exists.
-        const localPageName = String(rawPageName).split('#', 1)[0].trim();
-        const localPage = await getPageData(localPageName, wikiConfig, { allowSearch: false });
+        if (explicitWiki) {
+            // keep config.js prefixes ahead of the interwiki map, including for
+            // callers such as slash commands that bypass initialise.js.
+            wikiConfig = explicitWiki;
+            rawPageName = explicitPrefix[2].trim();
+        } else {
+            // namespace links are also valid page names. check the configured wiki
+            // first so [[File:...]] and [[User:...]] don't trigger a slow
+            // interwiki lookup when the local page exists.
+            const localPageName = String(rawPageName).split('#', 1)[0].trim();
+            const localPage = await getPageData(localPageName, wikiConfig, { allowSearch: false });
 
-        if (!localPage) {
-            const interwikiPage = canUseInterwiki(messageOrInteraction)
-                ? await resolveInterwikiPage(rawPageName, wikiConfig)
-                : null;
-            if (interwikiPage) {
-                wikiConfig = interwikiPage.wikiConfig;
-                rawPageName = interwikiPage.pageName;
+            if (!localPage) {
+                const interwikiPage = canUseInterwiki(messageOrInteraction)
+                    ? await resolveInterwikiPage(rawPageName, wikiConfig)
+                    : null;
+                if (interwikiPage) {
+                    wikiConfig = interwikiPage.wikiConfig;
+                    rawPageName = interwikiPage.pageName;
+                }
             }
         }
     }
@@ -716,6 +723,36 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
     }
 
     try {
+        if (editCountMatch) {
+            const extensionEnabled = await getEditCountExtensionStatus(wikiConfig, { refresh: true });
+            if (extensionEnabled !== true) {
+                const message = extensionEnabled === false
+                    ? "EditCountNeue is not enabled on this wiki."
+                    : "I could not verify whether EditCountNeue is enabled on this wiki. Please try again later.";
+                return await smartReply({ content: message, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
+            }
+
+            const username = String(editCountMatch[1] || "").trim().replace(/_/g, " ");
+            if (!username) {
+                return await smartReply({
+                    content: "To view a user's edits, use `[[Special:EditCount/USERNAME]]` or `/editcount` with a username.",
+                    flags: MessageFlags.Ephemeral,
+                    allowedMentions: { parse: [] }
+                });
+            }
+
+            const result = await getUserEditCounts(wikiConfig, username);
+            if (!result) {
+                return await smartReply({ content: `User "${username}" was not found on this wiki.`, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
+            }
+            return await smartReply({
+                content: "",
+                components: [buildEditCountContainer(result, wikiConfig, messageOrInteraction.guildId)],
+                flags: MessageFlags.IsComponentsV2,
+                allowedMentions: { parse: [] }
+            });
+        }
+
         const userMatch = String(rawPageName).match(/^(?:User\s*:\s*|@)(.+)$/i);
         // [[User:Name]] shows the user profile, but [[User:Name/subpage]] is a
         // page in the user namespace and must go through the page lookup.
@@ -989,7 +1026,10 @@ async function handleInteraction(interaction) {
             return interaction.respond(choices.slice(0, 25)).catch(() => {});
         }
 
-        if (interaction.commandName === 'parse' || interaction.commandName === 'wiki' || interaction.commandName === 'user') {
+        if (interaction.commandName === 'parse' || interaction.commandName === 'wiki' || interaction.commandName === 'user' || interaction.commandName === 'editcount') {
+            if (interaction.commandName === 'editcount' && !getServerFeature(interaction.guildId, 'editCountNeue')) {
+                return interaction.respond([]).catch(() => {});
+            }
             const wikiConfig = await resolveWikiConfigAsync(interaction);
 
             if (!wikiConfig) {
@@ -1033,7 +1073,65 @@ async function handleInteraction(interaction) {
         return;
     }
 
-    if (interaction.commandName === 'contribs') {
+    if (interaction.commandName === 'docs') {
+        return interaction.reply({
+            content: "Read the 4wiki documentation: https://4wiki.github.io/docs",
+            flags: MessageFlags.Ephemeral
+        }).catch(() => {});
+    } else if (interaction.commandName === 'stats') {
+        if (!interaction.deferred && !interaction.replied) {
+            await interaction.deferReply(getEphemeralReplyOptions(interaction));
+        }
+        try {
+            const wikiConfig = await resolveWikiConfigAsync(interaction);
+            if (!wikiConfig) {
+                return interaction.editReply({ content: 'Unknown wiki selection.' }).catch(() => {});
+            }
+            const stats = await getWikiStats(wikiConfig);
+            const response = await interaction.editReply({
+                content: "",
+                components: [buildWikiStatsContainer(stats, interaction.guildId)],
+                flags: MessageFlags.IsComponentsV2
+            });
+            trackCardOwner(response, interaction.user.id);
+        } catch (error) {
+            return sendInteractionError(interaction, error, 'stats');
+        }
+    } else if (interaction.commandName === 'editcount') {
+        if (!getServerFeature(interaction.guildId, 'editCountNeue')) {
+            return interaction.reply({ content: 'EditCountNeue is disabled in this server.', flags: MessageFlags.Ephemeral }).catch(() => {});
+        }
+        if (!interaction.deferred && !interaction.replied) {
+            await interaction.deferReply(getEphemeralReplyOptions(interaction));
+        }
+        try {
+            const wikiConfig = await resolveWikiConfigAsync(interaction);
+            if (!wikiConfig) {
+                return interaction.editReply({ content: 'Unknown wiki selection.' }).catch(() => {});
+            }
+            const extensionEnabled = await getEditCountExtensionStatus(wikiConfig, { refresh: true });
+            if (extensionEnabled !== true) {
+                const message = extensionEnabled === false
+                    ? 'EditCountNeue is not enabled on this wiki.'
+                    : 'I could not verify whether EditCountNeue is enabled on this wiki. Please try again later.';
+                return interaction.editReply({ content: message }).catch(() => {});
+            }
+            const username = interaction.options.getString('username');
+            const result = await getUserEditCounts(wikiConfig, username);
+            if (!result) {
+                return interaction.editReply({ content: `User "${username}" was not found on this wiki.` }).catch(() => {});
+            }
+            const response = await interaction.editReply({
+                content: "",
+                components: [buildEditCountContainer(result, wikiConfig, interaction.guildId)],
+                flags: MessageFlags.IsComponentsV2,
+                allowedMentions: { parse: [] }
+            });
+            trackCardOwner(response, interaction.user.id);
+        } catch (error) {
+            return sendInteractionError(interaction, error, 'editcount');
+        }
+    } else if (interaction.commandName === 'contribs') {
         try {
             const category = interaction.options.getString('category') || '7';
             const toggleContribScore = isContribScoreEnabled(interaction.guildId);

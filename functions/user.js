@@ -133,13 +133,17 @@ async function getUserProfile(username, wikiConfig, { excludeImplicitGroups = tr
     if (!normalized) return null;
     const usernamePath = encodeURIComponent(normalized.replace(/\s+/g, "_"));
     const profileUrl = `${wikiConfig.articlePath}User:${usernamePath}`;
-    const params = new URLSearchParams({ action: "query", format: "json", list: "users", ususers: normalized, usprop: "groups|implicitgroups|editcount" });
+    const params = new URLSearchParams({ action: "query", format: "json", list: "users", ususers: normalized, usprop: "groups|implicitgroups|editcount|registration" });
     try {
         const response = await fetch(`${wikiConfig.apiEndpoint}?${params}`, { headers: { "User-Agent": getBotUserAgent() }, validateDestination: true });
         if (!response.ok) return null;
         await assertJsonResponse(response);
         const user = (await response.json()).query?.users?.[0];
         if (!user || user.invalid !== undefined || user.userid === 0) return null;
+        const registrationDate = Date.parse(user.registration || "");
+        const registrationTimestamp = Number.isFinite(registrationDate)
+            ? Math.floor(registrationDate / 1000)
+            : null;
 
         let avatarUrl = null;
         try {
@@ -200,6 +204,7 @@ async function getUserProfile(username, wikiConfig, { excludeImplicitGroups = tr
             username: user.name || normalized,
             groups: [...new Set(groups)],
             editCount: Number.isFinite(Number(user.editcount)) ? Number(user.editcount) : null,
+            registrationTimestamp,
             avatarUrl,
             profileUrl,
             contribsUrl: `${wikiConfig.articlePath}Special:Contributions/${contribsUsernamePath}`,
@@ -221,12 +226,16 @@ function buildUserEmbed(profile, wikiConfig, discordId = null, guildId = null) {
         ? `${profile.groups.slice(0, -1).join(", ")} & ${profile.groups.at(-1)}`
         : profile.groups[0] || "";
     const groupLine = groupText ? `-# ${groupText}` : "";
+    const registrationLine = Number.isFinite(profile.registrationTimestamp)
+        ? `Registered <t:${profile.registrationTimestamp}:D> · account age <t:${profile.registrationTimestamp}:R>`
+        : "";
     const heading = discordId
         ? `## <@${discordId}>`
         : `## [@${profile.username}](${profile.profileUrl})`;
     const content = [
         heading,
         groupLine,
+        registrationLine,
         profile.content ? truncateToParagraphs(profile.content, 2, 500) : ""
     ].filter(Boolean).join("\n");
 

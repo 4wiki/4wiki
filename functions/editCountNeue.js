@@ -1,0 +1,141 @@
+const {
+    ActionRowBuilder,
+    ButtonBuilder,
+    ButtonStyle,
+    TextDisplayBuilder
+} = require("discord.js");
+const { fetch, assertJsonResponse } = require("./utils/index.js");
+const { getBotUserAgent } = require("../bot/name.js");
+const { newContainer } = require("./container.js");
+
+const extensionStatusCache = new Map();
+const EXTENSION_STATUS_TTL_MS = 5 * 60 * 1000;
+
+async function requestWikiApi(wikiConfig, params, label) {
+    const response = await fetch(`${wikiConfig.apiEndpoint}?${params}`, {
+        headers: { "User-Agent": getBotUserAgent() },
+        signal: AbortSignal.timeout(5000),
+        validateDestination: true,
+        logLabel: label
+    });
+    if (!response.ok) throw new Error(`Wiki API returned HTTP ${response.status}.`);
+    await assertJsonResponse(response);
+    const json = await response.json();
+    if (json.error) {
+        throw new Error(json.error.info || json.error.code || "The wiki API rejected the request.");
+    }
+    return json;
+}
+
+async function getEditCountExtensionStatus(wikiConfig, { refresh = false } = {}) {
+    const apiEndpoint = wikiConfig?.apiEndpoint;
+    if (!apiEndpoint) return false;
+
+    const cached = extensionStatusCache.get(apiEndpoint);
+    if (!refresh && cached && Date.now() < cached.expiresAt) return cached.enabled;
+
+    try {
+        const params = new URLSearchParams({
+            action: "query",
+            format: "json",
+            meta: "siteinfo",
+            siprop: "extensions"
+        });
+        const json = await requestWikiApi(wikiConfig, params, "getEditCountExtensionStatus");
+        const enabled = (json.query?.extensions || []).some(extension =>
+            String(extension.name || "").toLowerCase() === "editcountneue"
+        );
+        extensionStatusCache.set(apiEndpoint, {
+            enabled,
+            expiresAt: Date.now() + EXTENSION_STATUS_TTL_MS
+        });
+        return enabled;
+    } catch (error) {
+        console.warn("Failed to check EditCountNeue support:", error.message);
+        extensionStatusCache.set(apiEndpoint, {
+            enabled: null,
+            expiresAt: Date.now() + 30_000
+        });
+        return null;
+    }
+}
+
+async function getUserEditCounts(wikiConfig, username) {
+    const normalized = String(username || "").trim();
+    if (!normalized) throw new Error("A wiki username is required.");
+
+    const params = new URLSearchParams({
+        action: "query",
+        format: "json",
+        formatversion: "2",
+        list: "editcount",
+        ecuser: normalized,
+        meta: "siteinfo",
+        siprop: "namespaces"
+    });
+    const json = await requestWikiApi(wikiConfig, params, "getUserEditCounts");
+    const entry = (json.query?.editcount || []).find(item => item.user);
+    if (!entry) return null;
+
+    const namespaces = new Map(
+        Object.values(json.query?.namespaces || {}).map(namespace => {
+            const id = Number(namespace.id);
+            return [
+                id,
+                namespace.name || namespace["*"] || namespace.canonical || (id === 0 ? "Main" : String(id))
+            ];
+        })
+    );
+    const edits = (entry.stat || []).map(item => ({
+        namespaceId: Number(item.ns),
+        namespace: namespaces.get(Number(item.ns)) || (Number(item.ns) === 0 ? "Main" : `Namespace ${item.ns}`),
+        count: Math.max(0, Number(item.count) || 0)
+    }));
+    const total = Math.max(0, Number(entry.sum) || edits.reduce((sum, item) => sum + item.count, 0));
+    return { username: entry.user || normalized, total, edits };
+}
+
+function formatEditCountTable(result, maxRows = 45) {
+    const nameWidth = 30;
+    const header = `${"Namespace".padEnd(nameWidth)} ${"Edits".padStart(12)} ${"Percent".padStart(8)}`;
+    const separator = `${"-".repeat(nameWidth)} ${"-".repeat(12)} ${"-".repeat(8)}`;
+    const rows = [...result.edits]
+        .sort((left, right) => right.count - left.count || left.namespace.localeCompare(right.namespace))
+        .slice(0, maxRows)
+        .map(item => {
+            const name = String(item.namespace).replace(/[\r\n\t`]/g, " ").slice(0, nameWidth);
+            const percent = result.total > 0 ? (item.count / result.total) * 100 : 0;
+            return `${name.padEnd(nameWidth)} ${item.count.toLocaleString("en-US").padStart(12)} ${`${percent.toFixed(1)}%`.padStart(8)}`;
+        });
+    const omitted = Math.max(0, result.edits.length - rows.length);
+    if (omitted) rows.push(`... ${omitted} more namespace${omitted === 1 ? "" : "s"}`);
+    rows.push(`${"Total".padEnd(nameWidth)} ${result.total.toLocaleString("en-US").padStart(12)} ${`${result.total > 0 ? "100.0" : "0.0"}%`.padStart(8)}`);
+    if (result.edits.length === 0) rows.unshift(`${"No recorded edits".padEnd(nameWidth)} ${"0".padStart(12)} ${"0.0%".padStart(8)}`);
+    return [header, separator, ...rows].join("\n");
+}
+
+function buildEditCountContainer(result, wikiConfig, guildId = null) {
+    const container = newContainer(guildId);
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(
+        `## Edit count: ${result.username}\n\`\`\`text\n${formatEditCountTable(result)}\n\`\`\``
+    ));
+
+    const usernamePath = encodeURIComponent(String(result.username).replace(/\s+/g, "_"));
+    const pageUrl = `${wikiConfig.articlePath}Special:EditCount/${usernamePath}`;
+    container.addActionRowComponents(
+        new ActionRowBuilder().addComponents(
+            new ButtonBuilder()
+                .setLabel("View page")
+                .setStyle(ButtonStyle.Link)
+                .setURL(pageUrl)
+        )
+    );
+    return container;
+}
+
+module.exports = {
+    getEditCountExtensionStatus,
+    getUserEditCounts,
+    formatEditCountTable,
+    buildEditCountContainer
+};

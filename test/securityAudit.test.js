@@ -24,6 +24,39 @@ test("deployment-disabled commands are not registered in private contexts", () =
     assert.equal(privateCommandNames.has("parse"), getServerCommandEnabled(null, "parse"));
 });
 
+test("stats and docs register by default while editcount follows its feature toggle", () => {
+    const guildId = "999999999999999997";
+    const previousState = structuredClone(getSavedState());
+    try {
+        setSavedState({
+            ...getSavedState(),
+            [guildId]: {
+                defaultWiki: "wikipedia-en",
+                features: { editCountNeue: false }
+            }
+        });
+        let guildCommands = buildGuildCommands(guildId);
+        assert.ok(guildCommands.some(command => command.name === "stats"));
+        assert.ok(guildCommands.some(command => command.name === "docs"));
+        assert.ok(!guildCommands.some(command => command.name === "editcount"));
+
+        setSavedState({
+            ...getSavedState(),
+            [guildId]: {
+                ...getSavedState()[guildId],
+                features: { editCountNeue: true }
+            }
+        });
+        guildCommands = buildGuildCommands(guildId);
+        const editcount = guildCommands.find(command => command.name === "editcount");
+        assert.ok(editcount);
+        assert.equal(editcount.options.find(option => option.name === "username")?.autocomplete, true);
+        assert.equal(editcount.options.find(option => option.name === "ephemeral")?.required, false);
+    } finally {
+        setSavedState(previousState);
+    }
+});
+
 test("saved guild command enables override global command defaults, and explicit editMe defaults remain effective", () => {
     const guildId = "999999999999999998";
     const previousCommands = config.COMMANDS.random;
