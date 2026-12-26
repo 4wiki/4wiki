@@ -43,7 +43,7 @@ async function getEditCountExtensionStatus(wikiConfig, { refresh = false } = {})
         });
         const json = await requestWikiApi(wikiConfig, params, "getEditCountExtensionStatus");
         const enabled = (json.query?.extensions || []).some(extension =>
-            String(extension.name || "").toLowerCase() === "editcountneue"
+            String(extension.name || "").toLowerCase() === "editcount"
         );
         extensionStatusCache.set(apiEndpoint, {
             enabled,
