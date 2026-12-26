@@ -52,14 +52,20 @@ test("edit-count output shows per-namespace edits, percentages, and total", () =
 });
 
 test("edit-count container places the Special:EditCount link button after its text display", () => {
-    const components = buildEditCountContainer(result, {
-        articlePath: wikiConfig.articlePath
+    const components = buildEditCountContainer({
+        ...result,
+        username: "example"
+    }, {
+        articlePath: wikiConfig.articlePath,
+        emoji: "📊"
     }).toJSON().components;
     assert.equal(components[0].type, ComponentType.TextDisplay);
+    assert.match(components[0].content, /Edit count: Example/);
     assert.match(components[0].content, /```text/);
     assert.equal(components[1].type, ComponentType.ActionRow);
     assert.equal(components[1].components[0].label, "View page");
-    assert.equal(components[1].components[0].url, "https://wiki.example/wiki/Special:EditCount/Example");
+    assert.equal(components[1].components[0].emoji.name, "📊");
+    assert.equal(components[1].components[0].url, "https://wiki.example/wiki/Special:EditCount/example");
 });
 
 test("EditCount support is detected from siteinfo and the API response is grouped by localized namespace", async () => {
@@ -96,7 +102,8 @@ test("legacy Editcount extension is detected and read from Special:Editcount", a
 
     apiResponse = {
         query: {
-            warnings: { query: { warnings: 'Unrecognized value for parameter "list": editcount' } }
+            warnings: { query: { warnings: 'Unrecognized value for parameter "list": editcount' } },
+            users: [{ name: "LaylaBot" }]
         }
     };
     specialPageHtml = "<table class=\"wikitable\" style=\"text-align: center;\">" +
@@ -105,8 +112,11 @@ test("legacy Editcount extension is detected and read from Special:Editcount", a
         "<tr><td>User</td><td>300</td><td>20%</td></tr>" +
         "<tr><th>Total</th><td>1,500</td><td>100%</td></tr></table>";
 
-    const counts = await getUserEditCounts(wikiConfig, "Example");
-    assert.equal(apiRequests.at(-1).pathname, "/wiki/Special:Editcount/Example");
+    const counts = await getUserEditCounts(wikiConfig, "laylabot");
+    const userLookup = apiRequests.find(request => request.searchParams.get("list") === "users");
+    assert.equal(userLookup.searchParams.get("ususers"), "laylabot");
+    assert.equal(apiRequests.at(-1).pathname, "/wiki/Special:Editcount/LaylaBot");
+    assert.equal(counts.username, "LaylaBot");
     assert.deepEqual(counts.edits.map(edit => [edit.namespace, edit.count]), [
         ["Main", 1200],
         ["User", 300]

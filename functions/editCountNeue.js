@@ -109,9 +109,18 @@ function parseLegacyEditCountHtml(html, username) {
 }
 
 async function getUserEditCountsFromSpecialPage(wikiConfig, username) {
+    const userParams = new URLSearchParams({
+        action: "query",
+        format: "json",
+        list: "users",
+        ususers: username
+    });
+    const userJson = await requestWikiApi(wikiConfig, userParams, "getEditCountUsername");
+    const canonicalUsername = userJson.query?.users?.[0]?.name || username;
+
     const basePath = String(wikiConfig?.articlePath || `${wikiConfig?.baseUrl || ""}/wiki/`);
     const separator = /[/=?]$/.test(basePath) ? "" : "/";
-    const usernamePath = encodeURIComponent(username.replace(/\s+/g, "_"));
+    const usernamePath = encodeURIComponent(canonicalUsername.replace(/\s+/g, "_"));
     const url = `${basePath}${separator}Special:Editcount/${usernamePath}`;
     const response = await fetch(url, {
         headers: { "User-Agent": getBotUserAgent() },
@@ -121,7 +130,7 @@ async function getUserEditCountsFromSpecialPage(wikiConfig, username) {
     });
     if (!response.ok) throw new Error(`Wiki returned HTTP ${response.status}.`);
     const html = await response.text();
-    return parseLegacyEditCountHtml(html, username);
+    return parseLegacyEditCountHtml(html, canonicalUsername);
 }
 
 async function getUserEditCounts(wikiConfig, username) {
@@ -184,19 +193,23 @@ function formatEditCountTable(result, maxRows = 45) {
 
 function buildEditCountContainer(result, wikiConfig, guildId = null) {
     const container = newContainer(guildId);
+    const username = String(result.username);
+    const displayUsername = username
+        ? `${username[0].toUpperCase()}${username.slice(1)}`
+        : username;
     container.addTextDisplayComponents(new TextDisplayBuilder().setContent(
-        `## Edit count: ${result.username}\n\`\`\`text\n${formatEditCountTable(result)}\n\`\`\``
+        `## Edit count: ${displayUsername}\n\`\`\`text\n${formatEditCountTable(result)}\n\`\`\``
     ));
 
-    const usernamePath = encodeURIComponent(String(result.username).replace(/\s+/g, "_"));
+    const usernamePath = encodeURIComponent(username.replace(/\s+/g, "_"));
     const pageUrl = `${wikiConfig.articlePath}Special:EditCount/${usernamePath}`;
+    const button = new ButtonBuilder()
+        .setLabel("View page")
+        .setStyle(ButtonStyle.Link)
+        .setURL(pageUrl);
+    if (wikiConfig.emoji) button.setEmoji(wikiConfig.emoji);
     container.addActionRowComponents(
-        new ActionRowBuilder().addComponents(
-            new ButtonBuilder()
-                .setLabel("View page")
-                .setStyle(ButtonStyle.Link)
-                .setURL(pageUrl)
-        )
+        new ActionRowBuilder().addComponents(button)
     );
     return container;
 }
