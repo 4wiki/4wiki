@@ -379,7 +379,7 @@ function getWikiChoicesFor(guildId, commandName = null) {
     return getEnabledWikiKeys(guildId)
         // /contribs only offers wikis that have the ContributionScores extension.
         .filter(key => commandName !== "contribs" || contribsSupport.get(catalogue[key]?.apiEndpoint) !== false)
-        // /editcount only offers wikis that have EditCountNeue enabled.
+        // /editcount only offers wikis that have EditCount enabled.
         .filter(key => commandName !== "editcount" || editCountSupport.get(catalogue[key]?.apiEndpoint) !== false)
         .map(key => ({ name: catalogue[key].name, value: key }));
 }
@@ -394,7 +394,7 @@ async function refreshContribsSupport(guildId) {
     }));
 }
 
-// apiEndpoint -> whether the wiki has the EditCountNeue extension.
+// apiEndpoint -> whether the wiki has the EditCount extension.
 const editCountSupport = new Map();
 
 async function refreshEditCountSupport(guildId) {

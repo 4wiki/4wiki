@@ -727,8 +727,8 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
             const extensionEnabled = await getEditCountExtensionStatus(wikiConfig, { refresh: true });
             if (extensionEnabled !== true) {
                 const message = extensionEnabled === false
-                    ? "EditCountNeue is not enabled on this wiki."
-                    : "I could not verify whether EditCountNeue is enabled on this wiki. Please try again later.";
+                    ? "The EditCount extension is not enabled on this wiki."
+                    : "I could not verify whether the EditCount extension is enabled on this wiki. Please try again later.";
                 return await smartReply({ content: message, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
             }
 
@@ -1112,8 +1112,8 @@ async function handleInteraction(interaction) {
             const extensionEnabled = await getEditCountExtensionStatus(wikiConfig, { refresh: true });
             if (extensionEnabled !== true) {
                 const message = extensionEnabled === false
-                    ? 'EditCountNeue is not enabled on this wiki.'
-                    : 'I could not verify whether EditCountNeue is enabled on this wiki. Please try again later.';
+                    ? 'The EditCount extension is not enabled on this wiki.'
+                    : 'I could not verify whether the EditCount extension is enabled on this wiki. Please try again later.';
                 return interaction.editReply({ content: message }).catch(() => {});
             }
             const username = interaction.options.getString('username');

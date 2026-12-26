@@ -4,9 +4,19 @@ const { ComponentType } = require("discord.js");
 const wikiUtils = require("../functions/utils/index.js");
 const originalFetch = wikiUtils.fetch;
 let apiResponse;
+let specialPageHtml = "";
 const apiRequests = [];
 wikiUtils.fetch = async url => {
-    apiRequests.push(new URL(url));
+    const parsed = new URL(url);
+    apiRequests.push(parsed);
+    if (/\/Special:Editcount\//i.test(parsed.pathname)) {
+        return {
+            ok: true,
+            status: 200,
+            headers: { get: () => "text/html" },
+            text: async () => specialPageHtml
+        };
+    }
     return {
         ok: true,
         status: 200,
@@ -52,8 +62,8 @@ test("edit-count container places the Special:EditCount link button after its te
     assert.equal(components[1].components[0].url, "https://wiki.example/wiki/Special:EditCount/Example");
 });
 
-test("EditCountNeue support is detected from siteinfo and the API response is grouped by localized namespace", async () => {
-    apiResponse = { query: { extensions: [{ name: "EditCountNeue" }] } };
+test("EditCount support is detected from siteinfo and the API response is grouped by localized namespace", async () => {
+    apiResponse = { query: { extensions: [{ name: "Editcount" }] } };
     assert.equal(await getEditCountExtensionStatus(wikiConfig, { refresh: true }), true);
     assert.equal(apiRequests.at(-1).searchParams.get("siprop"), "extensions");
 
@@ -78,4 +88,31 @@ test("EditCountNeue support is detected from siteinfo and the API response is gr
         ["Talk", 300]
     ]);
     assert.equal(counts.total, 1500);
+});
+
+test("legacy Editcount extension is detected and read from Special:Editcount", async () => {
+    apiResponse = { query: { extensions: [{ name: "Editcount" }] } };
+    assert.equal(await getEditCountExtensionStatus(wikiConfig, { refresh: true }), true);
+
+    apiResponse = {
+        query: {
+            warnings: { query: { warnings: 'Unrecognized value for parameter "list": editcount' } }
+        }
+    };
+    specialPageHtml = "<table class=\"wikitable\" style=\"text-align: center;\">" +
+        "<tr><th>Namespace</th><th>Edits</th><th>Percentage</th></tr>" +
+        "<tr><td>(Main)</td><td>1,200</td><td>80%</td></tr>" +
+        "<tr><td>User</td><td>300</td><td>20%</td></tr>" +
+        "<tr><th>Total</th><td>1,500</td><td>100%</td></tr></table>";
+
+    const counts = await getUserEditCounts(wikiConfig, "Example");
+    assert.equal(apiRequests.at(-1).pathname, "/wiki/Special:Editcount/Example");
+    assert.deepEqual(counts.edits.map(edit => [edit.namespace, edit.count]), [
+        ["Main", 1200],
+        ["User", 300]
+    ]);
+    assert.equal(counts.total, 1500);
+
+    specialPageHtml = "<form id='editcount'></form>";
+    assert.equal(await getUserEditCounts(wikiConfig, "Missing"), null);
 });

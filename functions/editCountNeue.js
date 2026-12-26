@@ -60,6 +60,70 @@ async function getEditCountExtensionStatus(wikiConfig, { refresh = false } = {})
     }
 }
 
+function decodeHtmlText(value) {
+    const entities = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
+    return String(value || "")
+        .replace(/<[^>]*>/g, "")
+        .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+        .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(Number(dec)))
+        .replace(/&([a-z]+);/gi, (match, name) => entities[name.toLowerCase()] ?? match)
+        .trim();
+}
+
+function parseCount(value) {
+    const digits = decodeHtmlText(value).replace(/[^\d]/g, "");
+    return digits ? Math.max(0, Number(digits)) : null;
+}
+
+function parseLegacyEditCountHtml(html, username) {
+    // the Editcount extension only builds this table for registered users.
+    const table = String(html || "").match(
+        /<table\b[^>]*\bclass=["'][^"']*\bwikitable\b[^"']*["'][^>]*>([\s\S]*?)<\/table>/i
+    );
+    if (!table) return null;
+
+    const edits = [];
+    let total = null;
+    for (const row of table[1].matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)) {
+        const cells = [...row[1].matchAll(/<t[hd]\b[^>]*>([\s\S]*?)<\/t[hd]>/gi)];
+        if (cells.length < 2) continue;
+        const label = decodeHtmlText(cells[0][1]);
+        const count = parseCount(cells[1][1]);
+        if (count === null) continue;
+        if (/^<th\b/i.test(cells[0][0])) {
+            total = count;
+        } else {
+            edits.push({
+                namespaceId: null,
+                namespace: label.replace(/^\(Main\)$/i, "Main"),
+                count
+            });
+        }
+    }
+    if (total === null && edits.length === 0) return null;
+    return {
+        username,
+        total: total ?? edits.reduce((sum, item) => sum + item.count, 0),
+        edits
+    };
+}
+
+async function getUserEditCountsFromSpecialPage(wikiConfig, username) {
+    const basePath = String(wikiConfig?.articlePath || `${wikiConfig?.baseUrl || ""}/wiki/`);
+    const separator = /[/=?]$/.test(basePath) ? "" : "/";
+    const usernamePath = encodeURIComponent(username.replace(/\s+/g, "_"));
+    const url = `${basePath}${separator}Special:Editcount/${usernamePath}`;
+    const response = await fetch(url, {
+        headers: { "User-Agent": getBotUserAgent() },
+        signal: AbortSignal.timeout(5000),
+        validateDestination: true,
+        logLabel: "getUserEditCountsFromSpecialPage"
+    });
+    if (!response.ok) throw new Error(`Wiki returned HTTP ${response.status}.`);
+    const html = await response.text();
+    return parseLegacyEditCountHtml(html, username);
+}
+
 async function getUserEditCounts(wikiConfig, username) {
     const normalized = String(username || "").trim();
     if (!normalized) throw new Error("A wiki username is required.");
@@ -74,7 +138,11 @@ async function getUserEditCounts(wikiConfig, username) {
         siprop: "namespaces"
     });
     const json = await requestWikiApi(wikiConfig, params, "getUserEditCounts");
-    const entry = (json.query?.editcount || []).find(item => item.user);
+    if (!Array.isArray(json.query?.editcount)) {
+        // wikis running the older Editcount extension don't register list=editcount.
+        return await getUserEditCountsFromSpecialPage(wikiConfig, normalized);
+    }
+    const entry = json.query.editcount.find(item => item.user);
     if (!entry) return null;
 
     const namespaces = new Map(
