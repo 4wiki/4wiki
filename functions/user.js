@@ -227,7 +227,7 @@ function buildUserEmbed(profile, wikiConfig, discordId = null, guildId = null) {
         : profile.groups[0] || "";
     const groupLine = groupText ? `-# ${groupText}` : "";
     const registrationLine = Number.isFinite(profile.registrationTimestamp)
-        ? `Registered <t:${profile.registrationTimestamp}:D> · account age <t:${profile.registrationTimestamp}:R>`
+        ? `-# Registered <t:${profile.registrationTimestamp}:D> · account age <t:${profile.registrationTimestamp}:R>`
         : "";
     const heading = discordId
         ? `## <@${discordId}>`
