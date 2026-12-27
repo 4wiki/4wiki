@@ -61,18 +61,21 @@ function hslToRgb([h, s, l]) {
     return parts.map(value => (value + m) * 255);
 }
 
-function makePalette(theme, accentColor) {
+function makePalette(theme, accentColor, backgroundColor = null) {
     const dark = theme === "dark";
     const empty = dark ? "#30363d" : "#ebedf0";
     const hsl = rgbToHsl(parseHex(accentColor));
     hsl[1] = Math.max(0.42, hsl[1]);
     hsl[2] = dark ? 0.68 : 0.43;
     const accent = hslToRgb(hsl);
-    const background = toHex(hslToRgb([
+    const accentBackground = toHex(hslToRgb([
         hsl[0],
         hsl[1] * 0.45,
         dark ? 0.10 : 0.96
     ]));
+    const background = /^#[0-9a-f]{6}$/i.test(String(backgroundColor || ""))
+        ? backgroundColor
+        : accentBackground;
     const base = parseHex(empty);
     return {
         background,
@@ -198,10 +201,11 @@ async function renderHeatmapPng({
     endDate,
     theme = "dark",
     accentColor = "#2da44e",
+    backgroundColor = null,
     truncated = false,
     maxHistory = 0
 }) {
-    const palette = makePalette(theme, accentColor);
+    const palette = makePalette(theme, accentColor, backgroundColor);
     const start = new Date(`${startDate}T00:00:00.000Z`);
     const end = new Date(`${endDate}T00:00:00.000Z`);
     if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || start > end) {

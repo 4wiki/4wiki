@@ -4,6 +4,7 @@ const {
     AttachmentBuilder,
     ButtonBuilder,
     ButtonStyle,
+    ColorPickerBuilder,
     ContainerBuilder,
     escapeMarkdown,
     LabelBuilder,
@@ -18,7 +19,7 @@ const { checkboxGroup, textInput } = require("../bot/panel/fields.js");
 const { getHeatmapConfig, PERIODS } = require("./utils/heatmap/config.js");
 const { getHeatmapData } = require("./utils/heatmap/service.js");
 const { getGridRange, PERIODS: PERIOD_DETAILS } = require("./utils/heatmap/processContributions.js");
-const { renderHeatmapPng } = require("./utils/heatmap/renderHeatmap.js");
+const { makePalette, renderHeatmapPng } = require("./utils/heatmap/renderHeatmap.js");
 const { getProfilePictureAccent } = require("../bot/avatarAccent.js");
 const { getDefaultWikiKey, getServerWiki, isWikiEnabled } = require("./serverConfig.js");
 
@@ -41,12 +42,13 @@ function pruneSessions(now = Date.now()) {
     while (sessions.size > MAX_SESSIONS) sessions.delete(sessions.keys().next().value);
 }
 
-function createHeatmapSession({ guildId, wikiKey, username, config, backContainer = null }) {
+function createHeatmapSession({ guildId, wikiKey, wikiConfig = null, username, config, backContainer = null }) {
     pruneSessions();
     const token = crypto.randomBytes(6).toString("hex");
     sessions.set(token, {
         guildId: String(guildId || ""),
         wikiKey: String(wikiKey || ""),
+        wikiConfig,
         username: String(username || ""),
         period: config.defaultPeriod,
         namespaceIds: [],
@@ -175,6 +177,7 @@ function buildHeatmapContainer(session, data, guildId, config, accentColor) {
             ...gridRange,
             theme: "dark",
             accentColor: accentColor || DEFAULT_ACCENT,
+            backgroundColor: config.backgroundColor,
             truncated: data.truncated,
             maxHistory: data.maxHistory
         }
@@ -231,7 +234,7 @@ async function handleHeatmapInteraction(interaction) {
     if (!session || session.guildId !== String(interaction.guildId || "") ||
         (session.messageId && session.messageId !== interaction.message?.id)) {
         await interaction.reply({
-            content: "This heatmap control has expired. Run `/editcount` again to open a fresh one.",
+            content: "This heatmap control has expired. Run `/heatmap` or `/editcount` again to open a fresh one.",
             flags: MessageFlags.Ephemeral
         }).catch(() => {});
         return true;
@@ -246,7 +249,7 @@ async function handleHeatmapInteraction(interaction) {
         }).catch(() => {});
         return true;
     }
-    const wikiConfig = getServerWiki(interaction.guildId, session.wikiKey);
+    const wikiConfig = getServerWiki(interaction.guildId, session.wikiKey) || session.wikiConfig;
     if (!wikiConfig) {
         await interaction.reply({ content: "That wiki is no longer available in this server.", flags: MessageFlags.Ephemeral }).catch(() => {});
         return true;
@@ -322,6 +325,7 @@ async function showHeatmapDirect(interaction, { wikiConfig, wikiKey, username, c
     const token = createHeatmapSession({
         guildId: interaction.guildId,
         wikiKey,
+        wikiConfig: wikiKey ? null : wikiConfig,
         username,
         config,
         backContainer
@@ -355,6 +359,8 @@ function getPeriodSummary(period) {
 
 registerPanelModal("heatmap", (guild, { modal }) => {
     const config = getHeatmapConfig(guild.id);
+    const defaultBackground = config.backgroundColor ||
+        makePalette("dark", DEFAULT_ACCENT).background;
     const periodSelect = new StringSelectMenuBuilder()
         .setCustomId("heatmapPeriod")
         .setPlaceholder("Choose a default period")
@@ -366,21 +372,47 @@ registerPanelModal("heatmap", (guild, { modal }) => {
         })));
     modal.setTitle("Contribution heatmaps")
         .addComponents(new TextDisplayBuilder().setContent(
-            "User lookup is always on: anyone allowed to use /editcount can view the selected wiki username's heatmap."
+            "Use /heatmap to view a contribution heatmap. /editcount also shows a heatmap button when EditCountNeue is enabled on the selected wiki."
         ))
         .addLabelComponents(
             new LabelBuilder().setLabel("Heatmap options").setDescription("Settings apply only to this server.").setCheckboxGroupComponent(
                 checkboxGroup({
                     id: "heatmapFlags",
                     options: [
-                        { label: "Enable heatmaps", value: "enabled", default: config.enabled },
-                        { label: "Cross-wiki support", value: "crossWiki", default: config.crossWikiSupport },
-                        { label: "Allow namespace filtering", value: "namespaceFiltering", default: config.namespaceFiltering },
-                        { label: "Follow bot profile picture accent", value: "avatarAccent", default: config.followProfilePictureAccent }
+                        {
+                            label: "Cross-wiki support",
+                            value: "crossWiki",
+                            default: config.crossWikiSupport,
+                            description: "Allow any enabled wiki; otherwise use only the default wiki."
+                        },
+                        {
+                            label: "Allow namespace filtering",
+                            value: "namespaceFiltering",
+                            default: config.namespaceFiltering,
+                            description: "Show a selector to filter by one or more namespaces."
+                        },
+                        {
+                            label: "Follow bot profile picture accent",
+                            value: "avatarAccent",
+                            default: config.followProfilePictureAccent,
+                            description: "Tint the cells and automatic background from the server avatar."
+                        },
+                        {
+                            label: "Use custom background color",
+                            value: "customBackground",
+                            default: Boolean(config.backgroundColor),
+                            description: "Use the selected color instead of the automatic accent tint."
+                        }
                     ]
                 })
             ),
             new LabelBuilder().setLabel("Default period").setStringSelectMenuComponent(periodSelect),
+            new LabelBuilder().setLabel("Background color")
+                .setDescription("Applied when Use custom background color is enabled.")
+                .setColorPickerComponent(new ColorPickerBuilder()
+                    .setCustomId("heatmapBackground")
+                    .setRequired(true)
+                    .setDefaultColor(parseInt(defaultBackground.slice(1), 16))),
             new LabelBuilder().setLabel("Maximum history (100-20,000 revisions)").setTextInputComponent(
                 textInput({ id: "heatmapMaxHistory", value: String(config.maxHistory), required: true })
             )

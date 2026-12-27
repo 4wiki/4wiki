@@ -1043,11 +1043,9 @@ async function handleInteraction(interaction) {
             const prefix = String(focused.value || '').toLowerCase();
             // /contribs applies the same ContributionScores filter as its
             // command registration; other commands see every enabled wiki.
-            const wikiChoices = interaction.commandName === 'contribs'
-                ? getWikiChoicesFor(interaction.guildId, 'contribs')
-                : interaction.commandName === 'editcount'
-                    ? getWikiChoicesFor(interaction.guildId, 'editcount')
-                    : getEnabledWikiKeys(interaction.guildId)
+            const wikiChoices = ['contribs', 'editcount', 'heatmap'].includes(interaction.commandName)
+                ? getWikiChoicesFor(interaction.guildId, interaction.commandName)
+                : getEnabledWikiKeys(interaction.guildId)
                     .map(key => ({ name: getServerWiki(interaction.guildId, key)?.name || key, value: key }));
             const choices = wikiChoices
                 .filter(choice => choice.name.toLowerCase().includes(prefix) || choice.value.includes(prefix))
@@ -1110,8 +1108,10 @@ async function handleInteraction(interaction) {
             return interaction.respond(choices.slice(0, 25)).catch(() => {});
         }
 
-        if (interaction.commandName === 'parse' || interaction.commandName === 'wiki' || interaction.commandName === 'user' || interaction.commandName === 'editcount') {
-            if (interaction.commandName === 'editcount' && !getServerCommandEnabled(interaction.guildId, 'editcount')) {
+        if (interaction.commandName === 'parse' || interaction.commandName === 'wiki' || interaction.commandName === 'user' ||
+            interaction.commandName === 'editcount' || interaction.commandName === 'heatmap') {
+            if (['editcount', 'heatmap'].includes(interaction.commandName) &&
+                !getServerCommandEnabled(interaction.guildId, interaction.commandName)) {
                 return interaction.respond([]).catch(() => {});
             }
             const wikiConfig = await resolveWikiConfigAsync(interaction);
@@ -1182,11 +1182,61 @@ async function handleInteraction(interaction) {
         } catch (error) {
             return sendInteractionError(interaction, error, 'stats');
         }
+    } else if (interaction.commandName === 'heatmap') {
+        const heatmapConfig = getHeatmapConfig(interaction.guildId);
+        if (!heatmapConfig.enabled) {
+            return interaction.reply({
+                content: 'Heatmaps are disabled in this server.',
+                flags: MessageFlags.Ephemeral
+            }).catch(() => {});
+        }
+        if (!interaction.deferred && !interaction.replied) {
+            await interaction.deferReply(getEphemeralReplyOptions(interaction));
+        }
+        try {
+            const wikiConfig = await resolveWikiConfigAsync(interaction);
+            if (!wikiConfig) {
+                return interaction.editReply({ content: 'Unknown wiki selection.' }).catch(() => {});
+            }
+            const requestedWikiKey = getInteractionWikiKey(interaction);
+            const wikiKey = getServerWiki(interaction.guildId, requestedWikiKey)
+                ? requestedWikiKey
+                : getHeatmapWikiKey(interaction.guildId, wikiConfig);
+            if (!canUseHeatmapOnWiki(interaction.guildId, wikiKey, heatmapConfig)) {
+                return interaction.editReply({
+                    content: 'Heatmaps are disabled for this server or wiki.'
+                }).catch(() => {});
+            }
+            const payload = await showHeatmapDirect(interaction, {
+                wikiConfig,
+                wikiKey,
+                username: interaction.options.getString('username'),
+                config: heatmapConfig
+            });
+            const response = await interaction.editReply({
+                content: "",
+                components: payload.components,
+                files: payload.files,
+                flags: payload.flags,
+                allowedMentions: { parse: [] }
+            });
+            setHeatmapMessageId(payload.token, response.id);
+            return response;
+        } catch (error) {
+            return interaction.editReply({
+                content: heatmapErrorMessage(error),
+                components: [],
+                files: []
+            }).catch(() => {});
+        }
     } else if (interaction.commandName === 'editcount') {
         const heatmapConfig = getHeatmapConfig(interaction.guildId);
         const editCountEnabled = getServerFeature(interaction.guildId, 'editCountNeue');
-        if (!editCountEnabled && !heatmapConfig.enabled) {
-            return interaction.reply({ content: 'Edit counts and heatmaps are disabled in this server.', flags: MessageFlags.Ephemeral }).catch(() => {});
+        if (!editCountEnabled) {
+            return interaction.reply({
+                content: 'EditCountNeue is disabled in this server.',
+                flags: MessageFlags.Ephemeral
+            }).catch(() => {});
         }
         if (!interaction.deferred && !interaction.replied) {
             await interaction.deferReply(getEphemeralReplyOptions(interaction));
@@ -1197,35 +1247,11 @@ async function handleInteraction(interaction) {
                 return interaction.editReply({ content: 'Unknown wiki selection.' }).catch(() => {});
             }
             const wikiKey = getInteractionWikiKey(interaction);
-            const extensionEnabled = editCountEnabled
-                ? await getEditCountExtensionStatus(wikiConfig, { refresh: true })
-                : false;
-            if (extensionEnabled !== true && canUseHeatmapOnWiki(
-                interaction.guildId,
-                wikiKey,
-                heatmapConfig
-            )) {
-                usingHeatmapFallback = true;
-                const payload = await showHeatmapDirect(interaction, {
-                    wikiConfig,
-                    wikiKey,
-                    username: interaction.options.getString('username'),
-                    config: heatmapConfig
-                });
-                const response = await interaction.editReply({
-                    content: "",
-                    components: payload.components,
-                    files: payload.files,
-                    flags: payload.flags,
-                    allowedMentions: { parse: [] }
-                });
-                setHeatmapMessageId(payload.token, response.id);
-                return response;
-            }
+            const extensionEnabled = await getEditCountExtensionStatus(wikiConfig, { refresh: true });
             if (extensionEnabled !== true) {
                 const message = extensionEnabled === false
-                    ? 'The EditCount extension is not enabled on this wiki.'
-                    : 'I could not verify whether the EditCount extension is enabled on this wiki. Please try again later.';
+                    ? 'EditCountNeue is not enabled on this wiki.'
+                    : 'I could not verify whether EditCountNeue is enabled on this wiki. Please try again later.';
                 return interaction.editReply({ content: message }).catch(() => {});
             }
             const username = interaction.options.getString('username');
@@ -1253,13 +1279,6 @@ async function handleInteraction(interaction) {
             trackCardOwner(response, interaction.user.id);
             return response;
         } catch (error) {
-            if (usingHeatmapFallback) {
-                return interaction.editReply({
-                    content: heatmapErrorMessage(error),
-                    components: [],
-                    files: []
-                }).catch(() => {});
-            }
             return sendInteractionError(interaction, error, 'editcount');
         }
     } else if (interaction.commandName === 'contribs') {

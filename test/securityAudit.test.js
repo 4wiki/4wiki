@@ -9,6 +9,7 @@ const { getSavedState, setSavedState } = require("../functions/config/store.js")
 const { exportConfig, importConfig, sanitizeConfig } = require("../functions/configTransfer.js");
 const { handleContribScoresRequest } = require("../functions/contribs.js");
 const { getModalCommands } = require("../bot/panel/shared.js");
+const { getHeatmapConfig } = require("../functions/utils/heatmap/config.js");
 
 test("ADMIN_USER_IDS example default is empty without constraining deployment configuration", () => {
     assert.ok(Array.isArray(config.ADMIN_USER_IDS));
@@ -25,7 +26,7 @@ test("deployment-disabled commands are not registered in private contexts", () =
     assert.equal(privateCommandNames.has("parse"), getServerCommandEnabled(null, "parse"));
 });
 
-test("editcount registers when heatmaps or EditCountNeue are enabled", () => {
+test("editcount and heatmap commands are gated by their separate features", () => {
     const guildId = "999999999999999997";
     const previousState = structuredClone(getSavedState());
     try {
@@ -49,19 +50,42 @@ test("editcount registers when heatmaps or EditCountNeue are enabled", () => {
                 heatmap: { enabled: true }
             }
         });
-        assert.equal(getServerCommandEnabled(guildId, "editcount"), true);
-        assert.ok(getModalCommands(guildId).includes("editcount"));
-        guildCommands = buildGuildCommands(guildId);
-        const editcount = guildCommands.find(command => command.name === "editcount");
-        assert.ok(editcount);
-        assert.equal(editcount.options.find(option => option.name === "username")?.autocomplete, true);
-        assert.equal(editcount.options.find(option => option.name === "ephemeral")?.required, false);
+        assert.equal(getHeatmapConfig(guildId).enabled, true);
+        assert.equal(getServerCommandEnabled(guildId, "editcount"), false);
+        assert.ok(!getModalCommands(guildId).includes("editcount"));
+        assert.ok(!buildGuildCommands(guildId).some(command => command.name === "editcount"));
 
         setSavedState({
             ...getSavedState(),
             [guildId]: {
                 ...getSavedState()[guildId],
-                features: { editCountNeue: true }
+                features: { heatmaps: false }
+            }
+        });
+        assert.equal(getHeatmapConfig(guildId).enabled, false);
+        setSavedState({
+            ...getSavedState(),
+            [guildId]: {
+                ...getSavedState()[guildId],
+                features: { heatmaps: true }
+            }
+        });
+        assert.equal(getHeatmapConfig(guildId).enabled, true);
+        assert.equal(getServerCommandEnabled(guildId, "heatmap"), true);
+        assert.ok(getModalCommands(guildId).includes("heatmap"));
+        guildCommands = buildGuildCommands(guildId);
+        const heatmap = guildCommands.find(command => command.name === "heatmap");
+        assert.ok(heatmap);
+        assert.ok(heatmap.options.some(option => option.name === "wiki"));
+        assert.equal(heatmap.options.find(option => option.name === "username")?.autocomplete, true);
+        assert.equal(heatmap.options.find(option => option.name === "ephemeral")?.required, false);
+        assert.ok(!guildCommands.some(command => command.name === "editcount"));
+
+        setSavedState({
+            ...getSavedState(),
+            [guildId]: {
+                ...getSavedState()[guildId],
+                features: { heatmaps: true, editCountNeue: true }
             }
         });
         assert.equal(getServerCommandEnabled(guildId, "editcount"), true);

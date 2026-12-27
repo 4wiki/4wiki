@@ -79,14 +79,22 @@ test("event tracker modal keeps five components with visibility as a radio group
     assert.equal(visibility.options.find(option => option.default).value, "public");
 });
 
-test("heatmap settings live in the miscellaneous panel modal and default off", () => {
+test("heatmap settings are separate from feature enablement and include a color picker", () => {
     const components = labels("heatmap");
     const flags = components.find(label => label.label === "Heatmap options").component.options;
-    assert.equal(flags.find(option => option.value === "enabled").default, false);
     assert.equal(flags.find(option => option.value === "avatarAccent").default, false);
+    assert.ok(flags.every(option => option.description));
+    assert.equal(flags.some(option => option.value === "enabled"), false);
     assert.equal(components.find(label => label.label === "Default period").component.options
         .find(option => option.default).value, "30d");
     assert.equal(components.some(label => label.label === "Default theme"), false);
+    assert.equal(components.find(label => label.label === "Background color").component.type, 28);
+    assert.equal(components.find(label => label.label === "Background color").component.required, true);
+
+    const featureOptions = labels("features")
+        .filter(label => label.component.type === 22)
+        .flatMap(label => label.component.options);
+    assert.equal(featureOptions.find(option => option.value === "heatmaps").default, true);
 
     const miscRow = buildPanel({ ...GUILD, name: "Test server" }).toJSON().components
         .find(component => component.type === 1 &&

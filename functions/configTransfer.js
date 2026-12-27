@@ -274,6 +274,10 @@ function sanitizeConfig(raw) {
         for (const key of ["enabled", "crossWikiSupport", "namespaceFiltering", "followProfilePictureAccent"]) {
             if (typeof raw.heatmap[key] === "boolean") heatmap[key] = raw.heatmap[key];
         }
+        if (raw.heatmap.backgroundColor === null ||
+            (typeof raw.heatmap.backgroundColor === "string" && /^#[0-9a-f]{6}$/i.test(raw.heatmap.backgroundColor))) {
+            heatmap.backgroundColor = raw.heatmap.backgroundColor;
+        }
         if (["30d", "90d", "6m", "1y", "all"].includes(raw.heatmap.defaultPeriod)) {
             heatmap.defaultPeriod = raw.heatmap.defaultPeriod;
         }

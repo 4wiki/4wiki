@@ -366,12 +366,15 @@ test("heatmap cache separates guilds, wikis, users and namespace filters", async
     assert.equal(requests.length, firstRequestCount + 2 + 2 + 2 + 3 + 2);
 });
 
-test("heatmap is disabled by default and the optional accent button is hidden", () => {
+test("heatmaps are enabled by default and /editcount can show its heatmap button", () => {
     const config = getHeatmapConfig(null);
-    assert.equal(DEFAULT_HEATMAP_CONFIG.enabled, false);
-    assert.equal(config.enabled, false);
+    assert.equal(DEFAULT_HEATMAP_CONFIG.enabled, true);
+    assert.equal(config.enabled, true);
     assert.equal(config.followProfilePictureAccent, false);
-    assert.equal(createEditCountHeatmapButton("guild", "wiki", "User", config), null);
+    assert.match(
+        createEditCountHeatmapButton("guild", "wiki", "User", config).customId,
+        /^heatmap:open:[a-f0-9]{12}$/
+    );
     assert.match(
         createEditCountHeatmapButton("guild", "wiki", "User", { ...config, enabled: true }).customId,
         /^heatmap:open:[a-f0-9]{12}$/
@@ -387,7 +390,8 @@ test("heatmap settings survive configuration export and import", () => {
             crossWikiSupport: false,
             namespaceFiltering: true,
             maxHistory: 12000,
-            followProfilePictureAccent: true
+            followProfilePictureAccent: true,
+            backgroundColor: "#123abc"
         }
     };
     const configWithRemovedTheme = {
@@ -468,6 +472,7 @@ test("heatmap captions name the user and bold only their numeric statistics", ()
     const lines = wrapRichText(context, segments, 1000);
     assert.deepEqual(lines[0].filter(segment => segment.bold).map(segment => segment.text), ["1,234", "42", "29.4"]);
     assert.notEqual(makePalette("dark", "#ff0000").background, makePalette("dark", "#0000ff").background);
+    assert.equal(makePalette("dark", "#ff0000", "#123abc").background, "#123abc");
 });
 
 test("heatmap namespace selector supports multi-select across pages", () => {

@@ -51,7 +51,7 @@ test.after(() => {
     editCountFunctions.getUserEditCounts = originalGetUserEditCounts;
 });
 
-test("slash /editcount shows the heatmap when EditCountNeue status is unavailable", async () => {
+test("slash /editcount reports unavailable EditCountNeue without falling back to a heatmap", async () => {
     const guildId = "888888888888888882";
     const wikiKey = Object.keys(config.WIKIS)[0];
     getHeatmapConfig(guildId);
@@ -60,7 +60,7 @@ test("slash /editcount shows the heatmap when EditCountNeue status is unavailabl
         ...previousState,
         [guildId]: {
             defaultWiki: wikiKey,
-            features: { editCountNeue: true },
+            features: { editCountNeue: true, heatmaps: true },
             heatmap: {
                 enabled: true,
                 defaultPeriod: "30d",
@@ -74,6 +74,7 @@ test("slash /editcount shows the heatmap when EditCountNeue status is unavailabl
 
     try {
         requests.length = 0;
+        extensionStatus = false;
         const sent = [];
         const interaction = {
             guildId,
@@ -101,14 +102,69 @@ test("slash /editcount shows the heatmap when EditCountNeue status is unavailabl
         await handleInteraction(interaction);
 
         assert.equal(sent.length, 1);
+        assert.match(sent[0].content, /EditCountNeue is not enabled/);
+        assert.equal(sent[0].files, undefined);
+        assert.equal(requests.some(url => url.searchParams.get("list") === "usercontribs"), false);
+    } finally {
+        extensionStatus = null;
+        setSavedState(previousState);
+    }
+});
+
+test("slash /heatmap renders independently of EditCountNeue", async () => {
+    const guildId = "888888888888888884";
+    const wikiKey = Object.keys(config.WIKIS)[0];
+    const previousState = structuredClone(getSavedState());
+    setSavedState({
+        ...previousState,
+        [guildId]: {
+            defaultWiki: wikiKey,
+            features: { heatmaps: true },
+            heatmap: {
+                defaultPeriod: "30d",
+                crossWikiSupport: true,
+                namespaceFiltering: false,
+                maxHistory: 5000,
+                followProfilePictureAccent: false
+            }
+        }
+    });
+
+    try {
+        requests.length = 0;
+        extensionStatus = false;
+        const sent = [];
+        const interaction = {
+            guildId,
+            commandName: "heatmap",
+            options: {
+                getString: name => name === "wiki" ? wikiKey : name === "username" ? "Splatched" : null,
+                getBoolean: () => false
+            },
+            isChatInputCommand: () => false,
+            isModalSubmit: () => false,
+            isButton: () => false,
+            isStringSelectMenu: () => false,
+            isCommand: () => true,
+            isAutocomplete: () => false,
+            deferReply: async () => {},
+            editReply: async payload => {
+                sent.push(payload);
+                return { id: "slash-heatmap-command-message" };
+            },
+            reply: async payload => {
+                sent.push(payload);
+                return { id: "slash-heatmap-command-message" };
+            }
+        };
+        await handleInteraction(interaction);
+
+        assert.equal(sent.length, 1);
         assert.ok(requests.some(url => url.searchParams.get("list") === "usercontribs"));
         assert.match(JSON.stringify(sent[0].components), /attachment:\/\/contribution-heatmap\.png/);
-        const componentText = JSON.stringify(sent[0].components);
-        assert.match(componentText, /Contribution heatmap: Splatched/);
-        assert.doesNotMatch(componentText, /Contribution heatmap: `Splatched`/);
-        assert.doesNotMatch(componentText, / UTC|highest day/);
         assert.equal(sent[0].files[0].name, "contribution-heatmap.png");
     } finally {
+        extensionStatus = null;
         setSavedState(previousState);
     }
 });
@@ -122,8 +178,8 @@ test("inline Special:EditCount displays the enabled heatmap graph", async () => 
         ...previousState,
         [guildId]: {
             defaultWiki: wikiKey,
+            features: { heatmaps: true },
             heatmap: {
-                enabled: true,
                 defaultPeriod: "30d",
                 crossWikiSupport: true,
                 namespaceFiltering: false,
@@ -170,8 +226,8 @@ test("inline Special:EditCount keeps the heatmap behind the View page row when E
         [guildId]: {
             defaultWiki: wikiKey,
             features: { editCountNeue: true },
+            features: { heatmaps: true, editCountNeue: true },
             heatmap: {
-                enabled: true,
                 defaultPeriod: "30d",
                 crossWikiSupport: true,
                 namespaceFiltering: false,
