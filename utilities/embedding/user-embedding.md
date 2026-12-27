@@ -22,11 +22,11 @@ Typically, users without linking their Discord profile in their wiki page will s
 
 ## Edit counts
 
-The [EditCountNeue extension](https://www.mediawiki.org/wiki/Extension:EditCountNeue/en) provides per-namespace edit counts. Enable **EditCountNeue** under `/panel` → **Features**. When the feature is off, `/editcount` is not registered and is hidden from the Commands modal. When it is on, 4wiki checks each selected wiki for the extension and only registers `/editcount` for supported wikis.
+The [EditCountNeue extension](https://www.mediawiki.org/wiki/Extension:EditCountNeue/en) provides per-namespace edit counts. Enable **EditCountNeue** under `/panel` → **Features`.
 
-Use `[[Special:EditCount/Username]]` to show a count table with each namespace's edits and percentage of the total, plus a **View page** button. `[[Special:EditCount]]` displays instructions because the special page needs a username.
+Use `[[Special:EditCount/Username]]` to show a count table with each namespace's edits and percentage of the total, plus a **View page** button. When heatmaps are enabled and the wiki is eligible under the server's cross-wiki setting, it renders the heatmap graph directly; the default wiki remains eligible when cross-wiki support is off. If EditCountNeue is available, the graph includes the edit-count card too, with a back control. When heatmaps are off or the wiki is ineligible, the existing EditCountNeue card behavior is unchanged. `[[Special:EditCount]]` displays instructions because the special page needs a username.
 
-The `/editcount` command requires a wiki username (with autocomplete) and has an optional `ephemeral` setting to make the response visible only to you.
+The `/editcount` command requires a wiki username (with autocomplete) and has an optional `ephemeral` setting to make the response visible only to you. When [contribution heatmaps](../contribution-heatmaps.md) are enabled, the response adds a heatmap button for wikis eligible under the server's cross-wiki setting; the default wiki remains eligible when cross-wiki support is off. For an eligible wiki, `/editcount` displays the heatmap directly whenever EditCountNeue availability is not confirmed true, including when the availability check is unavailable. Anyone permitted to use `/editcount` can view the username they supply.
 
 ## User groups
 

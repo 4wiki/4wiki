@@ -32,6 +32,7 @@
 * [Speedrun](utilities/speedrun.md)
 * [Uploading files](utilities/upload.md)
 * [Edit leaderboards](utilities/edit-leaderboards.md)
+* [Contribution heatmaps](utilities/contribution-heatmaps.md)
 * [Cosmetic querying](utilities/cosmetic.md)
 * [Roblox game shortcuts](utilities/embedding/game-embedding.md#game-shortcuts)
 

@@ -24,7 +24,7 @@ Other members cannot open or submit the panel.
 | [**Customise features**](./#features)                          | Background feature toggles.                                                                                                                                                                                                   |
 | [**Commands**](./#commands)                                    | Slash command toggles.                                                                                                                                                                                                        |
 | [**More features bundled here...**](./#more-settings)          | Speedrun, Cosmetic, Game shortcuts, Visit tracker, Update tracker, Event tracker, Contribs, Upload, Talk watcher, Deletion watcher and Twitter watcher. Each entry only appears when that command or feature is enabled here. |
-| [**Miscellaneous bot settings...**](./#more-settings)          | Permissions, User lookup and Appearance.                                                                                                                                                                                      |
+| [**Miscellaneous bot settings...**](./#more-settings)          | Permissions, User lookup, Appearance and Heatmaps.                                                                                                                                                                           |
 | [**Reset to config.js**](config-transfer.md#reset-to-configjs) | Deletes this server's saved settings after a confirmation.                                                                                                                                                                    |
 | [**Import config**](config-transfer.md#import-config)          | Applies a `WGC1.…` configuration code.                                                                                                                                                                                        |
 | [**Export config**](config-transfer.md#export-config)          | Produces a `WGC1.…` configuration code.                                                                                                                                                                                       |
@@ -137,6 +137,7 @@ Open these from **Miscellaneous bot settings...**.
 | [Interwiki](../utilities/interwiki "relative-link")                     | Permissions | Who can use interwiki links.               |
 | [User embedding](../utilities/embedding/user-embedding "relative-link") | User lookup | Which MediaWiki groups appear on profiles. |
 | Appearance                                                              | Appearance  | Accent color for the bot's cards.          |
+| [Heatmaps](../utilities/contribution-heatmaps "relative-link")          | Heatmaps    | Contribution heatmap defaults and options. |
 
 ### Help
 
