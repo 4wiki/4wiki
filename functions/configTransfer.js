@@ -59,7 +59,8 @@ const SHORT_KEYS = {
     interwikiRoles: "ir",
     containerColor: "cc",
     visitPingRoleId: "vp",
-    twitterWatch: "twt"
+    twitterWatch: "twt",
+    heatmap: "hm"
 };
 const LONG_KEYS = Object.fromEntries(Object.entries(SHORT_KEYS).map(([long, short]) => [short, long]));
 
@@ -262,9 +263,25 @@ function sanitizeConfig(raw) {
             if (!/^\d+$/.test(id) && !/roblox\.com\/games\/\d+/i.test(id)) continue;
             gameShortcuts[name] = id;
         }
+
         if (Object.keys(gameShortcuts).length > 0 || Object.keys(raw.gameShortcuts).length === 0) {
             out.gameShortcuts = gameShortcuts;
         }
+    }
+
+    if (raw.heatmap && typeof raw.heatmap === "object" && !Array.isArray(raw.heatmap)) {
+        const heatmap = {};
+        for (const key of ["enabled", "crossWikiSupport", "namespaceFiltering", "followProfilePictureAccent"]) {
+            if (typeof raw.heatmap[key] === "boolean") heatmap[key] = raw.heatmap[key];
+        }
+        if (["30d", "90d", "6m", "1y", "all"].includes(raw.heatmap.defaultPeriod)) {
+            heatmap.defaultPeriod = raw.heatmap.defaultPeriod;
+        }
+        const maxHistory = Number(raw.heatmap.maxHistory);
+        if (Number.isInteger(maxHistory) && maxHistory >= 100 && maxHistory <= 20000) {
+            heatmap.maxHistory = maxHistory;
+        }
+        if (Object.keys(heatmap).length > 0) out.heatmap = heatmap;
     }
 
     for (const key of ["trackerRoleId", "deletionChannelId", "deletionRoleId", "talkChannelId", "speedrunEmoji", "contribsEmoji", "visitPingRoleId"]) {

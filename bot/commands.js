@@ -6,6 +6,7 @@ const { getEnabledWikiKeys, getServerWikis, getServerCommandEnabled, isSpeedrunG
 const { uploadCommand } = require("../exclusive/doorswiki/uploadfile.js");
 const { hasContributionScores } = require("../functions/contribs.js");
 const { getEditCountExtensionStatus } = require("../functions/editCountNeue.js");
+const { getHeatmapConfig } = require("../functions/heatmap/config.js");
 const { SB64_CATEGORIES, SB64_CHARACTER_CHOICES, SR_FILTER_CHOICES, SR_VERSION_CHOICES, SR_LEVELS, SR_EVENTS_CHOICES, ABJ_CATEGORIES, UTG_CATEGORIES, UTG_FIRST_TO_THE_TOKEN_SUBCATEGORIES, UFG_CATEGORIES } = require("../integrations/speedrun/speedrun.js");
 
 const wikiChoices = Object.entries(WIKIS).map(([key, wiki]) => ({
@@ -303,7 +304,7 @@ const commands = [
     },
     {
         name: 'editcount',
-        description: 'View a user’s edits by namespace',
+        description: "View a user's edits and contribution heatmap",
         integrationTypes: [0, 1],
         contexts: [0, 1, 2],
         options: [
@@ -376,11 +377,19 @@ const contribsSupport = new Map();
 
 function getWikiChoicesFor(guildId, commandName = null) {
     const catalogue = getServerWikis(guildId);
+    const heatmapConfig = commandName === "editcount" ? getHeatmapConfig(guildId) : null;
     return getEnabledWikiKeys(guildId)
         // /contribs only offers wikis that have the ContributionScores extension.
         .filter(key => commandName !== "contribs" || contribsSupport.get(catalogue[key]?.apiEndpoint) !== false)
-        // /editcount only offers wikis that have EditCount enabled.
-        .filter(key => commandName !== "editcount" || editCountSupport.get(catalogue[key]?.apiEndpoint) !== false)
+        // Heatmaps work without EditCountNeue; when cross-wiki support is off,
+        // keep the default wiki plus any wiki still eligible for EditCountNeue.
+        .filter(key => {
+            if (commandName !== "editcount") return true;
+            if (!heatmapConfig?.enabled) return editCountSupport.get(catalogue[key]?.apiEndpoint) !== false;
+            if (heatmapConfig.crossWikiSupport || key === getDefaultWikiKey(guildId)) return true;
+            return getServerFeature(guildId, "editCountNeue") &&
+                editCountSupport.get(catalogue[key]?.apiEndpoint) !== false;
+        })
         .map(key => ({ name: catalogue[key].name, value: key }));
 }
 
@@ -465,8 +474,6 @@ function buildGuildCommands(guildId) {
         if (base.name === 'game' && !getServerFeature(guildId, 'robloxGame')) continue;
         // /contribs only exists while contribution scores are enabled.
         if (base.name === 'contribs' && !getServerFeature(guildId, 'contributionScores')) continue;
-        // /editcount is controlled by its per-server feature toggle.
-        if (base.name === 'editcount' && !getServerFeature(guildId, 'editCountNeue')) continue;
         const command = structuredClone(base);
         const wikiChoices = getWikiChoicesFor(guildId, base.name);
         if (base.name === 'editcount' && wikiChoices.length === 0) continue;
@@ -524,7 +531,6 @@ function buildDmCommands() {
         if (!getServerCommandEnabled(null, base.name)) continue;
         if (base.name === 'game' && !getServerFeature(null, 'robloxGame')) continue;
         if (base.name === 'contribs' && !getServerFeature(null, 'contributionScores')) continue;
-        if (base.name === 'editcount' && !getServerFeature(null, 'editCountNeue')) continue;
         const command = structuredClone(base);
         // keep the wiki option even with a single wiki, and drop ephemeral.
         command.options = stripEphemeral(applyWikiChoices(command.options, wikiChoices, base.name !== 'random', true));

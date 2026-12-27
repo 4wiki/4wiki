@@ -5,7 +5,7 @@ const config = require("../config.js");
 const ADMIN_PANEL_NOTICE = "Admin panel test notice.";
 const configuredNotice = config.ADMIN_PANEL_NOTICE;
 config.ADMIN_PANEL_NOTICE = ADMIN_PANEL_NOTICE;
-const { buildModal, handleAdminInteraction, resolveDeletionChannelSelection } = require("../bot/adminPanel.js");
+const { buildModal, buildPanel, handleAdminInteraction, resolveDeletionChannelSelection } = require("../bot/adminPanel.js");
 config.ADMIN_PANEL_NOTICE = configuredNotice;
 const { normalizeCategoryTitle } = require("../functions/serverConfig.js");
 const { exportConfig, importConfig } = require("../functions/configTransfer.js");
@@ -77,6 +77,22 @@ test("event tracker modal keeps five components with visibility as a radio group
     assert.equal(visibility.type, 21); // radio group
     assert.deepEqual(visibility.options.map(option => option.value), ["public", "private"]);
     assert.equal(visibility.options.find(option => option.default).value, "public");
+});
+
+test("heatmap settings live in the miscellaneous panel modal and default off", () => {
+    const components = labels("heatmap");
+    const flags = components.find(label => label.label === "Heatmap options").component.options;
+    assert.equal(flags.find(option => option.value === "enabled").default, false);
+    assert.equal(flags.find(option => option.value === "avatarAccent").default, false);
+    assert.equal(components.find(label => label.label === "Default period").component.options
+        .find(option => option.default).value, "30d");
+    assert.equal(components.some(label => label.label === "Default theme"), false);
+
+    const miscRow = buildPanel({ ...GUILD, name: "Test server" }).toJSON().components
+        .find(component => component.type === 1 &&
+            component.components.some(child => child.custom_id === "admin:select:misc"));
+    const menu = miscRow.components.find(child => child.custom_id === "admin:select:misc");
+    assert.ok(menu.options.some(option => option.value === "heatmap"));
 });
 
 test("event tracker modal has a multi-channel select and the interval in Advanced", () => {

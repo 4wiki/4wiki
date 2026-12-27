@@ -150,6 +150,7 @@ function buildPanel(guild, note = null) {
     const miscOptions = [
         { label: "Permissions", value: "permissions", description: "Configure permissions for specific actions", emoji: "🔐" },
         { label: "User lookup", value: "userlookup", description: "Configure user profile settings", emoji: "🔎" },
+        { label: "Heatmaps", value: "heatmap", description: "Configure contribution heatmaps", emoji: "🟩" },
         { label: "Appearance", value: "appearance", description: "Set the accent color of the bot's cards", emoji: "🎨" }
     ];
     container.addActionRowComponents(

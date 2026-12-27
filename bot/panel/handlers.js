@@ -15,6 +15,7 @@ const { getBotUserAgent } = require("../name.js");
 
 const { fetch: safeFetch } = require("../../functions/utils/index.js");
 const { ensureTwitterWatchStarted } = require("../../integrations/twitter/twitterWatch.js");
+const { getHeatmapConfig, PERIODS } = require("../../functions/heatmap/config.js");
 
 const { MAX_CHECKBOX_OPTIONS, MAX_CHANNEL_SELECT_VALUES } = require("./fields.js");
 
@@ -1124,6 +1125,30 @@ async function handleAdminModal(interaction) {
             }
             if (errors.length > 0) errorMessage = errors.join("\n");
             else successNote = notes.join(" ") || "Wiki configuration saved.";
+        }
+    } else if (type === "heatmap") {
+        const current = getHeatmapConfig(guildId);
+        const selected = interaction.fields.getCheckboxGroup("heatmapFlags") || [];
+        const defaultPeriod = interaction.fields.getStringSelectValues("heatmapPeriod")?.[0] || current.defaultPeriod;
+        const rawMaxHistory = interaction.fields.getTextInputValue("heatmapMaxHistory").trim();
+        const maxHistory = Number(rawMaxHistory);
+        if (!PERIODS.includes(defaultPeriod)) {
+            errorMessage = "Choose a valid default heatmap period.";
+        } else if (!Number.isInteger(maxHistory) || maxHistory < 100 || maxHistory > 20000) {
+            errorMessage = "Maximum history must be a whole number from 100 to 20,000.";
+        } else {
+            const heatmap = {
+                enabled: selected.includes("enabled"),
+                crossWikiSupport: selected.includes("crossWiki"),
+                namespaceFiltering: selected.includes("namespaceFiltering"),
+                followProfilePictureAccent: selected.includes("avatarAccent"),
+                defaultPeriod,
+                maxHistory
+            };
+            saveOk = setServerOverrides(guildId, { heatmap });
+            registrationChanged = heatmap.enabled !== current.enabled ||
+                heatmap.crossWikiSupport !== current.crossWikiSupport;
+            successNote = "Heatmap settings saved.";
         }
     } else if (type === "export") {
         const selected = [];

@@ -2,6 +2,16 @@ const { findCanonicalTitle, getPageData, getSectionContent, getSectionChoices, l
 const { getRandomPage, getRandomRootPage, getRandomCategoryMember } = require("../functions/random.js");
 const { getUserProfile, buildUserEmbed } = require("../functions/user.js");
 const { getEditCountExtensionStatus, getUserEditCounts, buildEditCountContainer } = require("../functions/editCountNeue.js");
+const { getHeatmapConfig } = require("../functions/heatmap/config.js");
+const {
+    createEditCountHeatmapButton,
+    attachEditCountBackView,
+    setHeatmapMessageId,
+    showHeatmapDirect,
+    handleHeatmapInteraction,
+    canUseHeatmapOnWiki,
+    makeErrorMessage: heatmapErrorMessage
+} = require("../functions/heatmap/discord.js");
 const { getWikiStats, buildWikiStatsContainer } = require("../functions/wikiStats.js");
 const { handleFileRequest } = require("../functions/file.js");
 const { handleContribScoresRequest } = require("../functions/contribs.js");
@@ -44,6 +54,14 @@ function getInteractionWikiKey(interaction, allowRandom = false) {
     const serverDefault = getDefaultWikiKey(interaction.guildId);
     if (serverDefault) return serverDefault;
     return SINGLE_WIKI_KEY || (allowRandom ? nextRandomWikiKey(interaction.guildId) : null);
+}
+
+function getHeatmapWikiKey(guildId, wikiConfig) {
+    const defaultKey = getDefaultWikiKey(guildId);
+    if (getServerWiki(guildId, defaultKey)?.apiEndpoint === wikiConfig?.apiEndpoint) return defaultKey;
+    return getEnabledWikiKeys(guildId).find(key =>
+        getServerWiki(guildId, key)?.apiEndpoint === wikiConfig?.apiEndpoint
+    ) || null;
 }
 
 function getEphemeralReplyOptions(interaction) {
@@ -633,7 +651,8 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
         });
     }
 
-    const editCountMatch = getServerFeature(messageOrInteraction.guildId, "editCountNeue")
+    const heatmapConfig = getHeatmapConfig(messageOrInteraction.guildId);
+    const editCountMatch = (getServerFeature(messageOrInteraction.guildId, "editCountNeue") || heatmapConfig.enabled)
         ? String(rawPageName).trim().match(/^special:editcount(?:\/(.*))?$/i)
         : null;
     if (!editCountMatch) {
@@ -724,14 +743,6 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
 
     try {
         if (editCountMatch) {
-            const extensionEnabled = await getEditCountExtensionStatus(wikiConfig, { refresh: true });
-            if (extensionEnabled !== true) {
-                const message = extensionEnabled === false
-                    ? "The EditCount extension is not enabled on this wiki."
-                    : "I could not verify whether the EditCount extension is enabled on this wiki. Please try again later.";
-                return await smartReply({ content: message, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
-            }
-
             const username = String(editCountMatch[1] || "").trim().replace(/_/g, " ");
             if (!username) {
                 return await smartReply({
@@ -739,6 +750,73 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
                     flags: MessageFlags.Ephemeral,
                     allowedMentions: { parse: [] }
                 });
+            }
+
+            const editCountEnabled = getServerFeature(messageOrInteraction.guildId, "editCountNeue");
+            const extensionEnabled = editCountEnabled
+                ? await getEditCountExtensionStatus(wikiConfig, { refresh: true })
+                : false;
+            const wikiKey = getHeatmapWikiKey(messageOrInteraction.guildId, wikiConfig);
+            const showHeatmap = wikiKey && canUseHeatmapOnWiki(
+                messageOrInteraction.guildId,
+                wikiKey,
+                heatmapConfig
+            );
+            if (showHeatmap) {
+                if (extensionEnabled === true) {
+                    const result = await getUserEditCounts(wikiConfig, username);
+                    if (!result) {
+                        return await smartReply({
+                            content: `User "${username}" was not found on this wiki.`,
+                            flags: MessageFlags.Ephemeral,
+                            allowedMentions: { parse: [] }
+                        });
+                    }
+                    const heatmapButton = createEditCountHeatmapButton(
+                        messageOrInteraction.guildId,
+                        wikiKey,
+                        result.username || username,
+                        heatmapConfig
+                    );
+                    const editCountContainer = buildEditCountContainer(result, wikiConfig, messageOrInteraction.guildId, {
+                        heatmapCustomId: heatmapButton?.customId || null
+                    });
+                    if (heatmapButton) attachEditCountBackView(heatmapButton.token, editCountContainer);
+                    const response = await smartReply({
+                        content: "",
+                        components: [editCountContainer],
+                        flags: MessageFlags.IsComponentsV2,
+                        allowedMentions: { parse: [] }
+                    });
+                    if (heatmapButton) {
+                        const responseId = response?.id || response?.resource?.message?.id;
+                        if (responseId) setHeatmapMessageId(heatmapButton.token, responseId);
+                    }
+                    return response;
+                }
+                const payload = await showHeatmapDirect(messageOrInteraction, {
+                    wikiConfig,
+                    wikiKey,
+                    username,
+                    config: heatmapConfig
+                });
+                const response = await smartReply({
+                    content: "",
+                    components: payload.components,
+                    files: payload.files,
+                    flags: payload.flags,
+                    allowedMentions: { parse: [] }
+                });
+                const responseId = response?.id || response?.resource?.message?.id;
+                if (responseId) setHeatmapMessageId(payload.token, responseId);
+                return response;
+            }
+
+            if (extensionEnabled !== true) {
+                const message = extensionEnabled === false
+                    ? "The EditCount extension is not enabled on this wiki."
+                    : "I could not verify whether the EditCount extension is enabled on this wiki. Please try again later.";
+                return await smartReply({ content: message, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
             }
 
             const result = await getUserEditCounts(wikiConfig, username);
@@ -889,6 +967,10 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
 async function handleInteraction(interaction) {
     if (await handleAdminInteraction(interaction)) return;
     if (await handleUploadInteraction(interaction)) return;
+    if ((interaction.isButton?.() || interaction.isStringSelectMenu?.()) &&
+        interaction.customId.startsWith("heatmap:")) {
+        return handleHeatmapInteraction(interaction);
+    }
 
     if (interaction.isCommand() && !getServerCommandEnabled(interaction.guildId, interaction.commandName)) {
         return interaction.reply({ content: 'This command is currently disabled in this server.', flags: MessageFlags.Ephemeral }).catch(() => {});
@@ -963,7 +1045,9 @@ async function handleInteraction(interaction) {
             // command registration; other commands see every enabled wiki.
             const wikiChoices = interaction.commandName === 'contribs'
                 ? getWikiChoicesFor(interaction.guildId, 'contribs')
-                : getEnabledWikiKeys(interaction.guildId)
+                : interaction.commandName === 'editcount'
+                    ? getWikiChoicesFor(interaction.guildId, 'editcount')
+                    : getEnabledWikiKeys(interaction.guildId)
                     .map(key => ({ name: getServerWiki(interaction.guildId, key)?.name || key, value: key }));
             const choices = wikiChoices
                 .filter(choice => choice.name.toLowerCase().includes(prefix) || choice.value.includes(prefix))
@@ -1027,7 +1111,7 @@ async function handleInteraction(interaction) {
         }
 
         if (interaction.commandName === 'parse' || interaction.commandName === 'wiki' || interaction.commandName === 'user' || interaction.commandName === 'editcount') {
-            if (interaction.commandName === 'editcount' && !getServerFeature(interaction.guildId, 'editCountNeue')) {
+            if (interaction.commandName === 'editcount' && !getServerCommandEnabled(interaction.guildId, 'editcount')) {
                 return interaction.respond([]).catch(() => {});
             }
             const wikiConfig = await resolveWikiConfigAsync(interaction);
@@ -1082,6 +1166,7 @@ async function handleInteraction(interaction) {
         if (!interaction.deferred && !interaction.replied) {
             await interaction.deferReply(getEphemeralReplyOptions(interaction));
         }
+        let usingHeatmapFallback = false;
         try {
             const wikiConfig = await resolveWikiConfigAsync(interaction);
             if (!wikiConfig) {
@@ -1098,8 +1183,10 @@ async function handleInteraction(interaction) {
             return sendInteractionError(interaction, error, 'stats');
         }
     } else if (interaction.commandName === 'editcount') {
-        if (!getServerFeature(interaction.guildId, 'editCountNeue')) {
-            return interaction.reply({ content: 'EditCountNeue is disabled in this server.', flags: MessageFlags.Ephemeral }).catch(() => {});
+        const heatmapConfig = getHeatmapConfig(interaction.guildId);
+        const editCountEnabled = getServerFeature(interaction.guildId, 'editCountNeue');
+        if (!editCountEnabled && !heatmapConfig.enabled) {
+            return interaction.reply({ content: 'Edit counts and heatmaps are disabled in this server.', flags: MessageFlags.Ephemeral }).catch(() => {});
         }
         if (!interaction.deferred && !interaction.replied) {
             await interaction.deferReply(getEphemeralReplyOptions(interaction));
@@ -1109,7 +1196,32 @@ async function handleInteraction(interaction) {
             if (!wikiConfig) {
                 return interaction.editReply({ content: 'Unknown wiki selection.' }).catch(() => {});
             }
-            const extensionEnabled = await getEditCountExtensionStatus(wikiConfig, { refresh: true });
+            const wikiKey = getInteractionWikiKey(interaction);
+            const extensionEnabled = editCountEnabled
+                ? await getEditCountExtensionStatus(wikiConfig, { refresh: true })
+                : false;
+            if (extensionEnabled !== true && canUseHeatmapOnWiki(
+                interaction.guildId,
+                wikiKey,
+                heatmapConfig
+            )) {
+                usingHeatmapFallback = true;
+                const payload = await showHeatmapDirect(interaction, {
+                    wikiConfig,
+                    wikiKey,
+                    username: interaction.options.getString('username'),
+                    config: heatmapConfig
+                });
+                const response = await interaction.editReply({
+                    content: "",
+                    components: payload.components,
+                    files: payload.files,
+                    flags: payload.flags,
+                    allowedMentions: { parse: [] }
+                });
+                setHeatmapMessageId(payload.token, response.id);
+                return response;
+            }
             if (extensionEnabled !== true) {
                 const message = extensionEnabled === false
                     ? 'The EditCount extension is not enabled on this wiki.'
@@ -1121,14 +1233,33 @@ async function handleInteraction(interaction) {
             if (!result) {
                 return interaction.editReply({ content: `User "${username}" was not found on this wiki.` }).catch(() => {});
             }
+            const heatmapButton = createEditCountHeatmapButton(
+                interaction.guildId,
+                wikiKey,
+                result.username || username,
+                heatmapConfig
+            );
+            const container = buildEditCountContainer(result, wikiConfig, interaction.guildId, {
+                heatmapCustomId: heatmapButton?.customId || null
+            });
+            if (heatmapButton) attachEditCountBackView(heatmapButton.token, container);
             const response = await interaction.editReply({
                 content: "",
-                components: [buildEditCountContainer(result, wikiConfig, interaction.guildId)],
+                components: [container],
                 flags: MessageFlags.IsComponentsV2,
                 allowedMentions: { parse: [] }
             });
+            if (heatmapButton) setHeatmapMessageId(heatmapButton.token, response.id);
             trackCardOwner(response, interaction.user.id);
+            return response;
         } catch (error) {
+            if (usingHeatmapFallback) {
+                return interaction.editReply({
+                    content: heatmapErrorMessage(error),
+                    components: [],
+                    files: []
+                }).catch(() => {});
+            }
             return sendInteractionError(interaction, error, 'editcount');
         }
     } else if (interaction.commandName === 'contribs') {

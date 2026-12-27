@@ -25,7 +25,7 @@ test("deployment-disabled commands are not registered in private contexts", () =
     assert.equal(privateCommandNames.has("parse"), getServerCommandEnabled(null, "parse"));
 });
 
-test("stats and docs register by default while editcount follows its feature toggle", () => {
+test("editcount registers when heatmaps or EditCountNeue are enabled", () => {
     const guildId = "999999999999999997";
     const previousState = structuredClone(getSavedState());
     try {
@@ -46,7 +46,7 @@ test("stats and docs register by default while editcount follows its feature tog
             ...getSavedState(),
             [guildId]: {
                 ...getSavedState()[guildId],
-                features: { editCountNeue: true }
+                heatmap: { enabled: true }
             }
         });
         assert.equal(getServerCommandEnabled(guildId, "editcount"), true);
@@ -56,6 +56,16 @@ test("stats and docs register by default while editcount follows its feature tog
         assert.ok(editcount);
         assert.equal(editcount.options.find(option => option.name === "username")?.autocomplete, true);
         assert.equal(editcount.options.find(option => option.name === "ephemeral")?.required, false);
+
+        setSavedState({
+            ...getSavedState(),
+            [guildId]: {
+                ...getSavedState()[guildId],
+                features: { editCountNeue: true }
+            }
+        });
+        assert.equal(getServerCommandEnabled(guildId, "editcount"), true);
+        assert.ok(buildGuildCommands(guildId).some(command => command.name === "editcount"));
     } finally {
         setSavedState(previousState);
     }

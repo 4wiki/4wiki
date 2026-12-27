@@ -1,0 +1,303 @@
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const utils = require("../functions/utils/index.js");
+
+const originalFetch = utils.fetch;
+let apiHandler = async () => ({});
+const requests = [];
+utils.fetch = async rawUrl => {
+    const url = new URL(rawUrl);
+    requests.push(url);
+    return {
+        ok: true,
+        status: 200,
+        headers: { get: name => name.toLowerCase() === "content-type" ? "application/json" : null },
+        json: async () => apiHandler(url)
+    };
+};
+
+const { getPeriodRange, processContributions } = require("../functions/heatmap/processContributions.js");
+const { fetchContributions } = require("../functions/heatmap/fetchContributions.js");
+const { getHeatmapData, clearHeatmapCache } = require("../functions/heatmap/service.js");
+const { DEFAULT_HEATMAP_CONFIG, getHeatmapConfig } = require("../functions/heatmap/config.js");
+const { getIntensity, buildHeatmapSvg, renderHeatmapPng } = require("../functions/heatmap/renderHeatmap.js");
+const { createEditCountHeatmapButton, makeErrorMessage } = require("../functions/heatmap/discord.js");
+const { buildEditCountContainer } = require("../functions/editCountNeue.js");
+const { exportConfig, importConfig } = require("../functions/configTransfer.js");
+
+test.after(() => {
+    utils.fetch = originalFetch;
+    clearHeatmapCache();
+});
+
+function wiki(apiEndpoint = "https://wiki.example/w/api.php") {
+    return { name: "Example Wiki", apiEndpoint, articlePath: "https://wiki.example/wiki/" };
+}
+
+function emptyApi(url) {
+    if (url.searchParams.get("list") === "users") {
+        return { query: { users: [{ name: url.searchParams.get("ususers") }] } };
+    }
+    return {
+        query: {
+            namespaces: [
+                { id: 0, name: "" },
+                { id: 1, name: "Talk" }
+            ],
+            usercontribs: []
+        }
+    };
+}
+
+test("contribution totals group timestamps by UTC day and namespace", () => {
+    const contributions = [
+        { timestamp: "2025-01-01T23:59:59Z", ns: 0 },
+        { timestamp: "2025-01-02T00:00:00Z", ns: 0 },
+        { timestamp: "2025-01-02T00:01:00Z", ns: 1 },
+        { timestamp: "2024-12-31T23:59:59Z", ns: 0 }
+    ];
+    const stats = processContributions(contributions, {
+        startDate: "2025-01-01",
+        endDate: "2025-01-02",
+        namespaceId: 0
+    });
+    assert.deepEqual({ ...stats.daily }, {
+        "2025-01-01": 1,
+        "2025-01-02": 1
+    });
+    assert.equal(stats.total, 2);
+    assert.equal(stats.activeDays, 2);
+    assert.equal(stats.averagePerActiveDay, 1);
+    assert.equal(stats.highestDay, 1);
+});
+
+test("zero contributions produce zero-valued statistics", () => {
+    const stats = processContributions([], { startDate: "2025-01-01", endDate: "2025-01-30" });
+    assert.equal(stats.total, 0);
+    assert.equal(stats.activeDays, 0);
+    assert.equal(stats.averagePerActiveDay, 0);
+    assert.equal(stats.highestDay, 0);
+});
+
+test("period boundaries use UTC dates and include the current calendar day", () => {
+    const now = new Date("2024-12-31T23:30:00Z");
+    const thirtyDays = getPeriodRange("30d", now);
+    assert.equal(thirtyDays.startDate, "2024-12-02");
+    assert.equal(thirtyDays.endDate, "2024-12-31");
+    assert.equal(getPeriodRange("90d", now).startDate, "2024-10-03");
+    assert.equal(getPeriodRange("6m", now).startDate, "2024-06-30");
+    assert.equal(getPeriodRange("1y", now).startDate, "2024-01-02");
+    assert.equal(getPeriodRange("all", now).startDate, null);
+});
+
+test("date grouping remains UTC when the process timezone changes", () => {
+    const previousTimezone = process.env.TZ;
+    try {
+        process.env.TZ = "Pacific/Honolulu";
+        const stats = processContributions([
+            { timestamp: "2025-01-01T00:15:00+02:00", ns: 0 }
+        ], { startDate: "2024-12-31", endDate: "2025-01-01" });
+        assert.deepEqual({ ...stats.daily }, { "2024-12-31": 1 });
+    } finally {
+        if (previousTimezone === undefined) delete process.env.TZ;
+        else process.env.TZ = previousTimezone;
+    }
+});
+
+test("usercontribs continuation tokens fetch subsequent pages", async () => {
+    requests.length = 0;
+    apiHandler = url => {
+        if (url.searchParams.get("list") === "users") {
+            return { query: { users: [{ name: "Example" }] } };
+        }
+        if (!url.searchParams.has("uccontinue")) {
+            return {
+                query: {
+                    namespaces: [{ id: 0, name: "" }],
+                    usercontribs: [
+                        { revid: 1, title: "Page A", timestamp: "2025-01-02T00:00:00Z", ns: 0 },
+                        { revid: 2, title: "Page B", timestamp: "2025-01-01T00:00:00Z", ns: 0 }
+                    ]
+                },
+                continue: { continue: "-||", uccontinue: "token-2" }
+            };
+        }
+        return {
+            query: {
+                namespaces: [{ id: 0, name: "" }],
+                usercontribs: [{ revid: 3, title: "Page C", timestamp: "2024-12-31T00:00:00Z", ns: 0 }]
+            }
+        };
+    };
+    const result = await fetchContributions(wiki(), "Example", {
+        period: "all",
+        maxHistory: 10,
+        now: new Date("2025-01-02T12:00:00Z")
+    });
+    const contributionRequests = requests.filter(url => url.searchParams.get("list") === "usercontribs");
+    assert.equal(result.contributions.length, 3);
+    assert.equal(contributionRequests.length, 2);
+    assert.equal(contributionRequests[1].searchParams.get("uccontinue"), "token-2");
+});
+
+test("missing users are distinguished from valid users with no contributions", async () => {
+    apiHandler = url => {
+        if (url.searchParams.get("list") === "users") {
+            return { query: { users: [{ name: "Missing", missing: true }] } };
+        }
+        return emptyApi(url);
+    };
+    await assert.rejects(
+        fetchContributions(wiki(), "Missing", { now: new Date("2025-01-02T00:00:00Z") }),
+        error => error.code === "USER_NOT_FOUND"
+    );
+
+    apiHandler = emptyApi;
+    const result = await fetchContributions(wiki(), "Quiet", { now: new Date("2025-01-02T00:00:00Z") });
+    assert.equal(result.username, "Quiet");
+    assert.deepEqual(result.contributions, []);
+});
+
+test("contribution retrieval stops at the configured maximum history", async () => {
+    apiHandler = url => {
+        if (url.searchParams.get("list") === "users") {
+            return { query: { users: [{ name: "BusyUser" }] } };
+        }
+        return {
+            query: {
+                namespaces: [{ id: 0, name: "" }],
+                usercontribs: [
+                    { revid: 1, title: "Page A", timestamp: "2025-01-02T00:00:00Z", ns: 0 },
+                    { revid: 2, title: "Page B", timestamp: "2025-01-01T00:00:00Z", ns: 0 }
+                ]
+            },
+            continue: { continue: "-||", uccontinue: "more" }
+        };
+    };
+    const result = await fetchContributions(wiki(), "BusyUser", {
+        period: "all",
+        maxHistory: 1,
+        now: new Date("2025-01-02T12:00:00Z")
+    });
+    assert.equal(result.contributions.length, 1);
+    assert.equal(result.truncated, true);
+});
+
+test("heatmap cache separates guilds, wikis, users and namespace filters", async () => {
+    clearHeatmapCache();
+    requests.length = 0;
+    apiHandler = url => {
+        if (url.searchParams.get("list") === "users") {
+            return { query: { users: [{ name: url.searchParams.get("ususers") }] } };
+        }
+        const ns = Number(url.searchParams.get("ucnamespace") || 0);
+        return {
+            query: {
+                namespaces: [{ id: 0, name: "" }, { id: 1, name: "Talk" }],
+                usercontribs: [{ revid: 1, title: "Page", timestamp: "2025-01-01T10:00:00Z", ns }]
+            }
+        };
+    };
+    const now = new Date("2025-01-01T12:00:00Z");
+    const options = { period: "30d", maxHistory: 100, guildId: "guild-a", now };
+    const baseWiki = wiki();
+    await Promise.all([
+        getHeatmapData(baseWiki, "User", options),
+        getHeatmapData(baseWiki, "User", options)
+    ]);
+    const firstRequestCount = requests.length;
+    assert.equal(requests.length, firstRequestCount);
+
+    await getHeatmapData(wiki("https://other.example/w/api.php"), "User", options);
+    await getHeatmapData(baseWiki, "OtherUser", options);
+    await getHeatmapData(baseWiki, "User", { ...options, namespaceId: 1 });
+    await getHeatmapData(baseWiki, "User", { ...options, guildId: "guild-b" });
+    assert.equal(requests.length, firstRequestCount * 5);
+});
+
+test("heatmap is disabled by default and the optional accent button is hidden", () => {
+    const config = getHeatmapConfig(null);
+    assert.equal(DEFAULT_HEATMAP_CONFIG.enabled, false);
+    assert.equal(config.enabled, false);
+    assert.equal(config.followProfilePictureAccent, false);
+    assert.equal(createEditCountHeatmapButton("guild", "wiki", "User", config), null);
+    assert.match(
+        createEditCountHeatmapButton("guild", "wiki", "User", { ...config, enabled: true }).customId,
+        /^heatmap:open:[a-f0-9]{12}$/
+    );
+    assert.match(makeErrorMessage({ code: "ratelimited" }), /rate-limiting/);
+});
+
+test("heatmap settings survive configuration export and import", () => {
+    const config = {
+        heatmap: {
+            enabled: true,
+            defaultPeriod: "6m",
+            crossWikiSupport: false,
+            namespaceFiltering: true,
+            maxHistory: 12000,
+            followProfilePictureAccent: true
+        }
+    };
+    const configWithRemovedTheme = {
+        heatmap: {
+            ...config.heatmap,
+            defaultTheme: "light"
+        }
+    };
+    assert.deepEqual(importConfig(exportConfig(configWithRemovedTheme)), config);
+});
+
+test("heatmap intensity, SVG labels and EditCount button remain predictable", () => {
+    assert.deepEqual([0, 1, 3, 6, 11].map(getIntensity), [0, 1, 2, 3, 4]);
+    const { svg } = buildHeatmapSvg({
+        wikiName: "Example Wiki",
+        username: "A & B",
+        periodLabel: "30 days",
+        stats: {
+            daily: { "2025-01-01": 3 },
+            total: 3,
+            activeDays: 1,
+            averagePerActiveDay: 3,
+            highestDay: 3
+        },
+        startDate: "2025-01-01",
+        endDate: "2025-01-07",
+        theme: "light"
+    });
+    assert.match(svg, /Example Wiki/);
+    assert.match(svg, /A &amp; B/);
+    assert.match(svg, /UTC/);
+    assert.match(svg, /average per/);
+    assert.match(svg, /width="320"/);
+
+    const editCount = buildEditCountContainer(
+        { username: "Example", total: 0, edits: [] },
+        wiki(),
+        "guild",
+        { heatmapCustomId: "heatmap:open:0123456789ab" }
+    ).toJSON().components;
+    assert.equal(editCount[1].components[1].label, "User's heatmap");
+    assert.equal(editCount[1].components[1].custom_id, "heatmap:open:0123456789ab");
+});
+
+test("SVG heatmap renders to a PNG attachment buffer", async () => {
+    const { png, width, height } = await renderHeatmapPng({
+        wikiName: "Example Wiki",
+        username: "Example",
+        periodLabel: "30 days",
+        stats: {
+            daily: { "2025-01-01": 1 },
+            total: 1,
+            activeDays: 1,
+            averagePerActiveDay: 1,
+            highestDay: 1
+        },
+        startDate: "2025-01-01",
+        endDate: "2025-01-30",
+        theme: "dark",
+        accentColor: "#a23f8d"
+    });
+    assert.ok(width > 0 && height > 0);
+    assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+});

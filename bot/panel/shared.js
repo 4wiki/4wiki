@@ -4,6 +4,7 @@ const { toEntryList, entryUniverseId, entryObject, getTrackerDisplayDistribution
 const { ChannelType, PermissionFlagsBits } = require("discord.js");
 const { COMMANDS, FEATURES } = require("../../config.js");
 const { getServerFeature, getDefaultWikiKey, getServerWiki, getServerWikis, getEventTrackerConfig, getCustomWikis, getServerConfig, getSavedConfig, isCommandAvailableInServer, isFeatureAvailableInServer, isAdminUser, getTrackerRoutes } = require("../../functions/serverConfig.js");
+const { getHeatmapConfig } = require("../../functions/heatmap/config.js");
 
 const { getWikiUserGroups } = require("../../functions/user.js");
 
@@ -47,7 +48,8 @@ const EXPORT_SECTIONS = {
     tracker: { label: "Tracker", description: "Tracker settings and event tracker", keys: ["tracker", "eventTracker", "trackerRoleId", "visitPingRoleId"] },
     watchers: { label: "Watchers", description: "Deletion, talk page, and Twitter channels", keys: ["deletionChannelId", "deletionWiki", "deletionCategory", "deletionRoleId", "talkChannelId", "deletionCheckIntervalMs", "talkCheckIntervalMs", "talkWikis", "twitterWatch"] },
     cosmetic: { label: "Cosmetic & contribs", description: "Cosmetic wiki and contribs score emoji", keys: ["cosmeticWiki", "contribsEmoji"] },
-    appearance: { label: "Appearance", description: "Accent color for the bot's cards", keys: ["containerColor"] }
+    appearance: { label: "Appearance", description: "Accent color for the bot's cards", keys: ["containerColor"] },
+    heatmap: { label: "Contribution heatmaps", description: "Enablement and display defaults", keys: ["heatmap"] }
 };
 
 // short explanations for the features checkbox group.
@@ -106,7 +108,9 @@ function getModalCommands(guildId) {
         .filter(name => name !== "game")
         .filter(name => name !== "upload" || getServerFeature(guildId, "uploads"))
         .filter(name => name !== "contribs" || getServerFeature(guildId, "contributionScores"))
-        .filter(name => name !== "editcount" || getServerFeature(guildId, "editCountNeue"));
+        .filter(name => name !== "editcount" ||
+            getServerFeature(guildId, "editCountNeue") ||
+            getHeatmapConfig(guildId).enabled);
 }
 
 function getAvailableFeatures(guildId) {
