@@ -56,15 +56,38 @@ function isTalkNamespaceId(namespaceId) {
     return Number.isInteger(id) && id > 0 && id % 2 !== 0;
 }
 
+function isExcludedNamespaceId(namespaceId) {
+    const id = Number(namespaceId);
+    return id === -1 || id === -2;
+}
+
+function normalizeNamespaceIds(namespaceIds, namespaceId = null) {
+    const source = namespaceIds === undefined
+        ? (namespaceId === null ? null : [namespaceId])
+        : namespaceIds;
+    if (source === null) return null;
+    const values = Array.isArray(source) ? source : [source];
+    const ids = [...new Set(values.map(value => {
+        const id = Number(value);
+        if (!Number.isInteger(id) || isExcludedNamespaceId(id)) {
+            throw new RangeError(`Unsupported heatmap namespace: ${value}`);
+        }
+        return id;
+    }))].sort((left, right) => left - right);
+    return ids.length ? ids : null;
+}
+
 function processContributions(contributions, {
     startDate = null,
     endDate = utcDateKey(new Date()),
-    namespaceId = null
+    namespaceId = null,
+    namespaceIds
 } = {}) {
+    const selectedNamespaceIds = normalizeNamespaceIds(namespaceIds, namespaceId);
     const daily = Object.create(null);
     for (const contribution of contributions || []) {
-        if (isTalkNamespaceId(contribution.ns)) continue;
-        if (namespaceId !== null && Number(contribution.ns) !== Number(namespaceId)) continue;
+        if (isTalkNamespaceId(contribution.ns) || isExcludedNamespaceId(contribution.ns)) continue;
+        if (selectedNamespaceIds && !selectedNamespaceIds.includes(Number(contribution.ns))) continue;
         const date = utcDateKey(contribution.timestamp);
         if (!date || (startDate && date < startDate) || (endDate && date > endDate)) continue;
         daily[date] = (daily[date] || 0) + 1;
@@ -96,4 +119,14 @@ function getGridRange(stats, period, now = new Date()) {
     return { startDate, endDate: range.endDate };
 }
 
-module.exports = { PERIODS, utcDateKey, addUtcDays, getPeriodRange, isTalkNamespaceId, processContributions, getGridRange };
+module.exports = {
+    PERIODS,
+    utcDateKey,
+    addUtcDays,
+    getPeriodRange,
+    isTalkNamespaceId,
+    isExcludedNamespaceId,
+    normalizeNamespaceIds,
+    processContributions,
+    getGridRange
+};

@@ -51,7 +51,11 @@ async function getProfilePictureAccent(guild) {
     if (!member && guild?.members?.fetchMe) {
         member = await guild.members.fetchMe().catch(() => null);
     }
-    const url = member?.displayAvatarURL?.({ extension: "png", size: 128 });
+    const avatarOptions = { extension: "png", size: 128 };
+    const url = member?.displayAvatarURL?.(avatarOptions) ||
+        guild?.client?.user?.displayAvatarURL?.(avatarOptions) ||
+        guild?.client?.user?.defaultAvatarURL ||
+        null;
     if (!url) return null;
     const cached = avatarAccentCache.get(url);
     if (cached && Date.now() < cached.expiresAt) return cached.color;

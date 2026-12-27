@@ -18,7 +18,6 @@ const { getGridRange, PERIODS: PERIOD_DETAILS } = require("./processContribution
 const { renderHeatmapPng } = require("./renderHeatmap.js");
 const { getProfilePictureAccent } = require("./avatarAccent.js");
 const { getDefaultWikiKey, getServerWiki, isWikiEnabled } = require("../serverConfig.js");
-const { formatInlineCode } = require("../utils/index.js");
 
 const SESSION_TTL_MS = 20 * 60 * 1000;
 const MAX_SESSIONS = 500;
@@ -47,8 +46,9 @@ function createHeatmapSession({ guildId, wikiKey, username, config, backContaine
         wikiKey: String(wikiKey || ""),
         username: String(username || ""),
         period: config.defaultPeriod,
-        namespaceId: null,
+        namespaceIds: [],
         namespacePage: 0,
+        pageNamespaceIds: [],
         backContainer,
         messageId: null,
         expiresAt: Date.now() + SESSION_TTL_MS,
@@ -71,17 +71,42 @@ function getNamespaceName(namespaces, namespaceId) {
         (Number(namespaceId) === 0 ? "Main" : `Namespace ${namespaceId}`);
 }
 
+function getSelectedNamespaceNames(session, namespaces) {
+    return session.namespaceIds.map(namespaceId => getNamespaceName(namespaces, namespaceId));
+}
+
+function updateNamespaceSelection(session, values) {
+    const selectedValues = Array.isArray(values) ? values.map(String) : [];
+    const pageIds = session.pageNamespaceIds.map(String);
+    const allowed = new Set([...pageIds, "next", "previous"]);
+    if (selectedValues.some(value => !allowed.has(value))) return false;
+
+    const selected = new Set(session.namespaceIds);
+    for (const namespaceId of session.pageNamespaceIds) selected.delete(namespaceId);
+    for (const value of selectedValues) {
+        if (pageIds.includes(value)) selected.add(Number(value));
+    }
+    session.namespaceIds = [...selected].sort((left, right) => left - right);
+
+    if (selectedValues.includes("next")) session.namespacePage++;
+    else if (selectedValues.includes("previous")) session.namespacePage = Math.max(0, session.namespacePage - 1);
+    return true;
+}
+
 function buildHeatmapContainer(session, data, guildId, config, accentColor) {
     const container = new ContainerBuilder();
-    const namespaceName = session.namespaceId === null
-        ? "All namespaces"
-        : getNamespaceName(data.namespaces, session.namespaceId);
+    const selectedNamespaceNames = getSelectedNamespaceNames(session, data.namespaces);
+    const namespaceLabel = selectedNamespaceNames.length
+        ? selectedNamespaceNames.join(", ")
+        : "All namespaces";
     const cappedNote = data.truncated
         ? `\n-# History capped at ${data.maxHistory.toLocaleString("en-US")} revisions.`
         : "";
+    const wikiLabel = escapeMarkdown(data.wikiName || "Wiki");
+    const wikiLink = data.wikiUrl ? `[${wikiLabel}](${data.wikiUrl})` : wikiLabel;
     container.addTextDisplayComponents(new TextDisplayBuilder().setContent(
         `## Contribution heatmap: ${escapeMarkdown(data.username)}\n` +
-        `-# ${formatInlineCode(data.wikiName || "Wiki")} · ${PERIOD_LABELS[session.period]} · ${namespaceName}\n` +
+        `-# ${wikiLink} · ${PERIOD_LABELS[session.period]} · ${namespaceLabel}\n` +
         `**${data.stats.total.toLocaleString("en-US")} edits** · ${data.stats.activeDays.toLocaleString("en-US")} active days · ` +
         `${data.stats.averagePerActiveDay.toFixed(1)} average per active day${cappedNote}`
     ));
@@ -100,17 +125,19 @@ function buildHeatmapContainer(session, data, guildId, config, accentColor) {
     container.addActionRowComponents(periodRow);
 
     if (config.namespaceFiltering && data.namespaces.length > 0) {
-        const options = [{ label: "All namespaces", value: "all", default: session.namespaceId === null }];
-        const pageSize = 22;
+        const pageSize = 23;
         const pageCount = Math.max(1, Math.ceil(data.namespaces.length / pageSize));
         session.namespacePage = Math.min(session.namespacePage, pageCount - 1);
         const visibleNamespaces = data.namespaces.slice(session.namespacePage * pageSize, (session.namespacePage + 1) * pageSize);
+        session.pageNamespaceIds = visibleNamespaces.map(namespace => namespace.id);
+        const selectedNamespaceIds = new Set(session.namespaceIds);
+        const options = [];
         for (const namespace of visibleNamespaces) {
             const label = namespace.name || (namespace.id === 0 ? "Main" : `Namespace ${namespace.id}`);
             options.push({
                 label: `${namespace.id}: ${label}`.slice(0, 100),
                 value: String(namespace.id),
-                default: session.namespaceId === namespace.id
+                default: selectedNamespaceIds.has(namespace.id)
             });
         }
         if (session.namespacePage > 0) options.push({ label: "Previous namespaces", value: "previous" });
@@ -118,9 +145,9 @@ function buildHeatmapContainer(session, data, guildId, config, accentColor) {
         container.addActionRowComponents(new ActionRowBuilder().addComponents(
             new StringSelectMenuBuilder()
                 .setCustomId(`heatmap:namespace:${session.token}`)
-                .setPlaceholder("Filter by namespace")
-                .setMinValues(1)
-                .setMaxValues(1)
+                .setPlaceholder("All namespaces · select to filter")
+                .setMinValues(0)
+                .setMaxValues(options.length)
                 .addOptions(options)
         ));
     }
@@ -140,6 +167,7 @@ function buildHeatmapContainer(session, data, guildId, config, accentColor) {
             wikiName: data.wikiName || "Wiki",
             username: data.username,
             periodLabel: PERIOD_LABELS[session.period],
+            namespaceLabel: selectedNamespaceNames.length ? selectedNamespaceNames.join(", ") : null,
             stats: data.stats,
             ...gridRange,
             theme: "dark",
@@ -153,11 +181,12 @@ function buildHeatmapContainer(session, data, guildId, config, accentColor) {
 async function buildHeatmapPayload(session, wikiConfig, guild, config) {
     const data = await getHeatmapData(wikiConfig, session.username, {
         period: session.period,
-        namespaceId: session.namespaceId,
+        namespaceIds: session.namespaceIds,
         maxHistory: config.maxHistory,
         guildId: session.guildId
     });
     data.wikiName = wikiConfig.name;
+    data.wikiUrl = wikiConfig.articlePath;
     let accentColor = null;
     if (config.followProfilePictureAccent) {
         accentColor = await getProfilePictureAccent(guild);
@@ -256,12 +285,7 @@ async function handleHeatmapInteraction(interaction) {
             await interaction.reply({ content: "Namespace filtering is disabled for this server.", flags: MessageFlags.Ephemeral }).catch(() => {});
             return true;
         }
-        const selected = interaction.values?.[0];
-        if (selected === "all") session.namespaceId = null;
-        else if (selected === "next") session.namespacePage++;
-        else if (selected === "previous") session.namespacePage = Math.max(0, session.namespacePage - 1);
-        else if (/^-?\d+$/.test(String(selected))) session.namespaceId = Number(selected);
-        else {
+        if (!updateNamespaceSelection(session, interaction.values)) {
             await interaction.reply({ content: "That namespace selection is invalid.", flags: MessageFlags.Ephemeral }).catch(() => {});
             return true;
         }
@@ -335,6 +359,8 @@ module.exports = {
     canUseHeatmapOnWiki,
     makeErrorMessage,
     getPeriodSummary,
+    buildHeatmapContainer,
+    updateNamespaceSelection,
     SESSION_TTL_MS,
     MAX_SESSIONS
 };

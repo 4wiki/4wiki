@@ -63,12 +63,16 @@ function hslToRgb([h, s, l]) {
 
 function makePalette(theme, accentColor) {
     const dark = theme === "dark";
-    const background = dark ? "#0d1117" : "#ffffff";
     const empty = dark ? "#30363d" : "#ebedf0";
     const hsl = rgbToHsl(parseHex(accentColor));
     hsl[1] = Math.max(0.42, hsl[1]);
     hsl[2] = dark ? 0.68 : 0.43;
     const accent = hslToRgb(hsl);
+    const background = toHex(hslToRgb([
+        hsl[0],
+        hsl[1] * 0.45,
+        dark ? 0.10 : 0.96
+    ]));
     const base = parseHex(empty);
     return {
         background,
@@ -128,10 +132,67 @@ function wrapText(context, value, maxWidth) {
     return lines;
 }
 
+function wrapRichText(context, segments, maxWidth, fontSize = 12) {
+    const lines = [[]];
+    const widths = [0];
+    for (const segment of segments) {
+        const bold = segment.bold === true;
+        const font = `${bold ? "700" : "400"} ${fontSize}px "Google Sans Flex", Arial, sans-serif`;
+        for (const token of String(segment.text).match(/\s+|[^\s]+/g) || []) {
+            const whitespace = /^\s+$/.test(token);
+            let lineIndex = lines.length - 1;
+            if (whitespace && widths[lineIndex] === 0) continue;
+            context.font = font;
+            const tokenWidth = context.measureText(token).width;
+            if (!whitespace && widths[lineIndex] > 0 && widths[lineIndex] + tokenWidth > maxWidth) {
+                lines.push([]);
+                widths.push(0);
+                lineIndex++;
+            }
+            if (whitespace && widths[lineIndex] + tokenWidth > maxWidth) continue;
+            const line = lines[lineIndex];
+            const previous = line[line.length - 1];
+            if (previous && previous.bold === bold) previous.text += token;
+            else line.push({ text: token, bold });
+            widths[lineIndex] += tokenWidth;
+        }
+    }
+    for (const line of lines) {
+        if (line.length) line[line.length - 1].text = line[line.length - 1].text.trimEnd();
+    }
+    return lines.filter(line => line.some(segment => segment.text));
+}
+
+function drawRichLine(context, segments, x, y, fontSize = 12) {
+    let cursor = x;
+    for (const segment of segments) {
+        context.font = `${segment.bold ? "700" : "400"} ${fontSize}px "Google Sans Flex", Arial, sans-serif`;
+        context.fillText(segment.text, cursor, y);
+        cursor += context.measureText(segment.text).width;
+    }
+}
+
+function buildHeatmapCaption(wikiName, username, periodLabel, namespaceLabel = null) {
+    return `@${username} in ${wikiName} · ${periodLabel}` +
+        (namespaceLabel ? ` · ${namespaceLabel}` : "");
+}
+
+function makeStatsSegments(stats) {
+    return [
+        { text: formatNumber(stats.total), bold: true },
+        { text: " edits · " },
+        { text: formatNumber(stats.activeDays), bold: true },
+        { text: " active days · " },
+        { text: stats.averagePerActiveDay.toFixed(1), bold: true },
+        { text: " average per active day" }
+    ];
+}
+
 async function renderHeatmapPng({
     wikiName,
     username,
     periodLabel,
+    namespaceLabel = null,
     stats,
     startDate,
     endDate,
@@ -161,27 +222,22 @@ async function renderHeatmapPng({
     const gap = Math.max(1, Math.floor(cell / 3));
     const step = cell + gap;
     const padding = 16;
-    const gridX = padding + 40;
-    const yearLabelHeight = 18;
+    const gridX = padding;
+    const yearLabelHeight = 30;
     const yearStride = yearLabelHeight + 7 * step + 8;
     const gridWidth = Math.max(step, weekCount * step - gap);
     const chartWidth = Math.max(320, gridX + gridWidth - padding + 20);
     const measureContext = createCanvas(1, 1).getContext("2d");
     measureContext.font = '12px "Google Sans Flex", Arial, sans-serif';
-    const detailLines = [
-        ...wrapText(measureContext, `${wikiName} · @${username} · ${periodLabel}`, chartWidth),
-        ...wrapText(measureContext,
-            `${formatNumber(stats.total)} edits · ${formatNumber(stats.activeDays)} active days · ` +
-            `${stats.averagePerActiveDay.toFixed(1)} average per active day`,
-            chartWidth
-        )
-    ];
+    const caption = buildHeatmapCaption(wikiName, username, periodLabel, namespaceLabel);
+    const captionLines = wrapText(measureContext, caption, chartWidth);
+    const statsLines = wrapRichText(measureContext, makeStatsSegments(stats), chartWidth);
     measureContext.font = '11px "Google Sans Flex", Arial, sans-serif';
-    const gridY = padding + 48 + detailLines.length * 16 + 18;
+    const detailLineCount = captionLines.length + statsLines.length;
+    const gridY = padding + 48 + detailLineCount * 16 + 18;
     const cells = [];
     const monthLabels = [];
     const yearLabels = [];
-    const weekdayLabels = [];
     let activeYear = null;
     let previousMonthLabelRight = -Infinity;
 
@@ -215,30 +271,13 @@ async function renderHeatmapPng({
             monthLabels.push({
                 text: monthLabel,
                 x,
-                y: yearlyRows ? rowTop + 12 : gridY - 9
+                y: yearlyRows ? rowTop + yearLabelHeight - 3 : gridY - 9
             });
             previousMonthLabelRight = x + monthLabelWidth;
         }
         const count = Number(stats.daily[key] || 0);
         const fill = palette.levels[getIntensity(count)];
         cells.push({ x, y, fill });
-    }
-
-    const weekdayRows = yearlyRows ? years : [null];
-    for (let rowIndex = 0; rowIndex < weekdayRows.length; rowIndex++) {
-        const rowTop = gridY + (yearlyRows ? rowIndex * yearStride : 0);
-        const cellTop = rowTop + (yearlyRows ? yearLabelHeight : 0);
-        for (const { label, day } of [
-            { label: "Mon", day: 1 },
-            { label: "Wed", day: 3 },
-            { label: "Fri", day: 5 }
-        ]) {
-            weekdayLabels.push({
-                text: label,
-                x: padding,
-                y: cellTop + day * step + cell - 1
-            });
-        }
     }
 
     const calendarBottom = yearlyRows ? gridY + years.length * yearStride : gridY + 7 * step;
@@ -273,7 +312,13 @@ async function renderHeatmapPng({
     context.fillText("Contribution activity", padding, padding + 23);
 
     context.font = '12px "Google Sans Flex", Arial, sans-serif';
-    detailLines.forEach((line, index) => context.fillText(line, padding, padding + 46 + index * 16));
+    captionLines.forEach((line, index) => context.fillText(line, padding, padding + 46 + index * 16));
+    statsLines.forEach((line, index) => drawRichLine(
+        context,
+        line,
+        padding,
+        padding + 46 + (captionLines.length + index) * 16
+    ));
 
     context.fillStyle = palette.muted;
     context.font = '11px "Google Sans Flex", Arial, sans-serif';
@@ -285,7 +330,6 @@ async function renderHeatmapPng({
     context.fillStyle = palette.muted;
     context.font = '11px "Google Sans Flex", Arial, sans-serif';
     for (const label of monthLabels) context.fillText(label.text, label.x, label.y);
-    for (const label of weekdayLabels) context.fillText(label.text, label.x, label.y);
 
     for (const square of cells) {
         context.fillStyle = square.fill;
@@ -314,4 +358,12 @@ async function renderHeatmapPng({
     return { png, width, height };
 }
 
-module.exports = { renderHeatmapPng, makePalette, getIntensity, wrapText };
+module.exports = {
+    renderHeatmapPng,
+    makePalette,
+    getIntensity,
+    wrapText,
+    wrapRichText,
+    buildHeatmapCaption,
+    makeStatsSegments
+};

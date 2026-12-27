@@ -1,5 +1,11 @@
 const { fetchContributions } = require("./fetchContributions.js");
-const { getPeriodRange, processContributions, utcDateKey, addUtcDays } = require("./processContributions.js");
+const {
+    getPeriodRange,
+    processContributions,
+    utcDateKey,
+    addUtcDays,
+    normalizeNamespaceIds
+} = require("./processContributions.js");
 
 const cache = new Map();
 const inFlight = new Map();
@@ -17,8 +23,9 @@ function pruneCache(now = Date.now()) {
     }
 }
 
-function makeCacheKey(wikiConfig, username, period, namespaceId, maxHistory, now, guildId = "") {
+function makeCacheKey(wikiConfig, username, period, namespaceIds, maxHistory, now, guildId = "") {
     const range = getPeriodRange(period, now);
+    const selectedNamespaceIds = normalizeNamespaceIds(namespaceIds);
     return [
         String(guildId),
         String(wikiConfig?.apiEndpoint || "").toLowerCase(),
@@ -26,7 +33,7 @@ function makeCacheKey(wikiConfig, username, period, namespaceId, maxHistory, now
         period,
         range.startDate || "all",
         range.endDate,
-        namespaceId === null ? "all-namespaces" : String(namespaceId),
+        selectedNamespaceIds ? selectedNamespaceIds.join(",") : "all-namespaces",
         String(maxHistory)
     ].join("\u001f");
 }
@@ -34,11 +41,13 @@ function makeCacheKey(wikiConfig, username, period, namespaceId, maxHistory, now
 async function getHeatmapData(wikiConfig, username, {
     period = "30d",
     namespaceId = null,
+    namespaceIds,
     maxHistory = 5000,
     guildId = "",
     now = new Date()
 } = {}) {
-    const key = makeCacheKey(wikiConfig, username, period, namespaceId, maxHistory, now, guildId);
+    const selectedNamespaceIds = normalizeNamespaceIds(namespaceIds, namespaceId);
+    const key = makeCacheKey(wikiConfig, username, period, selectedNamespaceIds, maxHistory, now, guildId);
     pruneCache();
     const cached = cache.get(key);
     if (cached) {
@@ -49,7 +58,12 @@ async function getHeatmapData(wikiConfig, username, {
     if (inFlight.has(key)) return inFlight.get(key);
 
     const operation = (async () => {
-        const fetched = await fetchContributions(wikiConfig, username, { period, namespaceId, maxHistory, now });
+        const fetched = await fetchContributions(wikiConfig, username, {
+            period,
+            namespaceIds: selectedNamespaceIds,
+            maxHistory,
+            now
+        });
         const periodRange = getPeriodRange(period, now);
         const oldestContribution = fetched.contributions
             .map(contribution => utcDateKey(contribution.timestamp))
@@ -59,7 +73,7 @@ async function getHeatmapData(wikiConfig, username, {
         const stats = processContributions(fetched.contributions, {
             startDate,
             endDate: periodRange.endDate,
-            namespaceId
+            namespaceIds: selectedNamespaceIds
         });
         const value = {
             ...fetched,

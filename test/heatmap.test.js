@@ -6,6 +6,15 @@ const utils = require("../functions/utils/index.js");
 const originalFetch = utils.fetch;
 let apiHandler = async () => ({});
 const requests = [];
+function makeAvatarPng(color) {
+    const canvas = createCanvas(8, 8);
+    const context = canvas.getContext("2d");
+    context.fillStyle = color;
+    context.fillRect(0, 0, 8, 8);
+    return canvas.toBuffer("image/png");
+}
+const serverAvatarPng = makeAvatarPng("#ff0000");
+const defaultAvatarPng = makeAvatarPng("#0000ff");
 utils.fetch = async rawUrl => {
     const url = new URL(rawUrl);
     requests.push(url);
@@ -13,6 +22,9 @@ utils.fetch = async rawUrl => {
         ok: true,
         status: 200,
         headers: { get: name => name.toLowerCase() === "content-type" ? "application/json" : null },
+        arrayBuffer: async () => url.pathname.includes("server-heatmap")
+            ? serverAvatarPng
+            : defaultAvatarPng,
         json: async () => apiHandler(url)
     };
 };
@@ -21,8 +33,21 @@ const { getPeriodRange, processContributions } = require("../functions/heatmap/p
 const { fetchContributions, getNamespaceMap } = require("../functions/heatmap/fetchContributions.js");
 const { getHeatmapData, clearHeatmapCache } = require("../functions/heatmap/service.js");
 const { DEFAULT_HEATMAP_CONFIG, getHeatmapConfig } = require("../functions/heatmap/config.js");
-const { getIntensity, makePalette, renderHeatmapPng } = require("../functions/heatmap/renderHeatmap.js");
-const { createEditCountHeatmapButton, makeErrorMessage } = require("../functions/heatmap/discord.js");
+const {
+    getIntensity,
+    makePalette,
+    renderHeatmapPng,
+    wrapRichText,
+    buildHeatmapCaption,
+    makeStatsSegments
+} = require("../functions/heatmap/renderHeatmap.js");
+const {
+    createEditCountHeatmapButton,
+    makeErrorMessage,
+    buildHeatmapContainer,
+    updateNamespaceSelection
+} = require("../functions/heatmap/discord.js");
+const { getProfilePictureAccent } = require("../functions/heatmap/avatarAccent.js");
 const { buildEditCountContainer } = require("../functions/editCountNeue.js");
 const { exportConfig, importConfig } = require("../functions/configTransfer.js");
 
@@ -78,8 +103,10 @@ test("talk namespaces are excluded from contribution data and namespace choices"
         { timestamp: "2025-01-02T00:00:00Z", ns: 1 },
         { timestamp: "2025-01-03T00:00:00Z", ns: 2 },
         { timestamp: "2025-01-04T00:00:00Z", ns: 3 },
-        { timestamp: "2025-01-05T00:00:00Z", ns: 100 }
-    ], { startDate: "2025-01-01", endDate: "2025-01-05" });
+        { timestamp: "2025-01-05T00:00:00Z", ns: 100 },
+        { timestamp: "2025-01-06T00:00:00Z", ns: -1 },
+        { timestamp: "2025-01-07T00:00:00Z", ns: -2 }
+    ], { startDate: "2025-01-01", endDate: "2025-01-07" });
 
     assert.deepEqual({ ...stats.daily }, {
         "2025-01-01": 1,
@@ -94,10 +121,32 @@ test("talk namespaces are excluded from contribution data and namespace choices"
             { id: 0, name: "Main" },
             { id: 1, name: "Talk" },
             { id: 2, name: "User" },
-            { id: 3, name: "User talk" }
+            { id: 3, name: "User talk" },
+            { id: -1, name: "Special" },
+            { id: -2, name: "Media" }
         ]).map(namespace => namespace.id),
         [0, 2]
     );
+});
+
+test("multiple namespace filters are applied together and system namespaces are excluded", () => {
+    const stats = processContributions([
+        { timestamp: "2025-01-01T00:00:00Z", ns: 0 },
+        { timestamp: "2025-01-02T00:00:00Z", ns: 1 },
+        { timestamp: "2025-01-03T00:00:00Z", ns: 2 },
+        { timestamp: "2025-01-04T00:00:00Z", ns: 4 },
+        { timestamp: "2025-01-05T00:00:00Z", ns: -1 },
+        { timestamp: "2025-01-06T00:00:00Z", ns: -2 }
+    ], {
+        startDate: "2025-01-01",
+        endDate: "2025-01-06",
+        namespaceIds: [0, 2]
+    });
+
+    assert.deepEqual({ ...stats.daily }, {
+        "2025-01-01": 1,
+        "2025-01-03": 1
+    });
 });
 
 test("zero contributions produce zero-valued statistics", () => {
@@ -169,6 +218,41 @@ test("usercontribs continuation tokens fetch subsequent pages", async () => {
     assert.equal(contributionRequests[1].searchParams.get("uccontinue"), "token-2");
 });
 
+test("multiple namespace filters fetch and merge each selected namespace", async () => {
+    requests.length = 0;
+    apiHandler = url => {
+        if (url.searchParams.get("list") === "users") {
+            return { query: { users: [{ name: "Example" }] } };
+        }
+        const ns = Number(url.searchParams.get("ucnamespace"));
+        return {
+            query: {
+                namespaces: [
+                    { id: 0, name: "Main" },
+                    { id: 2, name: "User" }
+                ],
+                usercontribs: [{
+                    revid: ns + 1,
+                    title: `Namespace ${ns}`,
+                    timestamp: ns === 0 ? "2025-01-02T00:00:00Z" : "2025-01-03T00:00:00Z",
+                    ns
+                }]
+            }
+        };
+    };
+    const result = await fetchContributions(wiki(), "Example", {
+        period: "all",
+        namespaceIds: [2, 0],
+        maxHistory: 10,
+        now: new Date("2025-01-04T00:00:00Z")
+    });
+    const contributionRequests = requests.filter(url => url.searchParams.get("list") === "usercontribs");
+
+    assert.deepEqual(contributionRequests.map(url => url.searchParams.get("ucnamespace")).sort(), ["0", "2"]);
+    assert.deepEqual(result.contributions.map(item => item.ns), [2, 0]);
+    assert.equal(result.truncated, false);
+});
+
 test("missing users are distinguished from valid users with no contributions", async () => {
     apiHandler = url => {
         if (url.searchParams.get("list") === "users") {
@@ -212,7 +296,7 @@ test("contribution retrieval stops at the configured maximum history", async () 
     assert.equal(result.truncated, true);
 });
 
-test("talk-page edits do not consume the contribution history cap", async () => {
+test("talk and system namespace edits do not consume the contribution history cap", async () => {
     apiHandler = url => {
         if (url.searchParams.get("list") === "users") {
             return { query: { users: [{ name: "MixedUser" }] } };
@@ -221,11 +305,15 @@ test("talk-page edits do not consume the contribution history cap", async () => 
             query: {
                 namespaces: [
                     { id: 0, name: "Main" },
-                    { id: 1, name: "Talk" }
+                    { id: 1, name: "Talk" },
+                    { id: -2, name: "Media" },
+                    { id: -1, name: "Special" }
                 ],
                 usercontribs: [
                     { revid: 1, title: "Talk:Topic", timestamp: "2025-01-02T00:00:00Z", ns: 1 },
-                    { revid: 2, title: "Main Page", timestamp: "2025-01-01T00:00:00Z", ns: 0 }
+                    { revid: 2, title: "Media:File.png", timestamp: "2025-01-02T00:01:00Z", ns: -2 },
+                    { revid: 3, title: "Special:Preferences", timestamp: "2025-01-02T00:02:00Z", ns: -1 },
+                    { revid: 4, title: "Main Page", timestamp: "2025-01-01T00:00:00Z", ns: 0 }
                 ]
             }
         };
@@ -268,8 +356,14 @@ test("heatmap cache separates guilds, wikis, users and namespace filters", async
     await getHeatmapData(wiki("https://other.example/w/api.php"), "User", options);
     await getHeatmapData(baseWiki, "OtherUser", options);
     await getHeatmapData(baseWiki, "User", { ...options, namespaceId: 1 });
+    const beforeMultipleNamespaces = requests.length;
+    await getHeatmapData(baseWiki, "User", { ...options, namespaceIds: [0, 2] });
+    const afterMultipleNamespaces = requests.length;
+    assert.equal(afterMultipleNamespaces - beforeMultipleNamespaces, 3);
+    await getHeatmapData(baseWiki, "User", { ...options, namespaceIds: [2, 0] });
+    assert.equal(requests.length, afterMultipleNamespaces);
     await getHeatmapData(baseWiki, "User", { ...options, guildId: "guild-b" });
-    assert.equal(requests.length, firstRequestCount * 5);
+    assert.equal(requests.length, firstRequestCount + 2 + 2 + 2 + 3 + 2);
 });
 
 test("heatmap is disabled by default and the optional accent button is hidden", () => {
@@ -345,11 +439,107 @@ test("Canvas heatmap renders a detailed high-resolution PNG", async () => {
     const canvas = createCanvas(image.width, image.height);
     const context = canvas.getContext("2d");
     context.drawImage(image, 0, 0);
-    const cellColor = context.getImageData(126, 350, 1, 1).data;
+    const cellColor = context.getImageData(46, 350, 1, 1).data;
     assert.deepEqual(
         [...cellColor.slice(0, 3)],
         makePalette("dark", "#a23f8d").levels[1].match(/[0-9a-f]{2}/gi).map(value => parseInt(value, 16))
     );
+});
+
+test("heatmap captions name the user and bold only their numeric statistics", () => {
+    assert.equal(
+        buildHeatmapCaption("Fischipedia", "Example", "30 days", "User, Project"),
+        "@Example in Fischipedia · 30 days · User, Project"
+    );
+    const segments = makeStatsSegments({
+        total: 1234,
+        activeDays: 42,
+        averagePerActiveDay: 29.4
+    });
+    const context = createCanvas(1, 1).getContext("2d");
+    const lines = wrapRichText(context, segments, 1000);
+    assert.deepEqual(lines[0].filter(segment => segment.bold).map(segment => segment.text), ["1,234", "42", "29.4"]);
+    assert.notEqual(makePalette("dark", "#ff0000").background, makePalette("dark", "#0000ff").background);
+});
+
+test("heatmap namespace selector supports multi-select across pages", () => {
+    const namespaces = Array.from({ length: 48 }, (_, index) => ({
+        id: index * 2,
+        name: index === 0 ? "Main" : `Namespace ${index * 2}`
+    }));
+    const session = {
+        token: "0123456789ab",
+        namespaceIds: [0, 2],
+        namespacePage: 1,
+        period: "30d",
+        backContainer: null,
+        pageNamespaceIds: []
+    };
+    const stats = {
+        daily: Object.create(null),
+        total: 0,
+        activeDays: 0,
+        averagePerActiveDay: 0,
+        highestDay: 0
+    };
+    const { container, imageOptions } = buildHeatmapContainer(
+        session,
+        {
+            username: "Example",
+            wikiName: "Example Wiki",
+            wikiUrl: "https://wiki.example/wiki/",
+            namespaces,
+            stats,
+            period: { end: new Date("2025-01-01T00:00:00Z") },
+            truncated: false
+        },
+        "guild",
+        { namespaceFiltering: true },
+        "#2da44e"
+    );
+    const json = container.toJSON();
+    const selectMenu = json.components.flatMap(component => component.components || [])
+        .find(component => component.type === 3);
+
+    assert.equal(selectMenu.min_values, 0);
+    assert.equal(selectMenu.max_values, 25);
+    assert.equal(imageOptions.namespaceLabel, "Main, Namespace 2");
+    assert.match(JSON.stringify(json), /\[Example Wiki\]\(https:\/\/wiki\.example\/wiki\/\)/);
+
+    session.namespacePage = 0;
+    session.pageNamespaceIds = namespaces.slice(0, 23).map(namespace => namespace.id);
+    assert.equal(updateNamespaceSelection(session, ["0", "2", "4", "next"]), true);
+    assert.deepEqual(session.namespaceIds, [0, 2, 4]);
+    assert.equal(session.namespacePage, 1);
+    session.pageNamespaceIds = namespaces.slice(23, 46).map(namespace => namespace.id);
+    assert.equal(updateNamespaceSelection(session, ["48"]), true);
+    assert.deepEqual(session.namespaceIds, [0, 2, 4, 48]);
+    assert.equal(updateNamespaceSelection(session, []), true);
+    assert.deepEqual(session.namespaceIds, [0, 2, 4]);
+    session.pageNamespaceIds = namespaces.slice(0, 23).map(namespace => namespace.id);
+    assert.equal(updateNamespaceSelection(session, []), true);
+    assert.deepEqual(session.namespaceIds, []);
+});
+
+test("profile picture accent uses the server avatar and falls back to the bot avatar", async () => {
+    const serverAvatarUrl = "https://cdn.discordapp.com/avatars/123/server-heatmap.png";
+    const defaultAvatarUrl = "https://cdn.discordapp.com/avatars/456/default-heatmap.png";
+    requests.length = 0;
+    const serverAccent = await getProfilePictureAccent({
+        members: { me: { displayAvatarURL: () => serverAvatarUrl } },
+        client: { user: { displayAvatarURL: () => defaultAvatarUrl } }
+    });
+    assert.ok(serverAccent);
+    assert.ok(requests.some(url => url.href === serverAvatarUrl));
+
+    requests.length = 0;
+    const defaultAccent = await getProfilePictureAccent({
+        members: {},
+        client: { user: { displayAvatarURL: () => defaultAvatarUrl } }
+    });
+    assert.ok(defaultAccent);
+    assert.ok(requests.some(url => url.href === defaultAvatarUrl));
+    assert.notEqual(makePalette("dark", serverAccent).background, makePalette("dark", defaultAccent).background);
 });
 
 test("full-time heatmaps stay bounded in width by stacking calendar years", async () => {

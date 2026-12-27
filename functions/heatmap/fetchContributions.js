@@ -1,6 +1,11 @@
 const { fetch, assertJsonResponse } = require("../utils/index.js");
 const { getBotUserAgent } = require("../../bot/name.js");
-const { getPeriodRange, isTalkNamespaceId } = require("./processContributions.js");
+const {
+    getPeriodRange,
+    isTalkNamespaceId,
+    isExcludedNamespaceId,
+    normalizeNamespaceIds
+} = require("./processContributions.js");
 
 async function requestApi(wikiConfig, params, label) {
     if (!wikiConfig?.apiEndpoint) throw new Error("This wiki does not have a MediaWiki API endpoint.");
@@ -48,12 +53,13 @@ function getNamespaceMap(rawNamespaces) {
             name: String(namespace.name || namespace["*"] || namespace.canonical || (Number(namespace.id) === 0 ? "Main" : `Namespace ${namespace.id}`))
         }))
         .sort((left, right) => left.id - right.id)
-        .filter(namespace => !isTalkNamespaceId(namespace.id));
+        .filter(namespace => !isTalkNamespaceId(namespace.id) && !isExcludedNamespaceId(namespace.id));
 }
 
 async function fetchContributions(wikiConfig, username, {
     period = "30d",
     namespaceId = null,
+    namespaceIds,
     maxHistory = 5000,
     now = new Date()
 } = {}) {
@@ -76,49 +82,64 @@ async function fetchContributions(wikiConfig, username, {
         siprop: "namespaces"
     });
     if (range.start) params.set("ucend", range.start.toISOString());
-    if (namespaceId !== null) params.set("ucnamespace", String(namespaceId));
-
-    const contributions = [];
-    const seenContinuations = new Set();
+    const selectedNamespaceIds = normalizeNamespaceIds(namespaceIds, namespaceId);
     let namespaces = [];
     let truncated = false;
-    for (;;) {
-        const json = await requestApi(wikiConfig, params, "heatmapContributions");
-        const batch = json.query?.usercontribs;
-        if (!Array.isArray(batch)) throw new Error("The wiki returned an invalid contribution response.");
-        if (namespaces.length === 0) namespaces = getNamespaceMap(json.query?.namespaces);
-        for (const item of batch) {
-            if (!item || typeof item.timestamp !== "string" || !Number.isInteger(Number(item.ns))) {
-                throw new Error("The wiki returned malformed contribution data.");
+    const contributions = [];
+    const queryNamespaceIds = selectedNamespaceIds || [null];
+    for (const selectedNamespaceId of queryNamespaceIds) {
+        const queryParams = new URLSearchParams(params);
+        if (selectedNamespaceId !== null) queryParams.set("ucnamespace", String(selectedNamespaceId));
+        const namespaceContributions = [];
+        const seenContinuations = new Set();
+        let namespaceTruncated = false;
+        for (;;) {
+            const json = await requestApi(wikiConfig, queryParams, "heatmapContributions");
+            const batch = json.query?.usercontribs;
+            if (!Array.isArray(batch)) throw new Error("The wiki returned an invalid contribution response.");
+            if (namespaces.length === 0) namespaces = getNamespaceMap(json.query?.namespaces);
+            for (const item of batch) {
+                if (!item || typeof item.timestamp !== "string" || !Number.isInteger(Number(item.ns))) {
+                    throw new Error("The wiki returned malformed contribution data.");
+                }
+                if (isTalkNamespaceId(item.ns) || isExcludedNamespaceId(item.ns)) continue;
+                if (namespaceContributions.length >= maxHistory) {
+                    namespaceTruncated = true;
+                    break;
+                }
+                namespaceContributions.push({
+                    revid: item.revid,
+                    title: item.title,
+                    timestamp: item.timestamp,
+                    ns: Number(item.ns)
+                });
             }
-            if (isTalkNamespaceId(item.ns)) continue;
-            if (contributions.length >= maxHistory) {
-                truncated = true;
+            if (namespaceTruncated || !json.continue || namespaceContributions.length >= maxHistory) {
+                if (json.continue && namespaceContributions.length >= maxHistory) namespaceTruncated = true;
                 break;
             }
-            contributions.push({
-                revid: item.revid,
-                title: item.title,
-                timestamp: item.timestamp,
-                ns: Number(item.ns)
-            });
-        }
-        if (truncated || !json.continue || contributions.length >= maxHistory) {
-            if (json.continue && contributions.length >= maxHistory) truncated = true;
-            break;
-        }
 
-        const continuationKey = JSON.stringify(json.continue);
-        if (seenContinuations.has(continuationKey)) {
-            throw new Error("The wiki repeated a continuation token; the contribution history could not be completed.");
+            const continuationKey = JSON.stringify(json.continue);
+            if (seenContinuations.has(continuationKey)) {
+                throw new Error("The wiki repeated a continuation token; the contribution history could not be completed.");
+            }
+            seenContinuations.add(continuationKey);
+            for (const [key, value] of Object.entries(json.continue)) queryParams.set(key, String(value));
         }
-        seenContinuations.add(continuationKey);
-        for (const [key, value] of Object.entries(json.continue)) params.set(key, String(value));
+        truncated ||= namespaceTruncated;
+        contributions.push(...namespaceContributions);
     }
+
+    const uniqueContributions = [...new Map(contributions.map(item => [
+        item.revid ?? `${item.ns}:${item.timestamp}:${item.title}`,
+        item
+    ])).values()]
+        .sort((left, right) => right.timestamp.localeCompare(left.timestamp));
+    if (uniqueContributions.length > maxHistory) truncated = true;
 
     return {
         username: canonicalUsername,
-        contributions,
+        contributions: uniqueContributions.slice(0, maxHistory),
         namespaces,
         truncated,
         maxHistory,
