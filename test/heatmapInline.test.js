@@ -122,7 +122,7 @@ test("slash /heatmap renders independently of EditCountNeue", async () => {
             features: { heatmaps: true },
             heatmap: {
                 defaultPeriod: "30d",
-                crossWikiSupport: true,
+                crossWikiSupport: false,
                 namespaceFiltering: false,
                 maxHistory: 5000,
                 followProfilePictureAccent: false
@@ -138,7 +138,7 @@ test("slash /heatmap renders independently of EditCountNeue", async () => {
             guildId,
             commandName: "heatmap",
             options: {
-                getString: name => name === "wiki" ? wikiKey : name === "username" ? "Splatched" : null,
+                getString: name => name === "wiki" ? `${wikiKey} ` : name === "username" ? "Splatched" : null,
                 getBoolean: () => false
             },
             isChatInputCommand: () => false,

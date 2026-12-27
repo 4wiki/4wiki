@@ -479,8 +479,9 @@ function getTalkWikis(guildId) {
 }
 
 function isWikiEnabled(guildId, wikiKey) {
-    if (!wikiKey) return true;
-    return getEnabledWikiKeys(guildId).includes(wikiKey);
+    const normalizedKey = String(wikiKey || "").trim();
+    if (!normalizedKey) return true;
+    return getEnabledWikiKeys(guildId).some(key => String(key).trim() === normalizedKey);
 }
 
 function getDefaultWikiKey(guildId) {

@@ -50,7 +50,7 @@ function getStringOption(interaction, name) {
 
 function getInteractionWikiKey(interaction, allowRandom = false) {
     const requested = getStringOption(interaction, 'wiki');
-    if (requested) return requested;
+    if (requested && String(requested).trim()) return String(requested).trim();
     const serverDefault = getDefaultWikiKey(interaction.guildId);
     if (serverDefault) return serverDefault;
     return SINGLE_WIKI_KEY || (allowRandom ? nextRandomWikiKey(interaction.guildId) : null);
