@@ -84,22 +84,27 @@ function formatNumber(number) {
     return Number(number || 0).toLocaleString("en-US");
 }
 
-function wrapText(value, maxLength = 46) {
+function wrapText(context, value, maxWidth) {
     const words = String(value).split(/\s+/).filter(Boolean);
     const lines = [];
     let line = "";
     for (const word of words) {
-        if (word.length > maxLength) {
+        if (context.measureText(word).width > maxWidth) {
             if (line) lines.push(line);
             line = "";
-            for (let offset = 0; offset < word.length; offset += maxLength) {
-                const part = word.slice(offset, offset + maxLength);
-                if (offset + maxLength < word.length) lines.push(part);
-                else line = part;
+            let part = "";
+            for (const character of Array.from(word)) {
+                if (part && context.measureText(part + character).width > maxWidth) {
+                    lines.push(part);
+                    part = character;
+                } else {
+                    part += character;
+                }
             }
+            line = part;
             continue;
         }
-        if (line && `${line} ${word}`.length > maxLength) {
+        if (line && context.measureText(`${line} ${word}`).width > maxWidth) {
             lines.push(line);
             line = word;
         } else {
@@ -131,34 +136,71 @@ async function renderHeatmapPng({
 
     const dayCount = Math.floor((end.getTime() - start.getTime()) / 86400000) + 1;
     const leadingDays = start.getUTCDay();
-    const weekCount = Math.ceil((dayCount + leadingDays) / 7);
-    const cell = Math.max(3, Math.min(14, Math.floor(280 / Math.max(1, weekCount)) - 2));
+    const years = [];
+    const firstYear = start.getUTCFullYear();
+    const lastYear = end.getUTCFullYear();
+    const yearlyRows = dayCount > 370;
+    if (yearlyRows) {
+        for (let year = firstYear; year <= lastYear; year++) years.push(year);
+    }
+    const weekCount = yearlyRows ? 53 : Math.ceil((dayCount + leadingDays) / 7);
+    const cell = yearlyRows ? 7 : Math.max(3, Math.min(14, Math.floor(512 / Math.max(1, weekCount)) - 2));
     const gap = Math.max(1, Math.floor(cell / 3));
     const step = cell + gap;
-    const gridX = 40;
+    const padding = 16;
+    const gridX = padding + 40;
+    const yearLabelHeight = 18;
+    const yearStride = yearLabelHeight + 7 * step + 8;
+    const gridWidth = Math.max(step, weekCount * step - gap);
+    const chartWidth = Math.max(320, gridX + gridWidth - padding + 20);
+    const measureContext = createCanvas(1, 1).getContext("2d");
+    measureContext.font = "12px Arial, sans-serif";
     const detailLines = [
-        ...wrapText(`${wikiName} · @${username} · ${periodLabel} · UTC`),
-        ...wrapText(
+        ...wrapText(measureContext, `${wikiName} · @${username} · ${periodLabel} · UTC`, chartWidth),
+        ...wrapText(measureContext,
             `${formatNumber(stats.total)} edits · ${formatNumber(stats.activeDays)} active days · ` +
-            `${stats.averagePerActiveDay.toFixed(1)} average per active day · peak ${formatNumber(stats.highestDay)}`
+            `${stats.averagePerActiveDay.toFixed(1)} average per active day · peak ${formatNumber(stats.highestDay)}`,
+            chartWidth
         )
     ];
-    const gridY = 48 + detailLines.length * 16 + 18;
-    const gridWidth = Math.max(step, weekCount * step - gap);
-    const gridRight = gridX + gridWidth;
+    const gridY = padding + 48 + detailLines.length * 16 + 18;
     const cells = [];
     const monthLabels = [];
+    const yearLabels = [];
+    const weekdayLabels = [];
+    let activeYear = null;
     let previousMonthLabelX = -Infinity;
 
     for (let offset = 0; offset < dayCount; offset++) {
         const date = addUtcDays(start, offset);
         const key = utcDateKey(date);
-        const week = Math.floor((leadingDays + offset) / 7);
+        const year = date.getUTCFullYear();
+        const yearIndex = yearlyRows ? year - firstYear : 0;
+        if (yearlyRows && year !== activeYear) {
+            activeYear = year;
+            previousMonthLabelX = -Infinity;
+            yearLabels.push({
+                text: String(year),
+                x: padding,
+                y: gridY + yearIndex * yearStride + 12
+            });
+        }
+        const yearStart = Date.UTC(year, 0, 1);
+        const yearDayOffset = Math.floor((date.getTime() - yearStart) / 86400000);
+        const week = yearlyRows
+            ? Math.floor((new Date(yearStart).getUTCDay() + yearDayOffset) / 7)
+            : Math.floor((leadingDays + offset) / 7);
         const weekday = date.getUTCDay();
         const x = gridX + week * step;
-        const y = gridY + weekday * step;
+        const rowTop = gridY + (yearlyRows ? yearIndex * yearStride : 0);
+        const cellTop = rowTop + (yearlyRows ? yearLabelHeight : 0);
+        const y = cellTop + weekday * step;
         if ((date.getUTCDate() === 1 || offset === 0) && x >= previousMonthLabelX + 27) {
-            monthLabels.push({ text: MONTHS[date.getUTCMonth()], x, y: gridY - 9 });
+            monthLabels.push({
+                text: MONTHS[date.getUTCMonth()],
+                x,
+                y: yearlyRows ? rowTop + 12 : gridY - 9
+            });
             previousMonthLabelX = x;
         }
         const count = Number(stats.daily[key] || 0);
@@ -166,13 +208,25 @@ async function renderHeatmapPng({
         cells.push({ x, y, fill });
     }
 
-    const weekdayLabels = [
-        { label: "Mon", day: 1 },
-        { label: "Wed", day: 3 },
-        { label: "Fri", day: 5 }
-    ].map(({ label, day }) => ({ text: label, x: 0, y: gridY + day * step + cell - 1 }));
+    const weekdayRows = yearlyRows ? years : [null];
+    for (let rowIndex = 0; rowIndex < weekdayRows.length; rowIndex++) {
+        const rowTop = gridY + (yearlyRows ? rowIndex * yearStride : 0);
+        const cellTop = rowTop + (yearlyRows ? yearLabelHeight : 0);
+        for (const { label, day } of [
+            { label: "Mon", day: 1 },
+            { label: "Wed", day: 3 },
+            { label: "Fri", day: 5 }
+        ]) {
+            weekdayLabels.push({
+                text: label,
+                x: padding,
+                y: cellTop + day * step + cell - 1
+            });
+        }
+    }
 
-    const legendY = gridY + 7 * step + 22;
+    const calendarBottom = yearlyRows ? gridY + years.length * yearStride : gridY + 7 * step;
+    const legendY = calendarBottom + 22;
     const legendLabels = ["0", "1-2", "3-5", "6-10", "11+"];
     const legend = legendLabels.map((label, index) => ({
         label,
@@ -181,11 +235,16 @@ async function renderHeatmapPng({
     }));
 
     const capLines = truncated
-        ? wrapText(`History capped at ${formatNumber(maxHistory)} revisions; earlier activity may be omitted.`)
+        ? wrapText(
+            measureContext,
+            `History capped at ${formatNumber(maxHistory)} revisions; earlier activity may be omitted.`,
+            chartWidth
+        )
         : [];
     const capLineStart = legendY + cell + 18;
-    const height = Math.max(capLineStart + capLines.length * 14 + 8, legendY + cell + 18);
-    const width = Math.max(320, gridRight + 20);
+    const contentHeight = Math.max(capLineStart + capLines.length * 14 + 8, legendY + cell + 18);
+    const height = contentHeight + padding;
+    const width = chartWidth + padding * 2;
     const scale = 2;
     const canvas = createCanvas(width * scale, height * scale);
     const context = canvas.getContext("2d");
@@ -195,11 +254,18 @@ async function renderHeatmapPng({
 
     context.fillStyle = palette.text;
     context.font = "bold 18px Arial, sans-serif";
-    context.fillText("Contribution activity", 0, 23);
+    context.fillText("Contribution activity", padding, padding + 23);
 
     context.font = "12px Arial, sans-serif";
-    detailLines.forEach((line, index) => context.fillText(line, 0, 46 + index * 16));
+    detailLines.forEach((line, index) => context.fillText(line, padding, padding + 46 + index * 16));
 
+    context.fillStyle = palette.muted;
+    context.font = "11px Arial, sans-serif";
+    for (const label of yearLabels) {
+        context.fillStyle = palette.text;
+        context.font = "bold 11px Arial, sans-serif";
+        context.fillText(label.text, label.x, label.y);
+    }
     context.fillStyle = palette.muted;
     context.font = "11px Arial, sans-serif";
     for (const label of monthLabels) context.fillText(label.text, label.x, label.y);
@@ -213,7 +279,7 @@ async function renderHeatmapPng({
     }
 
     context.fillStyle = palette.muted;
-    context.fillText("Edits", 0, legendY + cell - 1);
+    context.fillText("Edits", padding, legendY + cell - 1);
     legend.forEach(({ label, x, fill }) => {
         context.fillStyle = fill;
         context.beginPath();
@@ -225,7 +291,7 @@ async function renderHeatmapPng({
 
     capLines.forEach((line, index) => {
         context.fillStyle = palette.muted;
-        context.fillText(line, 0, capLineStart + index * 14);
+        context.fillText(line, padding, capLineStart + index * 14);
     });
 
     const png = canvas.toBuffer("image/png");

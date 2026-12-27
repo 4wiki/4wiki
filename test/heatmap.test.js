@@ -288,9 +288,36 @@ test("Canvas heatmap renders a detailed high-resolution PNG", async () => {
     const canvas = createCanvas(image.width, image.height);
     const context = canvas.getContext("2d");
     context.drawImage(image, 0, 0);
-    const cellColor = context.getImageData(94, 350, 1, 1).data;
+    const cellColor = context.getImageData(126, 350, 1, 1).data;
     assert.deepEqual(
         [...cellColor.slice(0, 3)],
         makePalette("dark", "#a23f8d").levels[1].match(/[0-9a-f]{2}/gi).map(value => parseInt(value, 16))
     );
+});
+
+test("full-time heatmaps stay bounded in width by stacking calendar years", async () => {
+    const { png, width, height } = await renderHeatmapPng({
+        wikiName: "Example Wiki",
+        username: "Example",
+        periodLabel: "All time",
+        stats: {
+            daily: {
+                "2005-01-01": 1,
+                "2025-12-31": 11
+            },
+            total: 12,
+            activeDays: 2,
+            averagePerActiveDay: 6,
+            highestDay: 11
+        },
+        startDate: "2005-01-01",
+        endDate: "2025-12-31",
+        theme: "dark"
+    });
+
+    assert.ok(width < 700);
+    assert.ok(height > 2000);
+    const image = await loadImage(png);
+    assert.equal(image.width, width * 2);
+    assert.equal(image.height, height * 2);
 });
