@@ -6,7 +6,7 @@ const { getEnabledWikiKeys, getServerWikis, getServerCommandEnabled, isSpeedrunG
 const { uploadCommand } = require("../exclusive/doorswiki/uploadfile.js");
 const { hasContributionScores } = require("../functions/contribs.js");
 const { getEditCountExtensionStatus } = require("../functions/editCountNeue.js");
-const { getHeatmapConfig } = require("../functions/heatmap/config.js");
+const { getHeatmapConfig } = require("../functions/utils/heatmap/config.js");
 const { SB64_CATEGORIES, SB64_CHARACTER_CHOICES, SR_FILTER_CHOICES, SR_VERSION_CHOICES, SR_LEVELS, SR_EVENTS_CHOICES, ABJ_CATEGORIES, UTG_CATEGORIES, UTG_FIRST_TO_THE_TOKEN_SUBCATEGORIES, UFG_CATEGORIES } = require("../integrations/speedrun/speedrun.js");
 
 const wikiChoices = Object.entries(WIKIS).map(([key, wiki]) => ({

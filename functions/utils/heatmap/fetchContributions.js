@@ -1,5 +1,5 @@
-const { fetch, assertJsonResponse } = require("../utils/index.js");
-const { getBotUserAgent } = require("../../bot/name.js");
+const { fetch, assertJsonResponse } = require("../index.js");
+const { getBotUserAgent } = require("../../../bot/name.js");
 const {
     getPeriodRange,
     isTalkNamespaceId,

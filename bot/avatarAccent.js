@@ -1,5 +1,5 @@
 const sharp = require("sharp");
-const { fetch } = require("../utils/index.js");
+const { fetch } = require("../functions/utils/index.js");
 
 const avatarAccentCache = new Map();
 const AVATAR_CACHE_TTL_MS = 6 * 60 * 60 * 1000;

@@ -283,9 +283,10 @@ async function renderHeatmapPng({
     const calendarBottom = yearlyRows ? gridY + years.length * yearStride : gridY + 7 * step;
     const legendY = calendarBottom + 22;
     const legendLabels = ["0", "1-2", "3-5", "6-10", "11+"];
+    const legendStartX = padding + Math.ceil(measureContext.measureText("Edits").width) + 8;
     const legend = legendLabels.map((label, index) => ({
         label,
-        x: gridX + index * 48,
+        x: legendStartX + index * 48,
         fill: palette.levels[index]
     }));
 

@@ -6,18 +6,21 @@ const {
     ButtonStyle,
     ContainerBuilder,
     escapeMarkdown,
+    LabelBuilder,
     MessageFlags,
     MediaGalleryBuilder,
     MediaGalleryItemBuilder,
     StringSelectMenuBuilder,
     TextDisplayBuilder
 } = require("discord.js");
-const { getHeatmapConfig, PERIODS } = require("./config.js");
-const { getHeatmapData } = require("./service.js");
-const { getGridRange, PERIODS: PERIOD_DETAILS } = require("./processContributions.js");
-const { renderHeatmapPng } = require("./renderHeatmap.js");
-const { getProfilePictureAccent } = require("./avatarAccent.js");
-const { getDefaultWikiKey, getServerWiki, isWikiEnabled } = require("../serverConfig.js");
+const { registerPanelModal } = require("../bot/panel/registry.js");
+const { checkboxGroup, textInput } = require("../bot/panel/fields.js");
+const { getHeatmapConfig, PERIODS } = require("./utils/heatmap/config.js");
+const { getHeatmapData } = require("./utils/heatmap/service.js");
+const { getGridRange, PERIODS: PERIOD_DETAILS } = require("./utils/heatmap/processContributions.js");
+const { renderHeatmapPng } = require("./utils/heatmap/renderHeatmap.js");
+const { getProfilePictureAccent } = require("../bot/avatarAccent.js");
+const { getDefaultWikiKey, getServerWiki, isWikiEnabled } = require("./serverConfig.js");
 
 const SESSION_TTL_MS = 20 * 60 * 1000;
 const MAX_SESSIONS = 500;
@@ -350,7 +353,44 @@ function getPeriodSummary(period) {
     return PERIOD_DETAILS[period]?.label || period;
 }
 
+registerPanelModal("heatmap", (guild, { modal }) => {
+    const config = getHeatmapConfig(guild.id);
+    const periodSelect = new StringSelectMenuBuilder()
+        .setCustomId("heatmapPeriod")
+        .setPlaceholder("Choose a default period")
+        .setRequired(true)
+        .addOptions(PERIODS.map(value => ({
+            label: PERIOD_LABELS[value],
+            value,
+            default: value === config.defaultPeriod
+        })));
+    modal.setTitle("Contribution heatmaps")
+        .addComponents(new TextDisplayBuilder().setContent(
+            "User lookup is always on: anyone allowed to use /editcount can view the selected wiki username's heatmap."
+        ))
+        .addLabelComponents(
+            new LabelBuilder().setLabel("Heatmap options").setDescription("Settings apply only to this server.").setCheckboxGroupComponent(
+                checkboxGroup({
+                    id: "heatmapFlags",
+                    options: [
+                        { label: "Enable heatmaps", value: "enabled", default: config.enabled },
+                        { label: "Cross-wiki support", value: "crossWiki", default: config.crossWikiSupport },
+                        { label: "Allow namespace filtering", value: "namespaceFiltering", default: config.namespaceFiltering },
+                        { label: "Follow bot profile picture accent", value: "avatarAccent", default: config.followProfilePictureAccent }
+                    ]
+                })
+            ),
+            new LabelBuilder().setLabel("Default period").setStringSelectMenuComponent(periodSelect),
+            new LabelBuilder().setLabel("Maximum history (100-20,000 revisions)").setTextInputComponent(
+                textInput({ id: "heatmapMaxHistory", value: String(config.maxHistory), required: true })
+            )
+        );
+    return modal;
+});
+
 module.exports = {
+    PERIOD_LABELS,
+    getHeatmapConfig,
     createEditCountHeatmapButton,
     attachEditCountBackView,
     setHeatmapMessageId,

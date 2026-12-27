@@ -4,7 +4,7 @@ const { toEntryList, entryUniverseId, entryObject, getTrackerDisplayDistribution
 const { ChannelType, PermissionFlagsBits } = require("discord.js");
 const { COMMANDS, FEATURES } = require("../../config.js");
 const { getServerFeature, getDefaultWikiKey, getServerWiki, getServerWikis, getEventTrackerConfig, getCustomWikis, getServerConfig, getSavedConfig, isCommandAvailableInServer, isFeatureAvailableInServer, isAdminUser, getTrackerRoutes } = require("../../functions/serverConfig.js");
-const { getHeatmapConfig } = require("../../functions/heatmap/config.js");
+const { getHeatmapConfig } = require("../../functions/utils/heatmap/config.js");
 
 const { getWikiUserGroups } = require("../../functions/user.js");
 

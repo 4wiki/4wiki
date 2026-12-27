@@ -2,8 +2,8 @@ const { findCanonicalTitle, getPageData, getSectionContent, getSectionChoices, l
 const { getRandomPage, getRandomRootPage, getRandomCategoryMember } = require("../functions/random.js");
 const { getUserProfile, buildUserEmbed } = require("../functions/user.js");
 const { getEditCountExtensionStatus, getUserEditCounts, buildEditCountContainer } = require("../functions/editCountNeue.js");
-const { getHeatmapConfig } = require("../functions/heatmap/config.js");
 const {
+    getHeatmapConfig,
     createEditCountHeatmapButton,
     attachEditCountBackView,
     setHeatmapMessageId,
@@ -11,7 +11,7 @@ const {
     handleHeatmapInteraction,
     canUseHeatmapOnWiki,
     makeErrorMessage: heatmapErrorMessage
-} = require("../functions/heatmap/discord.js");
+} = require("../functions/heatmap.js");
 const { getWikiStats, buildWikiStatsContainer } = require("../functions/wikiStats.js");
 const { handleFileRequest } = require("../functions/file.js");
 const { handleContribScoresRequest } = require("../functions/contribs.js");

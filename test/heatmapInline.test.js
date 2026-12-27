@@ -3,7 +3,7 @@ const test = require("node:test");
 const config = require("../config.js");
 const utils = require("../functions/utils/index.js");
 const { getSavedState, setSavedState } = require("../functions/config/store.js");
-const { getHeatmapConfig } = require("../functions/heatmap/config.js");
+const { getHeatmapConfig } = require("../functions/utils/heatmap/config.js");
 const editCountFunctions = require("../functions/editCountNeue.js");
 
 const originalFetch = utils.fetch;

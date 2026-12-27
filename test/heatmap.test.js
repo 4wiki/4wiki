@@ -29,10 +29,10 @@ utils.fetch = async rawUrl => {
     };
 };
 
-const { getPeriodRange, processContributions } = require("../functions/heatmap/processContributions.js");
-const { fetchContributions, getNamespaceMap } = require("../functions/heatmap/fetchContributions.js");
-const { getHeatmapData, clearHeatmapCache } = require("../functions/heatmap/service.js");
-const { DEFAULT_HEATMAP_CONFIG, getHeatmapConfig } = require("../functions/heatmap/config.js");
+const { getPeriodRange, processContributions } = require("../functions/utils/heatmap/processContributions.js");
+const { fetchContributions, getNamespaceMap } = require("../functions/utils/heatmap/fetchContributions.js");
+const { getHeatmapData, clearHeatmapCache } = require("../functions/utils/heatmap/service.js");
+const { DEFAULT_HEATMAP_CONFIG, getHeatmapConfig } = require("../functions/utils/heatmap/config.js");
 const {
     getIntensity,
     makePalette,
@@ -40,14 +40,14 @@ const {
     wrapRichText,
     buildHeatmapCaption,
     makeStatsSegments
-} = require("../functions/heatmap/renderHeatmap.js");
+} = require("../functions/utils/heatmap/renderHeatmap.js");
 const {
     createEditCountHeatmapButton,
     makeErrorMessage,
     buildHeatmapContainer,
     updateNamespaceSelection
-} = require("../functions/heatmap/discord.js");
-const { getProfilePictureAccent } = require("../functions/heatmap/avatarAccent.js");
+} = require("../functions/heatmap.js");
+const { getProfilePictureAccent } = require("../bot/avatarAccent.js");
 const { buildEditCountContainer } = require("../functions/editCountNeue.js");
 const { exportConfig, importConfig } = require("../functions/configTransfer.js");
 
@@ -443,6 +443,14 @@ test("Canvas heatmap renders a detailed high-resolution PNG", async () => {
     assert.deepEqual(
         [...cellColor.slice(0, 3)],
         makePalette("dark", "#a23f8d").levels[1].match(/[0-9a-f]{2}/gi).map(value => parseInt(value, 16))
+    );
+    const legendContext = createCanvas(1, 1).getContext("2d");
+    legendContext.font = '11px "Google Sans Flex", Arial, sans-serif';
+    const legendStartX = 16 + Math.ceil(legendContext.measureText("Edits").width) + 8;
+    const legendColor = context.getImageData((legendStartX + 7) * 2, (262 + 7) * 2, 1, 1).data;
+    assert.deepEqual(
+        [...legendColor.slice(0, 3)],
+        makePalette("dark", "#a23f8d").levels[0].match(/[0-9a-f]{2}/gi).map(value => parseInt(value, 16))
     );
 });
 

@@ -15,7 +15,7 @@ const { getBotUserAgent } = require("../name.js");
 
 const { fetch: safeFetch } = require("../../functions/utils/index.js");
 const { ensureTwitterWatchStarted } = require("../../integrations/twitter/twitterWatch.js");
-const { getHeatmapConfig, PERIODS } = require("../../functions/heatmap/config.js");
+const { getHeatmapConfig, PERIODS } = require("../../functions/utils/heatmap/config.js");
 
 const { MAX_CHECKBOX_OPTIONS, MAX_CHANNEL_SELECT_VALUES } = require("./fields.js");
 

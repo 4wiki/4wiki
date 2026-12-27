@@ -1,4 +1,4 @@
-const { getServerConfig } = require("../serverConfig.js");
+const { getServerConfig } = require("../../serverConfig.js");
 
 const PERIODS = ["30d", "90d", "6m", "1y", "all"];
 const DEFAULT_HEATMAP_CONFIG = Object.freeze({
