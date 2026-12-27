@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { createCanvas, loadImage } = require("@napi-rs/canvas");
+const { createCanvas, GlobalFonts, loadImage } = require("@napi-rs/canvas");
 const utils = require("../functions/utils/index.js");
 
 const originalFetch = utils.fetch;
@@ -18,7 +18,7 @@ utils.fetch = async rawUrl => {
 };
 
 const { getPeriodRange, processContributions } = require("../functions/heatmap/processContributions.js");
-const { fetchContributions } = require("../functions/heatmap/fetchContributions.js");
+const { fetchContributions, getNamespaceMap } = require("../functions/heatmap/fetchContributions.js");
 const { getHeatmapData, clearHeatmapCache } = require("../functions/heatmap/service.js");
 const { DEFAULT_HEATMAP_CONFIG, getHeatmapConfig } = require("../functions/heatmap/config.js");
 const { getIntensity, makePalette, renderHeatmapPng } = require("../functions/heatmap/renderHeatmap.js");
@@ -70,6 +70,34 @@ test("contribution totals group timestamps by UTC day and namespace", () => {
     assert.equal(stats.activeDays, 2);
     assert.equal(stats.averagePerActiveDay, 1);
     assert.equal(stats.highestDay, 1);
+});
+
+test("talk namespaces are excluded from contribution data and namespace choices", () => {
+    const stats = processContributions([
+        { timestamp: "2025-01-01T00:00:00Z", ns: 0 },
+        { timestamp: "2025-01-02T00:00:00Z", ns: 1 },
+        { timestamp: "2025-01-03T00:00:00Z", ns: 2 },
+        { timestamp: "2025-01-04T00:00:00Z", ns: 3 },
+        { timestamp: "2025-01-05T00:00:00Z", ns: 100 }
+    ], { startDate: "2025-01-01", endDate: "2025-01-05" });
+
+    assert.deepEqual({ ...stats.daily }, {
+        "2025-01-01": 1,
+        "2025-01-03": 1,
+        "2025-01-05": 1
+    });
+    assert.equal(processContributions([
+        { timestamp: "2025-01-02T00:00:00Z", ns: 1 }
+    ], { startDate: "2025-01-01", endDate: "2025-01-05", namespaceId: 1 }).total, 0);
+    assert.deepEqual(
+        getNamespaceMap([
+            { id: 0, name: "Main" },
+            { id: 1, name: "Talk" },
+            { id: 2, name: "User" },
+            { id: 3, name: "User talk" }
+        ]).map(namespace => namespace.id),
+        [0, 2]
+    );
 });
 
 test("zero contributions produce zero-valued statistics", () => {
@@ -184,6 +212,34 @@ test("contribution retrieval stops at the configured maximum history", async () 
     assert.equal(result.truncated, true);
 });
 
+test("talk-page edits do not consume the contribution history cap", async () => {
+    apiHandler = url => {
+        if (url.searchParams.get("list") === "users") {
+            return { query: { users: [{ name: "MixedUser" }] } };
+        }
+        return {
+            query: {
+                namespaces: [
+                    { id: 0, name: "Main" },
+                    { id: 1, name: "Talk" }
+                ],
+                usercontribs: [
+                    { revid: 1, title: "Talk:Topic", timestamp: "2025-01-02T00:00:00Z", ns: 1 },
+                    { revid: 2, title: "Main Page", timestamp: "2025-01-01T00:00:00Z", ns: 0 }
+                ]
+            }
+        };
+    };
+
+    const result = await fetchContributions(wiki(), "MixedUser", {
+        period: "all",
+        maxHistory: 1,
+        now: new Date("2025-01-02T12:00:00Z")
+    });
+    assert.deepEqual(result.contributions.map(contribution => contribution.ns), [0]);
+    assert.equal(result.truncated, false);
+});
+
 test("heatmap cache separates guilds, wikis, users and namespace filters", async () => {
     clearHeatmapCache();
     requests.length = 0;
@@ -263,6 +319,7 @@ test("heatmap intensity and EditCount button remain predictable", () => {
 });
 
 test("Canvas heatmap renders a detailed high-resolution PNG", async () => {
+    assert.equal(GlobalFonts.has("Google Sans Flex"), true);
     const { png, width, height } = await renderHeatmapPng({
         wikiName: "Example Wiki",
         username: "Example",

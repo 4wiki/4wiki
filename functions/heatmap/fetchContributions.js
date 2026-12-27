@@ -1,6 +1,6 @@
 const { fetch, assertJsonResponse } = require("../utils/index.js");
 const { getBotUserAgent } = require("../../bot/name.js");
-const { getPeriodRange } = require("./processContributions.js");
+const { getPeriodRange, isTalkNamespaceId } = require("./processContributions.js");
 
 async function requestApi(wikiConfig, params, label) {
     if (!wikiConfig?.apiEndpoint) throw new Error("This wiki does not have a MediaWiki API endpoint.");
@@ -47,7 +47,8 @@ function getNamespaceMap(rawNamespaces) {
             id: Number(namespace.id),
             name: String(namespace.name || namespace["*"] || namespace.canonical || (Number(namespace.id) === 0 ? "Main" : `Namespace ${namespace.id}`))
         }))
-        .sort((left, right) => left.id - right.id);
+        .sort((left, right) => left.id - right.id)
+        .filter(namespace => !isTalkNamespaceId(namespace.id));
 }
 
 async function fetchContributions(wikiConfig, username, {
@@ -90,6 +91,7 @@ async function fetchContributions(wikiConfig, username, {
             if (!item || typeof item.timestamp !== "string" || !Number.isInteger(Number(item.ns))) {
                 throw new Error("The wiki returned malformed contribution data.");
             }
+            if (isTalkNamespaceId(item.ns)) continue;
             if (contributions.length >= maxHistory) {
                 truncated = true;
                 break;

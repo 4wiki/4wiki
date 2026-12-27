@@ -103,6 +103,10 @@ test("slash /editcount shows the heatmap when EditCountNeue status is unavailabl
         assert.equal(sent.length, 1);
         assert.ok(requests.some(url => url.searchParams.get("list") === "usercontribs"));
         assert.match(JSON.stringify(sent[0].components), /attachment:\/\/contribution-heatmap\.png/);
+        const componentText = JSON.stringify(sent[0].components);
+        assert.match(componentText, /Contribution heatmap: Splatched/);
+        assert.doesNotMatch(componentText, /Contribution heatmap: `Splatched`/);
+        assert.doesNotMatch(componentText, / UTC|highest day/);
         assert.equal(sent[0].files[0].name, "contribution-heatmap.png");
     } finally {
         setSavedState(previousState);

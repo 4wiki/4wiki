@@ -51,6 +51,11 @@ function getPeriodRange(period, now = new Date()) {
     };
 }
 
+function isTalkNamespaceId(namespaceId) {
+    const id = Number(namespaceId);
+    return Number.isInteger(id) && id > 0 && id % 2 !== 0;
+}
+
 function processContributions(contributions, {
     startDate = null,
     endDate = utcDateKey(new Date()),
@@ -58,6 +63,7 @@ function processContributions(contributions, {
 } = {}) {
     const daily = Object.create(null);
     for (const contribution of contributions || []) {
+        if (isTalkNamespaceId(contribution.ns)) continue;
         if (namespaceId !== null && Number(contribution.ns) !== Number(namespaceId)) continue;
         const date = utcDateKey(contribution.timestamp);
         if (!date || (startDate && date < startDate) || (endDate && date > endDate)) continue;
@@ -90,4 +96,4 @@ function getGridRange(stats, period, now = new Date()) {
     return { startDate, endDate: range.endDate };
 }
 
-module.exports = { PERIODS, utcDateKey, addUtcDays, getPeriodRange, processContributions, getGridRange };
+module.exports = { PERIODS, utcDateKey, addUtcDays, getPeriodRange, isTalkNamespaceId, processContributions, getGridRange };

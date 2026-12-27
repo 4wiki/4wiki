@@ -5,6 +5,7 @@ const {
     ButtonBuilder,
     ButtonStyle,
     ContainerBuilder,
+    escapeMarkdown,
     MessageFlags,
     MediaGalleryBuilder,
     MediaGalleryItemBuilder,
@@ -79,10 +80,10 @@ function buildHeatmapContainer(session, data, guildId, config, accentColor) {
         ? `\n-# History capped at ${data.maxHistory.toLocaleString("en-US")} revisions.`
         : "";
     container.addTextDisplayComponents(new TextDisplayBuilder().setContent(
-        `## Contribution heatmap: ${formatInlineCode(data.username)}\n` +
-        `-# ${formatInlineCode(data.wikiName || "Wiki")} · ${PERIOD_LABELS[session.period]} · ${namespaceName} · UTC\n` +
+        `## Contribution heatmap: ${escapeMarkdown(data.username)}\n` +
+        `-# ${formatInlineCode(data.wikiName || "Wiki")} · ${PERIOD_LABELS[session.period]} · ${namespaceName}\n` +
         `**${data.stats.total.toLocaleString("en-US")} edits** · ${data.stats.activeDays.toLocaleString("en-US")} active days · ` +
-        `${data.stats.averagePerActiveDay.toFixed(1)} average per active day · ${data.stats.highestDay.toLocaleString("en-US")} highest day${cappedNote}`
+        `${data.stats.averagePerActiveDay.toFixed(1)} average per active day${cappedNote}`
     ));
     container.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(
         new MediaGalleryItemBuilder()
@@ -138,7 +139,7 @@ function buildHeatmapContainer(session, data, guildId, config, accentColor) {
         imageOptions: {
             wikiName: data.wikiName || "Wiki",
             username: data.username,
-            periodLabel: `${PERIOD_LABELS[session.period]} · ${namespaceName}`,
+            periodLabel: PERIOD_LABELS[session.period],
             stats: data.stats,
             ...gridRange,
             theme: "dark",

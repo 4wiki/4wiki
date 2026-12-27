@@ -1,7 +1,20 @@
-const { createCanvas } = require("@napi-rs/canvas");
+const { createCanvas, GlobalFonts } = require("@napi-rs/canvas");
 const { addUtcDays, utcDateKey } = require("./processContributions.js");
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const GOOGLE_SANS_FONTS = [
+    { path: "@fontsource/google-sans-flex/files/google-sans-flex-latin-400-normal.woff2", weight: 400 },
+    { path: "@fontsource/google-sans-flex/files/google-sans-flex-latin-700-normal.woff2", weight: 700 }
+];
+
+for (const font of GOOGLE_SANS_FONTS) {
+    const registered = GlobalFonts.registerFromPath(
+        require.resolve(font.path),
+        "Google Sans Flex",
+        { weight: font.weight, style: "normal" }
+    );
+    if (!registered) throw new Error(`Could not register Google Sans Flex font weight ${font.weight}.`);
+}
 
 function parseHex(color) {
     const match = String(color || "").match(/^#?([0-9a-f]{6})$/i);
@@ -154,22 +167,23 @@ async function renderHeatmapPng({
     const gridWidth = Math.max(step, weekCount * step - gap);
     const chartWidth = Math.max(320, gridX + gridWidth - padding + 20);
     const measureContext = createCanvas(1, 1).getContext("2d");
-    measureContext.font = "12px Arial, sans-serif";
+    measureContext.font = '12px "Google Sans Flex", Arial, sans-serif';
     const detailLines = [
-        ...wrapText(measureContext, `${wikiName} · @${username} · ${periodLabel} · UTC`, chartWidth),
+        ...wrapText(measureContext, `${wikiName} · @${username} · ${periodLabel}`, chartWidth),
         ...wrapText(measureContext,
             `${formatNumber(stats.total)} edits · ${formatNumber(stats.activeDays)} active days · ` +
-            `${stats.averagePerActiveDay.toFixed(1)} average per active day · peak ${formatNumber(stats.highestDay)}`,
+            `${stats.averagePerActiveDay.toFixed(1)} average per active day`,
             chartWidth
         )
     ];
+    measureContext.font = '11px "Google Sans Flex", Arial, sans-serif';
     const gridY = padding + 48 + detailLines.length * 16 + 18;
     const cells = [];
     const monthLabels = [];
     const yearLabels = [];
     const weekdayLabels = [];
     let activeYear = null;
-    let previousMonthLabelX = -Infinity;
+    let previousMonthLabelRight = -Infinity;
 
     for (let offset = 0; offset < dayCount; offset++) {
         const date = addUtcDays(start, offset);
@@ -178,7 +192,7 @@ async function renderHeatmapPng({
         const yearIndex = yearlyRows ? year - firstYear : 0;
         if (yearlyRows && year !== activeYear) {
             activeYear = year;
-            previousMonthLabelX = -Infinity;
+            previousMonthLabelRight = -Infinity;
             yearLabels.push({
                 text: String(year),
                 x: padding,
@@ -195,13 +209,15 @@ async function renderHeatmapPng({
         const rowTop = gridY + (yearlyRows ? yearIndex * yearStride : 0);
         const cellTop = rowTop + (yearlyRows ? yearLabelHeight : 0);
         const y = cellTop + weekday * step;
-        if ((date.getUTCDate() === 1 || offset === 0) && x >= previousMonthLabelX + 27) {
+        const monthLabel = MONTHS[date.getUTCMonth()];
+        const monthLabelWidth = measureContext.measureText(monthLabel).width;
+        if ((date.getUTCDate() === 1 || offset === 0) && x >= previousMonthLabelRight + 4) {
             monthLabels.push({
-                text: MONTHS[date.getUTCMonth()],
+                text: monthLabel,
                 x,
                 y: yearlyRows ? rowTop + 12 : gridY - 9
             });
-            previousMonthLabelX = x;
+            previousMonthLabelRight = x + monthLabelWidth;
         }
         const count = Number(stats.daily[key] || 0);
         const fill = palette.levels[getIntensity(count)];
@@ -253,21 +269,21 @@ async function renderHeatmapPng({
     context.fillRect(0, 0, width, height);
 
     context.fillStyle = palette.text;
-    context.font = "bold 18px Arial, sans-serif";
+    context.font = '700 18px "Google Sans Flex", Arial, sans-serif';
     context.fillText("Contribution activity", padding, padding + 23);
 
-    context.font = "12px Arial, sans-serif";
+    context.font = '12px "Google Sans Flex", Arial, sans-serif';
     detailLines.forEach((line, index) => context.fillText(line, padding, padding + 46 + index * 16));
 
     context.fillStyle = palette.muted;
-    context.font = "11px Arial, sans-serif";
+    context.font = '11px "Google Sans Flex", Arial, sans-serif';
     for (const label of yearLabels) {
         context.fillStyle = palette.text;
-        context.font = "bold 11px Arial, sans-serif";
+        context.font = '700 11px "Google Sans Flex", Arial, sans-serif';
         context.fillText(label.text, label.x, label.y);
     }
     context.fillStyle = palette.muted;
-    context.font = "11px Arial, sans-serif";
+    context.font = '11px "Google Sans Flex", Arial, sans-serif';
     for (const label of monthLabels) context.fillText(label.text, label.x, label.y);
     for (const label of weekdayLabels) context.fillText(label.text, label.x, label.y);
 
