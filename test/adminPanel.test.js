@@ -89,7 +89,8 @@ test("heatmap settings are separate from feature enablement and include a color 
         .find(option => option.default).value, "30d");
     assert.equal(components.some(label => label.label === "Default theme"), false);
     assert.equal(components.find(label => label.label === "Background color").component.type, 28);
-    assert.equal(components.find(label => label.label === "Background color").component.required, true);
+    assert.equal(components.find(label => label.label === "Background color").component.required, false);
+    assert.equal(components.find(label => label.label === "Background color").component.default, undefined);
 
     const featureOptions = labels("features")
         .filter(label => label.component.type === 22)

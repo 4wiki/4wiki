@@ -652,10 +652,13 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
     }
 
     const heatmapConfig = getHeatmapConfig(messageOrInteraction.guildId);
+    const heatmapMatch = heatmapConfig.enabled
+        ? String(rawPageName).trim().match(/^heatmap:(.*)$/i)
+        : null;
     const editCountMatch = (getServerFeature(messageOrInteraction.guildId, "editCountNeue") || heatmapConfig.enabled)
         ? String(rawPageName).trim().match(/^special:editcount(?:\/(.*))?$/i)
         : null;
-    if (!editCountMatch) {
+    if (!editCountMatch && !heatmapMatch) {
         const explicitPrefix = String(rawPageName).match(/^([A-Za-z][A-Za-z0-9_-]*):(.+)$/s);
         const explicitWiki = explicitPrefix && Object.values(WIKIS).find(wiki =>
             wiki.prefix?.toLowerCase() === explicitPrefix[1].toLowerCase()
@@ -742,6 +745,41 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
     }
 
     try {
+        if (heatmapMatch) {
+            const username = String(heatmapMatch[1] || "").trim().replace(/_/g, " ");
+            if (!username) {
+                return await smartReply({
+                    content: "To view a user's heatmap, use `[[heatmap:USERNAME]]` or `/heatmap` with a username.",
+                    flags: MessageFlags.Ephemeral,
+                    allowedMentions: { parse: [] }
+                });
+            }
+            const wikiKey = getHeatmapWikiKey(messageOrInteraction.guildId, wikiConfig);
+            if (!canUseHeatmapOnWiki(messageOrInteraction.guildId, wikiKey, heatmapConfig)) {
+                return await smartReply({
+                    content: "Heatmaps are disabled for this server or wiki.",
+                    flags: MessageFlags.Ephemeral,
+                    allowedMentions: { parse: [] }
+                });
+            }
+            const payload = await showHeatmapDirect(messageOrInteraction, {
+                wikiConfig,
+                wikiKey,
+                username,
+                config: heatmapConfig
+            });
+            const response = await smartReply({
+                content: "",
+                components: payload.components,
+                files: payload.files,
+                flags: payload.flags,
+                allowedMentions: { parse: [] }
+            });
+            const responseId = response?.id || response?.resource?.message?.id;
+            if (responseId) setHeatmapMessageId(payload.token, responseId);
+            return response;
+        }
+
         if (editCountMatch) {
             const username = String(editCountMatch[1] || "").trim().replace(/_/g, " ");
             if (!username) {

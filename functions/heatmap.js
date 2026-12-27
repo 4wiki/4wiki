@@ -19,7 +19,7 @@ const { checkboxGroup, textInput } = require("../bot/panel/fields.js");
 const { getHeatmapConfig, PERIODS } = require("./utils/heatmap/config.js");
 const { getHeatmapData } = require("./utils/heatmap/service.js");
 const { getGridRange, PERIODS: PERIOD_DETAILS } = require("./utils/heatmap/processContributions.js");
-const { makePalette, renderHeatmapPng } = require("./utils/heatmap/renderHeatmap.js");
+const { renderHeatmapPng } = require("./utils/heatmap/renderHeatmap.js");
 const { getProfilePictureAccent } = require("../bot/avatarAccent.js");
 const { getDefaultWikiKey, getServerWiki, isWikiEnabled } = require("./serverConfig.js");
 
@@ -359,8 +359,6 @@ function getPeriodSummary(period) {
 
 registerPanelModal("heatmap", (guild, { modal }) => {
     const config = getHeatmapConfig(guild.id);
-    const defaultBackground = config.backgroundColor ||
-        makePalette("dark", DEFAULT_ACCENT).background;
     const periodSelect = new StringSelectMenuBuilder()
         .setCustomId("heatmapPeriod")
         .setPlaceholder("Choose a default period")
@@ -397,22 +395,15 @@ registerPanelModal("heatmap", (guild, { modal }) => {
                             default: config.followProfilePictureAccent,
                             description: "Tint the cells and automatic background from the server avatar."
                         },
-                        {
-                            label: "Use custom background color",
-                            value: "customBackground",
-                            default: Boolean(config.backgroundColor),
-                            description: "Use the selected color instead of the automatic accent tint."
-                        }
                     ]
                 })
             ),
             new LabelBuilder().setLabel("Default period").setStringSelectMenuComponent(periodSelect),
             new LabelBuilder().setLabel("Background color")
-                .setDescription("Applied when Use custom background color is enabled.")
+                .setDescription("Optional. Leave empty to use the automatic accent-tinted background.")
                 .setColorPickerComponent(new ColorPickerBuilder()
                     .setCustomId("heatmapBackground")
-                    .setRequired(true)
-                    .setDefaultColor(parseInt(defaultBackground.slice(1), 16))),
+                    .setRequired(false)),
             new LabelBuilder().setLabel("Maximum history (100-20,000 revisions)").setTextInputComponent(
                 textInput({ id: "heatmapMaxHistory", value: String(config.maxHistory), required: true })
             )

@@ -169,6 +169,51 @@ test("slash /heatmap renders independently of EditCountNeue", async () => {
     }
 });
 
+test("inline [[heatmap:USERNAME]] renders a contribution heatmap", async () => {
+    const guildId = "888888888888888885";
+    const wikiKey = Object.keys(config.WIKIS)[0];
+    const previousState = structuredClone(getSavedState());
+    setSavedState({
+        ...previousState,
+        [guildId]: {
+            defaultWiki: wikiKey,
+            features: { heatmaps: true },
+            heatmap: {
+                defaultPeriod: "30d",
+                crossWikiSupport: true,
+                namespaceFiltering: false,
+                maxHistory: 5000,
+                followProfilePictureAccent: false
+            }
+        }
+    });
+
+    try {
+        requests.length = 0;
+        extensionStatus = false;
+        const sent = [];
+        await handleUserRequest(
+            getServerWiki(guildId, wikiKey),
+            "heatmap:Splatched",
+            {
+                guildId,
+                reply: async payload => {
+                    sent.push(payload);
+                    return { id: "inline-heatmap-prefix" };
+                }
+            }
+        );
+
+        assert.equal(sent.length, 1);
+        assert.ok(requests.some(url => url.searchParams.get("list") === "usercontribs"));
+        assert.match(JSON.stringify(sent[0].components), /attachment:\/\/contribution-heatmap\.png/);
+        assert.equal(sent[0].files[0].name, "contribution-heatmap.png");
+    } finally {
+        extensionStatus = null;
+        setSavedState(previousState);
+    }
+});
+
 test("inline Special:EditCount displays the enabled heatmap graph", async () => {
     const guildId = "888888888888888881";
     const wikiKey = Object.keys(config.WIKIS)[0];

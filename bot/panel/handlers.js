@@ -1132,13 +1132,13 @@ async function handleAdminModal(interaction) {
         const defaultPeriod = interaction.fields.getStringSelectValues("heatmapPeriod")?.[0] || current.defaultPeriod;
         const rawMaxHistory = interaction.fields.getTextInputValue("heatmapMaxHistory").trim();
         const maxHistory = Number(rawMaxHistory);
-        const useCustomBackground = selected.includes("customBackground");
-        const selectedColor = interaction.fields.getField("heatmapBackground").value;
+        const selectedColor = interaction.fields.fields.get("heatmapBackground")?.value;
+        const hasSelectedColor = selectedColor !== null && selectedColor !== undefined && selectedColor !== "";
         if (!PERIODS.includes(defaultPeriod)) {
             errorMessage = "Choose a valid default heatmap period.";
         } else if (!Number.isInteger(maxHistory) || maxHistory < 100 || maxHistory > 20000) {
             errorMessage = "Maximum history must be a whole number from 100 to 20,000.";
-        } else if (useCustomBackground &&
+        } else if (hasSelectedColor &&
             (!Number.isInteger(selectedColor) || selectedColor < 0 || selectedColor > 0xFFFFFF)) {
             errorMessage = "Choose a valid background color.";
         } else {
@@ -1148,7 +1148,7 @@ async function handleAdminModal(interaction) {
                 followProfilePictureAccent: selected.includes("avatarAccent"),
                 defaultPeriod,
                 maxHistory,
-                backgroundColor: useCustomBackground
+                backgroundColor: hasSelectedColor
                     ? `#${selectedColor.toString(16).padStart(6, "0")}`
                     : null
             };
