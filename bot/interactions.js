@@ -26,6 +26,7 @@ const { WIKIS, NOT_FOUND_DELETE_MS, COSMETIC } = require("../config.js");
 const { getBotUserAgent } = require("./name.js");
 const { fetch, truncateToParagraphs: truncateContentToParagraphs, assertJsonResponse, markEmojiInvalid } = require("../functions/utils/index.js");
 const { isPrivateAddress, assertPublicDestination } = require("../functions/utils/net.js");
+const { editInlineCard, deleteInlineCard } = require("../functions/inlineCardPublication.js");
 
 const { ButtonBuilder, ButtonStyle, ActionRowBuilder, AttachmentBuilder, MessageFlags } = require("discord.js");
 
@@ -530,7 +531,7 @@ function scheduleNotFoundDeletion(response, target) {
     deleteTimeout.unref?.();
 }
 
-async function handleMultiplePageRequests(pageRequests, messageOrInteraction, botMessageToEdit = null) {
+async function handleMultiplePageRequests(pageRequests, messageOrInteraction, botMessageToEdit = null, publication = null) {
     // confirm each page exists and keep its canonical title so button labels
     // use the page's real capitalisation instead of the text the user typed.
     const resolved = await Promise.all(pageRequests.map(async request => {
@@ -589,7 +590,8 @@ async function handleMultiplePageRequests(pageRequests, messageOrInteraction, bo
         };
 
         if (botMessageToEdit) {
-            buttonsResponse = await botMessageToEdit.edit(payload);
+            const result = await editInlineCard(botMessageToEdit.id, publication, () => botMessageToEdit.edit(payload));
+            if (result.published) buttonsResponse = result.value;
         } else if (isInteractionTarget(messageOrInteraction)) {
             if (messageOrInteraction.replied) buttonsResponse = await messageOrInteraction.followUp(payload);
             else if (messageOrInteraction.deferred) buttonsResponse = await messageOrInteraction.editReply(payload);
@@ -601,7 +603,7 @@ async function handleMultiplePageRequests(pageRequests, messageOrInteraction, bo
         }
     } else if (botMessageToEdit) {
         // nothing valid remains after an edit, so remove the stale button message.
-        await botMessageToEdit.delete().catch(() => {});
+        await deleteInlineCard(botMessageToEdit.id, publication, () => botMessageToEdit.delete()).catch(() => {});
     }
 
     // missing pages are reported in a separate, temporary message. when several
@@ -635,7 +637,7 @@ async function handleMultiplePageRequests(pageRequests, messageOrInteraction, bo
     return buttonsResponse;
 }
 
-async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, botMessageToEdit = null, buttonEmoji = null) {
+async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, botMessageToEdit = null, buttonEmoji = null, publication = null) {
     // only intercept the special page while contribution scores are enabled;
     // otherwise it's handled like any other page.
     const contribScoreEnabled = isContribScoreEnabled(messageOrInteraction.guildId);
@@ -695,7 +697,8 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
     const send = async (payload) => {
         if (botMessageToEdit) {
             try {
-                return await botMessageToEdit.edit(payload);
+                const result = await editInlineCard(botMessageToEdit.id, publication, () => botMessageToEdit.edit(payload));
+                return result.published ? result.value : null;
             } catch (err) {
                 console.warn("Failed to edit message, sending new one instead:", err.message);
             }
@@ -718,16 +721,21 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
         }
     };
 
-    const smartReply = async (payload) => {
+    const smartReply = async (payload, onAccepted = null) => {
         try {
-            return await send(payload);
+            const response = await send(payload);
+            if (response && onAccepted) onAccepted(payload);
+            return response;
         } catch (error) {
             if (!isInvalidEmojiError(error) || !payload?.components) throw error;
             // remember the rejected emoji and retry without any emoji.
             if (wikiConfig.emoji) markEmojiInvalid(wikiConfig.emoji);
             if (buttonEmoji) markEmojiInvalid(buttonEmoji);
             console.warn("Discord rejected an emoji in the components, retrying without emojis.");
-            return send({ ...payload, components: withoutEmojis(payload.components) });
+            const acceptedPayload = { ...payload, components: withoutEmojis(payload.components) };
+            const response = await send(acceptedPayload);
+            if (response && onAccepted) onAccepted(acceptedPayload);
+            return response;
         }
     };
 
@@ -766,7 +774,8 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
                 wikiConfig,
                 wikiKey,
                 username,
-                config: heatmapConfig
+                config: heatmapConfig,
+                publication
             });
             const response = await smartReply({
                 content: "",
@@ -795,7 +804,7 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
                 ? await getEditCountExtensionStatus(wikiConfig, { refresh: true })
                 : false;
             const wikiKey = getHeatmapWikiKey(messageOrInteraction.guildId, wikiConfig);
-            const showHeatmap = wikiKey && canUseHeatmapOnWiki(
+            const showHeatmap = canUseHeatmapOnWiki(
                 messageOrInteraction.guildId,
                 wikiKey,
                 heatmapConfig
@@ -814,19 +823,25 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
                         messageOrInteraction.guildId,
                         wikiKey,
                         result.username || username,
-                        heatmapConfig
+                        heatmapConfig,
+                        null,
+                        wikiConfig,
+                        publication
                     );
                     const editCountContainer = buildEditCountContainer(result, wikiConfig, messageOrInteraction.guildId, {
                         heatmapCustomId: heatmapButton?.customId || null
                     });
-                    if (heatmapButton) attachEditCountBackView(heatmapButton.token, editCountContainer);
+                    let acceptedContainer = editCountContainer;
                     const response = await smartReply({
                         content: "",
                         components: [editCountContainer],
                         flags: MessageFlags.IsComponentsV2,
                         allowedMentions: { parse: [] }
+                    }, acceptedPayload => {
+                        acceptedContainer = acceptedPayload.components?.[0] || editCountContainer;
                     });
                     if (heatmapButton) {
+                        attachEditCountBackView(heatmapButton.token, acceptedContainer);
                         const responseId = response?.id || response?.resource?.message?.id;
                         if (responseId) setHeatmapMessageId(heatmapButton.token, responseId);
                     }
@@ -836,7 +851,8 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
                     wikiConfig,
                     wikiKey,
                     username,
-                    config: heatmapConfig
+                    config: heatmapConfig,
+                    publication
                 });
                 const response = await smartReply({
                     content: "",
@@ -1236,10 +1252,7 @@ async function handleInteraction(interaction) {
             if (!wikiConfig) {
                 return interaction.editReply({ content: 'Unknown wiki selection.' }).catch(() => {});
             }
-            const requestedWikiKey = getInteractionWikiKey(interaction);
-            const wikiKey = getServerWiki(interaction.guildId, requestedWikiKey)
-                ? requestedWikiKey
-                : getHeatmapWikiKey(interaction.guildId, wikiConfig);
+            const wikiKey = getHeatmapWikiKey(interaction.guildId, wikiConfig);
             if (!canUseHeatmapOnWiki(interaction.guildId, wikiKey, heatmapConfig)) {
                 return interaction.editReply({
                     content: 'Heatmaps are disabled for this server or wiki.'
@@ -1284,7 +1297,7 @@ async function handleInteraction(interaction) {
             if (!wikiConfig) {
                 return interaction.editReply({ content: 'Unknown wiki selection.' }).catch(() => {});
             }
-            const wikiKey = getInteractionWikiKey(interaction);
+            const wikiKey = getHeatmapWikiKey(interaction.guildId, wikiConfig);
             const extensionEnabled = await getEditCountExtensionStatus(wikiConfig, { refresh: true });
             if (extensionEnabled !== true) {
                 const message = extensionEnabled === false
@@ -1301,18 +1314,20 @@ async function handleInteraction(interaction) {
                 interaction.guildId,
                 wikiKey,
                 result.username || username,
-                heatmapConfig
+                heatmapConfig,
+                null,
+                wikiConfig
             );
             const container = buildEditCountContainer(result, wikiConfig, interaction.guildId, {
                 heatmapCustomId: heatmapButton?.customId || null
             });
-            if (heatmapButton) attachEditCountBackView(heatmapButton.token, container);
             const response = await interaction.editReply({
                 content: "",
                 components: [container],
                 flags: MessageFlags.IsComponentsV2,
                 allowedMentions: { parse: [] }
             });
+            if (heatmapButton) attachEditCountBackView(heatmapButton.token, container);
             if (heatmapButton) setHeatmapMessageId(heatmapButton.token, response.id);
             trackCardOwner(response, interaction.user.id);
             return response;

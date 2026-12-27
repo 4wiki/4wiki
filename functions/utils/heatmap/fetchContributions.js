@@ -7,17 +7,99 @@ const {
     normalizeNamespaceIds
 } = require("./processContributions.js");
 
-async function requestApi(wikiConfig, params, label) {
+const MAX_CONTRIBUTION_PAGES = 20;
+const MAX_RETRIEVAL_TIME_MS = 15_000;
+const MAX_RETRIEVAL_BYTES = 4 * 1024 * 1024;
+
+class RetrievalBudgetExceeded extends Error {
+    constructor(limit) {
+        super(`The heatmap retrieval reached its ${limit} limit.`);
+        this.code = "HEATMAP_RETRIEVAL_BUDGET";
+        this.limit = limit;
+    }
+}
+
+function createRetrievalBudget({
+    maxPages = MAX_CONTRIBUTION_PAGES,
+    maxDurationMs = MAX_RETRIEVAL_TIME_MS,
+    maxResponseBytes = MAX_RETRIEVAL_BYTES
+} = {}) {
+    return {
+        startedAt: Date.now(),
+        maxPages,
+        maxDurationMs,
+        maxResponseBytes,
+        pages: 0,
+        responseBytes: 0
+    };
+}
+
+function remainingTime(budget) {
+    return budget.maxDurationMs - (Date.now() - budget.startedAt);
+}
+
+function throwIfTimeExceeded(budget) {
+    if (remainingTime(budget) <= 0) throw new RetrievalBudgetExceeded("time");
+}
+
+async function readJsonResponse(response, budget) {
+    const remainingBytes = budget.maxResponseBytes - budget.responseBytes;
+    const contentLength = Number(response.headers.get("content-length"));
+    if (Number.isFinite(contentLength) && contentLength > remainingBytes) {
+        response.body?.cancel?.()?.catch?.(() => {});
+        response.body?.destroy?.();
+        throw new RetrievalBudgetExceeded("response data");
+    }
+
+    if (!response.body || typeof response.body[Symbol.asyncIterator] !== "function") {
+        const json = await response.json();
+        const size = Buffer.byteLength(JSON.stringify(json));
+        if (size > remainingBytes) throw new RetrievalBudgetExceeded("response data");
+        budget.responseBytes += size;
+        throwIfTimeExceeded(budget);
+        return json;
+    }
+
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of response.body) {
+        size += Buffer.byteLength(chunk);
+        if (size > remainingBytes) {
+            response.body.destroy?.();
+            throw new RetrievalBudgetExceeded("response data");
+        }
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+    budget.responseBytes += size;
+    throwIfTimeExceeded(budget);
+    try {
+        return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    } catch (error) {
+        throw new Error(`The wiki returned invalid JSON: ${error.message}`);
+    }
+}
+
+async function requestApi(wikiConfig, params, label, budget) {
     if (!wikiConfig?.apiEndpoint) throw new Error("This wiki does not have a MediaWiki API endpoint.");
-    const url = `${wikiConfig.apiEndpoint}?${params.toString()}`;
-    const response = await fetch(url, {
-        headers: { "User-Agent": getBotUserAgent() },
-        validateDestination: true,
-        logLabel: label
-    });
+    const apiUrl = new URL(wikiConfig.apiEndpoint);
+    for (const [key, value] of params) apiUrl.searchParams.set(key, value);
+    const url = apiUrl.toString();
+    throwIfTimeExceeded(budget);
+    let response;
+    try {
+        response = await fetch(url, {
+            headers: { "User-Agent": getBotUserAgent() },
+            validateDestination: true,
+            logLabel: label,
+            signal: AbortSignal.timeout(Math.max(1, remainingTime(budget)))
+        });
+    } catch (error) {
+        if (remainingTime(budget) <= 0) throw new RetrievalBudgetExceeded("time");
+        throw error;
+    }
     if (!response.ok) throw new Error(`The wiki API returned HTTP ${response.status}.`);
     await assertJsonResponse(response);
-    const json = await response.json();
+    const json = await readJsonResponse(response, budget);
     if (json?.error) {
         const error = new Error(json.error.info || json.error.code || "The wiki API rejected the request.");
         error.code = String(json.error.code || "apierror");
@@ -26,7 +108,7 @@ async function requestApi(wikiConfig, params, label) {
     return json;
 }
 
-async function resolveUsername(wikiConfig, username) {
+async function resolveUsername(wikiConfig, username, budget = createRetrievalBudget()) {
     const params = new URLSearchParams({
         action: "query",
         format: "json",
@@ -34,7 +116,7 @@ async function resolveUsername(wikiConfig, username) {
         list: "users",
         ususers: username
     });
-    const json = await requestApi(wikiConfig, params, "heatmapUsername");
+    const json = await requestApi(wikiConfig, params, "heatmapUsername", budget);
     const user = json.query?.users?.[0];
     if (!user || user.missing || !user.name) {
         const error = new Error("That wiki username was not found.");
@@ -61,13 +143,22 @@ async function fetchContributions(wikiConfig, username, {
     namespaceId = null,
     namespaceIds,
     maxHistory = 5000,
-    now = new Date()
+    now = new Date(),
+    maxPages = MAX_CONTRIBUTION_PAGES,
+    maxDurationMs = MAX_RETRIEVAL_TIME_MS,
+    maxResponseBytes = MAX_RETRIEVAL_BYTES
 } = {}) {
     const normalizedUsername = String(username || "").trim();
     if (!normalizedUsername) throw new Error("A wiki username is required.");
     if (!Number.isInteger(maxHistory) || maxHistory < 1) throw new RangeError("The contribution history limit is invalid.");
+    if (!Number.isInteger(maxPages) || maxPages < 1 ||
+        !Number.isInteger(maxDurationMs) || maxDurationMs < 1 ||
+        !Number.isInteger(maxResponseBytes) || maxResponseBytes < 1) {
+        throw new RangeError("The heatmap retrieval budget is invalid.");
+    }
 
-    const canonicalUsername = await resolveUsername(wikiConfig, normalizedUsername);
+    const budget = createRetrievalBudget({ maxPages, maxDurationMs, maxResponseBytes });
+    const canonicalUsername = await resolveUsername(wikiConfig, normalizedUsername, budget);
     const range = getPeriodRange(period, now);
     const params = new URLSearchParams({
         action: "query",
@@ -85,6 +176,7 @@ async function fetchContributions(wikiConfig, username, {
     const selectedNamespaceIds = normalizeNamespaceIds(namespaceIds, namespaceId);
     let namespaces = [];
     let truncated = false;
+    let truncationReason = null;
     const contributions = [];
     const queryNamespaceIds = selectedNamespaceIds || [null];
     for (const selectedNamespaceId of queryNamespaceIds) {
@@ -93,8 +185,29 @@ async function fetchContributions(wikiConfig, username, {
         const namespaceContributions = [];
         const seenContinuations = new Set();
         let namespaceTruncated = false;
+        let stopAllNamespaces = false;
         for (;;) {
-            const json = await requestApi(wikiConfig, queryParams, "heatmapContributions");
+            if (budget.pages >= budget.maxPages) {
+                namespaceTruncated = true;
+                truncated = true;
+                truncationReason = "page_limit";
+                stopAllNamespaces = true;
+                break;
+            }
+            let json;
+            try {
+                json = await requestApi(wikiConfig, queryParams, "heatmapContributions", budget);
+            } catch (error) {
+                if (error.code !== "HEATMAP_RETRIEVAL_BUDGET") throw error;
+                namespaceTruncated = true;
+                truncated = true;
+                truncationReason = error.limit === "time"
+                    ? "time_limit"
+                    : error.limit === "response data" ? "response_limit" : "page_limit";
+                stopAllNamespaces = true;
+                break;
+            }
+            budget.pages++;
             const batch = json.query?.usercontribs;
             if (!Array.isArray(batch)) throw new Error("The wiki returned an invalid contribution response.");
             if (namespaces.length === 0) namespaces = getNamespaceMap(json.query?.namespaces);
@@ -115,7 +228,10 @@ async function fetchContributions(wikiConfig, username, {
                 });
             }
             if (namespaceTruncated || !json.continue || namespaceContributions.length >= maxHistory) {
-                if (json.continue && namespaceContributions.length >= maxHistory) namespaceTruncated = true;
+                if (json.continue && namespaceContributions.length >= maxHistory) {
+                    namespaceTruncated = true;
+                    truncationReason = "history";
+                }
                 break;
             }
 
@@ -126,8 +242,10 @@ async function fetchContributions(wikiConfig, username, {
             seenContinuations.add(continuationKey);
             for (const [key, value] of Object.entries(json.continue)) queryParams.set(key, String(value));
         }
+        if (namespaceTruncated && !truncationReason) truncationReason = "history";
         truncated ||= namespaceTruncated;
         contributions.push(...namespaceContributions);
+        if (stopAllNamespaces) break;
     }
 
     const uniqueContributions = [...new Map(contributions.map(item => [
@@ -135,16 +253,27 @@ async function fetchContributions(wikiConfig, username, {
         item
     ])).values()]
         .sort((left, right) => right.timestamp.localeCompare(left.timestamp));
-    if (uniqueContributions.length > maxHistory) truncated = true;
+    if (uniqueContributions.length > maxHistory) {
+        truncated = true;
+        truncationReason ||= "history";
+    }
 
     return {
         username: canonicalUsername,
         contributions: uniqueContributions.slice(0, maxHistory),
         namespaces,
         truncated,
+        truncationReason,
         maxHistory,
         period: range
     };
 }
 
-module.exports = { fetchContributions, resolveUsername, getNamespaceMap };
+module.exports = {
+    fetchContributions,
+    resolveUsername,
+    getNamespaceMap,
+    MAX_CONTRIBUTION_PAGES,
+    MAX_RETRIEVAL_TIME_MS,
+    MAX_RETRIEVAL_BYTES
+};

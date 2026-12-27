@@ -1,5 +1,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
+const crypto = require("node:crypto");
+const zlib = require("node:zlib");
 const { createCanvas, GlobalFonts, loadImage } = require("@napi-rs/canvas");
 const utils = require("../functions/utils/index.js");
 
@@ -31,8 +33,9 @@ utils.fetch = async rawUrl => {
 
 const { getPeriodRange, processContributions } = require("../functions/utils/heatmap/processContributions.js");
 const { fetchContributions, getNamespaceMap } = require("../functions/utils/heatmap/fetchContributions.js");
-const { getHeatmapData, clearHeatmapCache } = require("../functions/utils/heatmap/service.js");
+const { getHeatmapData, clearHeatmapCache, makeCacheKey } = require("../functions/utils/heatmap/service.js");
 const { DEFAULT_HEATMAP_CONFIG, getHeatmapConfig } = require("../functions/utils/heatmap/config.js");
+const { getSavedState, setSavedState } = require("../functions/config/store.js");
 const {
     getIntensity,
     makePalette,
@@ -43,6 +46,9 @@ const {
 } = require("../functions/utils/heatmap/renderHeatmap.js");
 const {
     createEditCountHeatmapButton,
+    setHeatmapMessageId,
+    showHeatmapDirect,
+    handleHeatmapInteraction,
     makeErrorMessage,
     buildHeatmapContainer,
     updateNamespaceSelection
@@ -296,6 +302,103 @@ test("contribution retrieval stops at the configured maximum history", async () 
     assert.equal(result.truncated, true);
 });
 
+test("contribution pagination is bounded independently of retained history", async () => {
+    requests.length = 0;
+    apiHandler = url => {
+        if (url.searchParams.get("list") === "users") {
+            return { query: { users: [{ name: "BusyUser" }] } };
+        }
+        return {
+            query: {
+                namespaces: [{ id: 0, name: "Main" }],
+                usercontribs: [{ revid: 1, title: "Page A", timestamp: "2025-01-02T00:00:00Z", ns: 0 }]
+            },
+            continue: { continue: "-||", uccontinue: "next-page" }
+        };
+    };
+
+    const result = await fetchContributions(wiki(), "BusyUser", {
+        period: "all",
+        maxHistory: 100,
+        maxPages: 1,
+        now: new Date("2025-01-02T12:00:00Z")
+    });
+
+    assert.equal(result.contributions.length, 1);
+    assert.equal(result.truncated, true);
+    assert.equal(requests.filter(url => url.searchParams.get("list") === "usercontribs").length, 1);
+});
+
+test("the contribution page budget is shared across namespace queries", async () => {
+    requests.length = 0;
+    apiHandler = url => url.searchParams.get("list") === "users"
+        ? { query: { users: [{ name: "MultiNamespaceUser" }] } }
+        : {
+            query: {
+                namespaces: [{ id: 0, name: "Main" }, { id: 2, name: "User" }],
+                usercontribs: [{ revid: 1, title: "Main page", timestamp: "2025-01-02T00:00:00Z", ns: 0 }]
+            },
+            continue: { continue: "-||", uccontinue: "next-page" }
+        };
+
+    const result = await fetchContributions(wiki(), "MultiNamespaceUser", {
+        namespaceIds: [0, 2],
+        maxPages: 1,
+        now: new Date("2025-01-02T12:00:00Z")
+    });
+
+    const contributionRequests = requests.filter(url => url.searchParams.get("list") === "usercontribs");
+    assert.equal(contributionRequests.length, 1);
+    assert.equal(contributionRequests[0].searchParams.get("ucnamespace"), "0");
+    assert.equal(result.contributions.length, 1);
+    assert.equal(result.truncated, true);
+});
+
+test("retrieval time budget marks partial contribution results truncated", async () => {
+    requests.length = 0;
+    apiHandler = url => url.searchParams.get("list") === "users"
+        ? { query: { users: [{ name: "TimedUser" }] } }
+        : {
+            query: {
+                namespaces: [{ id: 0, name: "Main" }],
+                usercontribs: [{ revid: 1, title: "Main page", timestamp: "2025-01-02T00:00:00Z", ns: 0 }]
+            }
+        };
+    const originalNow = Date.now;
+    let clockCalls = 0;
+    Date.now = () => ++clockCalls <= 4 ? 0 : 2;
+    try {
+        const result = await fetchContributions(wiki(), "TimedUser", {
+            maxDurationMs: 1,
+            now: new Date("2025-01-02T12:00:00Z")
+        });
+        assert.deepEqual(result.contributions, []);
+        assert.equal(result.truncated, true);
+        assert.equal(result.truncationReason, "time_limit");
+    } finally {
+        Date.now = originalNow;
+    }
+});
+
+test("response-data cap stops retrieval and marks completed results truncated", async () => {
+    requests.length = 0;
+    apiHandler = url => url.searchParams.get("list") === "users"
+        ? { query: { users: [{ name: "LargeUser" }] } }
+        : {
+            query: {
+                namespaces: [{ id: 0, name: "N".repeat(600) }],
+                usercontribs: []
+            }
+        };
+
+    const result = await fetchContributions(wiki(), "LargeUser", {
+        maxResponseBytes: 120,
+        now: new Date("2025-01-02T00:00:00Z")
+    });
+    assert.deepEqual(result.contributions, []);
+    assert.equal(result.truncated, true);
+});
+
 test("talk and system namespace edits do not consume the contribution history cap", async () => {
     apiHandler = url => {
         if (url.searchParams.get("list") === "users") {
@@ -351,7 +454,7 @@ test("heatmap cache separates guilds, wikis, users and namespace filters", async
         getHeatmapData(baseWiki, "User", options)
     ]);
     const firstRequestCount = requests.length;
-    assert.equal(requests.length, firstRequestCount);
+    assert.equal(firstRequestCount, 2);
 
     await getHeatmapData(wiki("https://other.example/w/api.php"), "User", options);
     await getHeatmapData(baseWiki, "OtherUser", options);
@@ -363,7 +466,155 @@ test("heatmap cache separates guilds, wikis, users and namespace filters", async
     await getHeatmapData(baseWiki, "User", { ...options, namespaceIds: [2, 0] });
     assert.equal(requests.length, afterMultipleNamespaces);
     await getHeatmapData(baseWiki, "User", { ...options, guildId: "guild-b" });
-    assert.equal(requests.length, firstRequestCount + 2 + 2 + 2 + 3 + 2);
+    assert.equal(requests.length, 2 + 2 + 2 + 2 + 3 + 2);
+});
+
+test("heatmap cache keys preserve endpoint path and username case", async () => {
+    clearHeatmapCache();
+    requests.length = 0;
+    apiHandler = emptyApi;
+    const options = { period: "30d", maxHistory: 100, guildId: "case-sensitive", now: new Date("2025-01-01T12:00:00Z") };
+
+    await getHeatmapData(wiki("https://wiki.example/Wiki/api.php"), "User", options);
+    await getHeatmapData(wiki("https://wiki.example/wiki/api.php"), "User", options);
+    await getHeatmapData(wiki("https://wiki.example/wiki/api.php"), "user", options);
+    await getHeatmapData(wiki("HTTPS://WIKI.EXAMPLE/wiki/api.php"), "user", options);
+
+    assert.equal(requests.length, 6);
+    assert.deepEqual(requests.map(url => url.pathname), [
+        "/Wiki/api.php", "/Wiki/api.php",
+        "/wiki/api.php", "/wiki/api.php",
+        "/wiki/api.php", "/wiki/api.php"
+    ]);
+
+    const cacheKey = endpoint => makeCacheKey(
+        wiki(endpoint), "User", "30d", null, 100, options.now, options.guildId
+    );
+    assert.equal(cacheKey("HTTPS://WIKI.EXAMPLE/wiki/api.php"), cacheKey("https://wiki.example/wiki/api.php"));
+    assert.notEqual(cacheKey("https://wiki.example/wiki/api.php?Mode=Case"), cacheKey("https://wiki.example/wiki/api.php?mode=Case"));
+});
+
+test("all-time rendering span is bounded independently of returned revisions", async () => {
+    clearHeatmapCache();
+    apiHandler = url => url.searchParams.get("list") === "users"
+        ? { query: { users: [{ name: "OldUser" }] } }
+        : {
+            query: {
+                namespaces: [{ id: 0, name: "Main" }],
+                usercontribs: [{ revid: 1, title: "Old page", timestamp: "1800-01-01T00:00:00Z", ns: 0 }]
+            }
+        };
+
+    const result = await getHeatmapData(wiki(), "OldUser", {
+        period: "all",
+        maxHistory: 100,
+        guildId: "render-span",
+        now: new Date("2025-01-02T12:00:00Z")
+    });
+    assert.equal(result.startDate, "1925-01-02");
+    assert.equal(result.stats.total, 0);
+    assert.equal(result.truncated, true);
+    assert.equal(result.truncationReason, "render_span");
+});
+
+test("heatmap control rejects a catalogue entry retargeted after publication", async () => {
+    const guildId = "heatmap-stale-wiki";
+    const wikiKey = "heatmap-wiki";
+    const previousState = structuredClone(getSavedState());
+    const wikiConfig = {
+        name: "Heatmap Wiki",
+        baseUrl: "https://first.example",
+        apiEndpoint: "https://first.example/w/api.php",
+        articlePath: "https://first.example/wiki/"
+    };
+    setSavedState({
+        ...previousState,
+        [guildId]: {
+            defaultWiki: wikiKey,
+            wikis: [wikiKey],
+            customWikis: { [wikiKey]: wikiConfig },
+            features: { heatmaps: true },
+            heatmap: { crossWikiSupport: false }
+        }
+    });
+
+    try {
+        const config = getHeatmapConfig(guildId);
+        const button = createEditCountHeatmapButton(guildId, wikiKey, "User", config, null, wikiConfig);
+        setHeatmapMessageId(button.token, "stale-wiki-message");
+        setSavedState({
+            ...getSavedState(),
+            [guildId]: {
+                ...getSavedState()[guildId],
+                customWikis: {
+                    [wikiKey]: { ...wikiConfig, apiEndpoint: "https://second.example/w/api.php" }
+                }
+            }
+        });
+
+        const replies = [];
+        await handleHeatmapInteraction({
+            customId: button.customId,
+            guildId,
+            message: { id: "stale-wiki-message" },
+            reply: async payload => replies.push(payload)
+        });
+        assert.match(replies[0].content, /configuration changed/);
+    } finally {
+        setSavedState(previousState);
+    }
+});
+
+test("failed namespace publication keeps the original menu state", async () => {
+    const guildId = "heatmap-namespace-transaction";
+    const previousState = structuredClone(getSavedState());
+    setSavedState({
+        ...previousState,
+        [guildId]: {
+            features: { heatmaps: true },
+            heatmap: { crossWikiSupport: true, namespaceFiltering: true, maxHistory: 100 }
+        }
+    });
+    const namespaces = Array.from({ length: 51 }, (_, id) => ({ id, name: `Namespace ${id}` }));
+    apiHandler = url => url.searchParams.get("list") === "users"
+        ? { query: { users: [{ name: "NamespaceUser" }] } }
+        : {
+            query: {
+                namespaces,
+                usercontribs: [{ revid: 1, title: "Main", timestamp: "2025-01-01T00:00:00Z", ns: 0 }]
+            }
+        };
+
+    try {
+        const config = getHeatmapConfig(guildId);
+        const interactionContext = { guildId, guild: { id: guildId } };
+        const payload = await showHeatmapDirect(interactionContext, {
+            wikiConfig: wiki(),
+            wikiKey: null,
+            username: "NamespaceUser",
+            config
+        });
+        setHeatmapMessageId(payload.token, "namespace-menu-message");
+        const request = {
+            customId: `heatmap:namespace:${payload.token}`,
+            guildId,
+            message: { id: "namespace-menu-message" },
+            values: ["2", "next"],
+            deferUpdate: async () => {},
+            editReply: async () => { throw new Error("Discord edit failed"); },
+            followUp: async () => {},
+            reply: async () => { throw new Error("The original menu selection was rejected."); }
+        };
+
+        await handleHeatmapInteraction(request);
+        let accepted = false;
+        request.editReply = async () => { accepted = true; };
+        request.reply = async payload => { throw new Error(payload.content); };
+        await handleHeatmapInteraction(request);
+        assert.equal(accepted, true);
+    } finally {
+        setSavedState(previousState);
+    }
 });
 
 test("heatmaps are enabled by default and /editcount can show its heatmap button", () => {
@@ -401,6 +652,22 @@ test("heatmap settings survive configuration export and import", () => {
         }
     };
     assert.deepEqual(importConfig(exportConfig(configWithRemovedTheme)), config);
+});
+
+test("configuration transfer versions heatmap settings and rejects unknown compact keys", () => {
+    const code = exportConfig({ heatmap: { crossWikiSupport: false } });
+    const [, body] = code.split(".");
+    const exported = JSON.parse(zlib.brotliDecompressSync(Buffer.from(body, "base64url")).toString("utf8"));
+    assert.equal(exported.v, 3);
+    assert.deepEqual(importConfig(code), { heatmap: { crossWikiSupport: false } });
+
+    const legacyBody = zlib.brotliCompressSync(Buffer.from(JSON.stringify({ v: 2, c: { d: "main" } }))).toString("base64url");
+    const legacyCode = `WGC1.${legacyBody}.${crypto.createHash("sha256").update(legacyBody).digest("hex").slice(0, 8)}`;
+    assert.deepEqual(importConfig(legacyCode), { defaultWiki: "main" });
+
+    const unsupportedBody = zlib.brotliCompressSync(Buffer.from(JSON.stringify({ v: 3, c: { unknown: true } }))).toString("base64url");
+    const unsupportedCode = `WGC1.${unsupportedBody}.${crypto.createHash("sha256").update(unsupportedBody).digest("hex").slice(0, 8)}`;
+    assert.throws(() => importConfig(unsupportedCode), /unsupported settings/i);
 });
 
 test("heatmap intensity and EditCount button remain predictable", () => {

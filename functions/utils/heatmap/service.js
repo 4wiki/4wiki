@@ -10,6 +10,7 @@ const {
 const cache = new Map();
 const inFlight = new Map();
 const MAX_CACHE_ENTRIES = 20;
+const MAX_ALL_TIME_RENDER_YEARS = 100;
 
 function cacheTtl(period) {
     if (period === "all") return 6 * 60 * 60 * 1000;
@@ -23,13 +24,25 @@ function pruneCache(now = Date.now()) {
     }
 }
 
+function normalizeApiEndpoint(endpoint) {
+    try {
+        const url = new URL(String(endpoint || ""));
+        const credentials = url.username || url.password
+            ? `${url.username}${url.password ? `:${url.password}` : ""}@`
+            : "";
+        return `${url.protocol.toLowerCase()}//${credentials}${url.host.toLowerCase()}${url.pathname}${url.search}`;
+    } catch {
+        return String(endpoint || "");
+    }
+}
+
 function makeCacheKey(wikiConfig, username, period, namespaceIds, maxHistory, now, guildId = "") {
     const range = getPeriodRange(period, now);
     const selectedNamespaceIds = normalizeNamespaceIds(namespaceIds);
     return [
         String(guildId),
-        String(wikiConfig?.apiEndpoint || "").toLowerCase(),
-        String(username || "").trim().toLowerCase(),
+        normalizeApiEndpoint(wikiConfig?.apiEndpoint),
+        String(username || "").trim(),
         period,
         range.startDate || "all",
         range.endDate,
@@ -69,7 +82,12 @@ async function getHeatmapData(wikiConfig, username, {
             .map(contribution => utcDateKey(contribution.timestamp))
             .filter(Boolean)
             .sort()[0];
-        const startDate = periodRange.startDate || oldestContribution || utcDateKey(addUtcDays(now, -29));
+        const requestedStartDate = periodRange.startDate || oldestContribution || utcDateKey(addUtcDays(now, -29));
+        const earliestRenderDate = new Date(periodRange.end);
+        earliestRenderDate.setUTCFullYear(earliestRenderDate.getUTCFullYear() - MAX_ALL_TIME_RENDER_YEARS);
+        const renderStartLimit = utcDateKey(earliestRenderDate);
+        const renderSpanTruncated = !periodRange.startDate && requestedStartDate < renderStartLimit;
+        const startDate = renderSpanTruncated ? renderStartLimit : requestedStartDate;
         const stats = processContributions(fetched.contributions, {
             startDate,
             endDate: periodRange.endDate,
@@ -77,13 +95,17 @@ async function getHeatmapData(wikiConfig, username, {
         });
         const value = {
             ...fetched,
+            truncated: fetched.truncated || renderSpanTruncated,
+            truncationReason: fetched.truncationReason || (renderSpanTruncated ? "render_span" : null),
             stats,
             startDate,
             endDate: periodRange.endDate,
             period: periodRange
         };
-        cache.set(key, { value, expiresAt: Date.now() + cacheTtl(period) });
-        while (cache.size > MAX_CACHE_ENTRIES) cache.delete(cache.keys().next().value);
+        if (value.truncationReason !== "time_limit") {
+            cache.set(key, { value, expiresAt: Date.now() + cacheTtl(period) });
+            while (cache.size > MAX_CACHE_ENTRIES) cache.delete(cache.keys().next().value);
+        }
         return value;
     })();
 
@@ -100,4 +122,11 @@ function clearHeatmapCache() {
     inFlight.clear();
 }
 
-module.exports = { getHeatmapData, clearHeatmapCache, makeCacheKey, MAX_CACHE_ENTRIES };
+module.exports = {
+    getHeatmapData,
+    clearHeatmapCache,
+    makeCacheKey,
+    MAX_CACHE_ENTRIES,
+    MAX_ALL_TIME_RENDER_YEARS,
+    normalizeApiEndpoint
+};

@@ -22,6 +22,7 @@ const { getGridRange, PERIODS: PERIOD_DETAILS } = require("./utils/heatmap/proce
 const { renderHeatmapPng } = require("./utils/heatmap/renderHeatmap.js");
 const { getProfilePictureAccent } = require("../bot/avatarAccent.js");
 const { getDefaultWikiKey, getServerWiki, isWikiEnabled } = require("./serverConfig.js");
+const { editInlineCard, isInlineCardPublicationCurrent } = require("./inlineCardPublication.js");
 
 const SESSION_TTL_MS = 20 * 60 * 1000;
 const MAX_SESSIONS = 500;
@@ -42,13 +43,15 @@ function pruneSessions(now = Date.now()) {
     while (sessions.size > MAX_SESSIONS) sessions.delete(sessions.keys().next().value);
 }
 
-function createHeatmapSession({ guildId, wikiKey, wikiConfig = null, username, config, backContainer = null }) {
+function createHeatmapSession({ guildId, wikiKey, wikiConfig = null, username, config, backContainer = null, publication = null }) {
     pruneSessions();
     const token = crypto.randomBytes(6).toString("hex");
+    const resolvedWikiConfig = wikiConfig || (wikiKey ? getServerWiki(guildId, wikiKey) : null);
     sessions.set(token, {
         guildId: String(guildId || ""),
         wikiKey: String(wikiKey || ""),
-        wikiConfig,
+        wikiConfig: resolvedWikiConfig,
+        wikiIdentity: String(resolvedWikiConfig?.apiEndpoint || ""),
         username: String(username || ""),
         period: config.defaultPeriod,
         namespaceIds: [],
@@ -57,7 +60,8 @@ function createHeatmapSession({ guildId, wikiKey, wikiConfig = null, username, c
         backContainer,
         messageId: null,
         expiresAt: Date.now() + SESSION_TTL_MS,
-        busy: false
+        busy: false,
+        publication
     });
     return token;
 }
@@ -105,7 +109,9 @@ function buildHeatmapContainer(session, data, guildId, config, accentColor) {
         ? selectedNamespaceNames.join(", ")
         : "All namespaces";
     const cappedNote = data.truncated
-        ? `\n-# History capped at ${data.maxHistory.toLocaleString("en-US")} revisions.`
+        ? data.truncationReason && data.truncationReason !== "history"
+            ? "\n-# History retrieval was truncated by the work budget; earlier activity may be omitted."
+            : `\n-# History capped at ${data.maxHistory.toLocaleString("en-US")} revisions.`
         : "";
     const wikiLabel = escapeMarkdown(data.wikiName || "Wiki");
     const wikiLink = data.wikiUrl ? `[${wikiLabel}](${data.wikiUrl})` : wikiLabel;
@@ -179,6 +185,7 @@ function buildHeatmapContainer(session, data, guildId, config, accentColor) {
             accentColor: accentColor || DEFAULT_ACCENT,
             backgroundColor: config.backgroundColor,
             truncated: data.truncated,
+            truncationReason: data.truncationReason,
             maxHistory: data.maxHistory
         }
     };
@@ -209,6 +216,9 @@ async function buildHeatmapPayload(session, wikiConfig, guild, config) {
 
 function makeErrorMessage(error) {
     if (error?.code === "USER_NOT_FOUND") return "That wiki username was not found.";
+    if (error?.code === "HEATMAP_RETRIEVAL_BUDGET") {
+        return "Heatmap retrieval exceeded its work limit before it could finish. Try a shorter period or fewer namespaces.";
+    }
     if (/^invalid(?:user|username)$/i.test(String(error?.code || ""))) return "That wiki username is invalid.";
     if (["maxlag", "ratelimited"].includes(String(error?.code || "").toLowerCase())) {
         return "The wiki is busy or rate-limiting requests. Please try again in a moment.";
@@ -239,17 +249,33 @@ async function handleHeatmapInteraction(interaction) {
         }).catch(() => {});
         return true;
     }
+    if (!isInlineCardPublicationCurrent(session.publication)) {
+        await interaction.reply({
+            content: "This heatmap control is out of date. Use the controls on the current card.",
+            flags: MessageFlags.Ephemeral
+        }).catch(() => {});
+        return true;
+    }
 
     const config = getHeatmapConfig(interaction.guildId);
-    if (!canUseHeatmapOnWiki(interaction.guildId, session.wikiKey, config) ||
-        !isWikiEnabled(interaction.guildId, session.wikiKey)) {
+    const wikiKey = session.wikiKey || null;
+    if (!canUseHeatmapOnWiki(interaction.guildId, wikiKey, config) ||
+        (wikiKey && !isWikiEnabled(interaction.guildId, wikiKey))) {
         await interaction.reply({
             content: "Heatmaps are disabled for this server or wiki.",
             flags: MessageFlags.Ephemeral
         }).catch(() => {});
         return true;
     }
-    const wikiConfig = getServerWiki(interaction.guildId, session.wikiKey) || session.wikiConfig;
+    const currentWikiConfig = wikiKey ? getServerWiki(interaction.guildId, wikiKey) : session.wikiConfig;
+    if (wikiKey && currentWikiConfig?.apiEndpoint !== session.wikiIdentity) {
+        await interaction.reply({
+            content: "This heatmap control is out of date because the wiki configuration changed. Run `/heatmap` or `/editcount` again.",
+            flags: MessageFlags.Ephemeral
+        }).catch(() => {});
+        return true;
+    }
+    const wikiConfig = currentWikiConfig;
     if (!wikiConfig) {
         await interaction.reply({ content: "That wiki is no longer available in this server.", flags: MessageFlags.Ephemeral }).catch(() => {});
         return true;
@@ -265,12 +291,20 @@ async function handleHeatmapInteraction(interaction) {
         try {
             const acknowledged = await interaction.deferUpdate().then(() => true, () => false);
             if (!acknowledged) return true;
-            await interaction.editReply({
+            const result = await editInlineCard(session.messageId, session.publication, () => interaction.editReply({
                 content: "",
                 components: [session.backContainer],
                 attachments: [],
                 allowedMentions: { parse: [] }
-            }).catch(error => console.warn("Could not return to the edit-count view:", error.message));
+            }));
+            if (!result.published) {
+                await interaction.followUp({
+                    content: "This heatmap control is out of date. Use the controls on the current card.",
+                    flags: MessageFlags.Ephemeral
+                }).catch(() => {});
+            }
+        } catch (error) {
+            console.warn("Could not return to the edit-count view:", error.message);
         } finally {
             session.busy = false;
         }
@@ -280,18 +314,23 @@ async function handleHeatmapInteraction(interaction) {
         await interaction.reply({ content: "This heatmap is already updating.", flags: MessageFlags.Ephemeral }).catch(() => {});
         return true;
     }
+    const stagedSession = {
+        ...session,
+        namespaceIds: [...session.namespaceIds],
+        pageNamespaceIds: [...session.pageNamespaceIds]
+    };
     if (parsed.action === "period") {
         if (!PERIODS.includes(parsed.value)) {
             await interaction.reply({ content: "That heatmap period is not supported.", flags: MessageFlags.Ephemeral }).catch(() => {});
             return true;
         }
-        session.period = parsed.value;
+        stagedSession.period = parsed.value;
     } else if (parsed.action === "namespace") {
         if (!config.namespaceFiltering) {
             await interaction.reply({ content: "Namespace filtering is disabled for this server.", flags: MessageFlags.Ephemeral }).catch(() => {});
             return true;
         }
-        if (!updateNamespaceSelection(session, interaction.values)) {
+        if (!updateNamespaceSelection(stagedSession, interaction.values)) {
             await interaction.reply({ content: "That namespace selection is invalid.", flags: MessageFlags.Ephemeral }).catch(() => {});
             return true;
         }
@@ -304,8 +343,19 @@ async function handleHeatmapInteraction(interaction) {
         return true;
     }
     try {
-        const payload = await buildHeatmapPayload(session, wikiConfig, interaction.guild, config);
-        await interaction.editReply(payload);
+        const payload = await buildHeatmapPayload(stagedSession, wikiConfig, interaction.guild, config);
+        const result = await editInlineCard(session.messageId, session.publication, () => interaction.editReply(payload));
+        if (result.published) {
+            session.period = stagedSession.period;
+            session.namespaceIds = stagedSession.namespaceIds;
+            session.namespacePage = stagedSession.namespacePage;
+            session.pageNamespaceIds = stagedSession.pageNamespaceIds;
+        } else {
+            await interaction.followUp({
+                content: "This heatmap control is out of date. Use the controls on the current card.",
+                flags: MessageFlags.Ephemeral
+            }).catch(() => {});
+        }
     } catch (error) {
         console.warn("Failed to update contribution heatmap:", error.message);
         await interaction.followUp({
@@ -318,17 +368,18 @@ async function handleHeatmapInteraction(interaction) {
     return true;
 }
 
-async function showHeatmapDirect(interaction, { wikiConfig, wikiKey, username, config, backContainer = null }) {
+async function showHeatmapDirect(interaction, { wikiConfig, wikiKey, username, config, backContainer = null, publication = null }) {
     if (!canUseHeatmapOnWiki(interaction.guildId, wikiKey, config)) {
         throw new Error("Heatmaps are not enabled for this wiki in this server.");
     }
     const token = createHeatmapSession({
         guildId: interaction.guildId,
         wikiKey,
-        wikiConfig: wikiKey ? null : wikiConfig,
+        wikiConfig,
         username,
         config,
-        backContainer
+        backContainer,
+        publication
     });
     const session = sessions.get(token);
     session.token = token;
@@ -336,9 +387,9 @@ async function showHeatmapDirect(interaction, { wikiConfig, wikiKey, username, c
     return { ...payload, flags: MessageFlags.IsComponentsV2, token };
 }
 
-function createEditCountHeatmapButton(guildId, wikiKey, username, config, backContainer) {
+function createEditCountHeatmapButton(guildId, wikiKey, username, config, backContainer = null, wikiConfig = null, publication = null) {
     if (!canUseHeatmapOnWiki(guildId, wikiKey, config)) return null;
-    const token = createHeatmapSession({ guildId, wikiKey, username, config, backContainer });
+    const token = createHeatmapSession({ guildId, wikiKey, wikiConfig, username, config, backContainer, publication });
     const session = sessions.get(token);
     session.token = token;
     return { customId: `heatmap:open:${token}`, token };
@@ -359,6 +410,12 @@ function getPeriodSummary(period) {
 
 registerPanelModal("heatmap", (guild, { modal }) => {
     const config = getHeatmapConfig(guild.id);
+    const colorPicker = new ColorPickerBuilder()
+        .setCustomId("heatmapBackground")
+        .setRequired(false);
+    if (config.backgroundColor) {
+        colorPicker.setDefaultColor(Number.parseInt(config.backgroundColor.slice(1), 16));
+    }
     const periodSelect = new StringSelectMenuBuilder()
         .setCustomId("heatmapPeriod")
         .setPlaceholder("Choose a default period")
@@ -401,9 +458,7 @@ registerPanelModal("heatmap", (guild, { modal }) => {
             new LabelBuilder().setLabel("Default period").setStringSelectMenuComponent(periodSelect),
             new LabelBuilder().setLabel("Background color")
                 .setDescription("Optional. Leave empty to use the automatic accent-tinted background.")
-                .setColorPickerComponent(new ColorPickerBuilder()
-                    .setCustomId("heatmapBackground")
-                    .setRequired(false)),
+                .setColorPickerComponent(colorPicker),
             new LabelBuilder().setLabel("Maximum history (100-20,000 revisions)").setTextInputComponent(
                 textInput({ id: "heatmapMaxHistory", value: String(config.maxHistory), required: true })
             )

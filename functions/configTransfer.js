@@ -9,7 +9,7 @@ const { textInput, checkboxGroup, MAX_CHECKBOX_OPTIONS } = require("../bot/panel
 // because the settings are embedded in the code itself, changing the exporting
 // server's configuration later never changes an already exported code.
 const CODE_PREFIX = "WGC1";
-const CODE_VERSION = 2;
+const CODE_VERSION = 3;
 const MAX_CODE_LENGTH = 20000;
 
 // shared by the /panel editor and the import sanitizer so both enforce the
@@ -104,7 +104,8 @@ function expandConfig(compact) {
     const out = {};
     for (const [short, value] of Object.entries(compact || {})) {
         const key = LONG_KEYS[short];
-        if (key) out[key] = value;
+        if (!key) throw new Error("That configuration code contains unsupported settings.");
+        out[key] = value;
     }
     return out;
 }
@@ -160,7 +161,7 @@ function parseCode(code) {
     if (!json || typeof json !== "object" || Array.isArray(json)) {
         throw new Error("That configuration code uses an unsupported format.");
     }
-    if (json.v !== undefined && ![1, 2].includes(json.v)) {
+    if (json.v !== undefined && ![1, 2, 3].includes(json.v)) {
         throw new Error("That configuration code uses an unsupported format.");
     }
 

@@ -1,8 +1,8 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const config = require("../config.js");
-const utils = require("../functions/utils/index.js");
 const { getSavedState, setSavedState } = require("../functions/config/store.js");
+const utils = require("../functions/utils/index.js");
 const { getHeatmapConfig } = require("../functions/utils/heatmap/config.js");
 const editCountFunctions = require("../functions/editCountNeue.js");
 
@@ -262,6 +262,70 @@ test("inline Special:EditCount displays the enabled heatmap graph", async () => 
     }
 });
 
+test("inline EditCount heatmap follows the resolved URL when it has no catalogue key", async () => {
+    const guildId = "888888888888888887";
+    const wikiKey = Object.keys(config.WIKIS)[0];
+    const previousState = structuredClone(getSavedState());
+    setSavedState({
+        ...previousState,
+        [guildId]: {
+            defaultWiki: wikiKey,
+            features: { heatmaps: true, editCountNeue: true },
+            heatmap: {
+                defaultPeriod: "30d",
+                crossWikiSupport: true,
+                namespaceFiltering: false,
+                maxHistory: 5000,
+                followProfilePictureAccent: false
+            }
+        }
+    });
+
+    try {
+        extensionStatus = true;
+        requests.length = 0;
+        const sent = [];
+        const remoteWiki = {
+            name: "Remote Wiki",
+            apiEndpoint: "https://remote.example/w/api.php",
+            articlePath: "https://remote.example/wiki/"
+        };
+        await handleUserRequest(remoteWiki, "Special:EditCount/Splatched", {
+            guildId,
+            reply: async payload => {
+                sent.push(payload);
+                return { id: "inline-remote-editcount" };
+            }
+        });
+
+        const container = sent[0].components[0].toJSON();
+        const heatmapButton = container.components
+            .flatMap(row => row.components || [])
+            .find(component => component.label === "User's heatmap");
+        assert.ok(heatmapButton);
+        const interaction = {
+            customId: heatmapButton.custom_id,
+            guildId,
+            message: { id: "inline-remote-editcount" },
+            isChatInputCommand: () => false,
+            isModalSubmit: () => false,
+            isButton: () => true,
+            isStringSelectMenu: () => false,
+            isCommand: () => false,
+            isAutocomplete: () => false,
+            deferUpdate: async () => {},
+            editReply: async () => ({ id: "inline-remote-editcount" }),
+            reply: async () => {},
+            followUp: async () => {}
+        };
+        await handleInteraction(interaction);
+        assert.ok(requests.some(url => url.origin === "https://remote.example" && url.searchParams.get("list") === "usercontribs"));
+    } finally {
+        extensionStatus = null;
+        setSavedState(previousState);
+    }
+});
+
 test("inline Special:EditCount keeps the heatmap behind the View page row when EditCountNeue is enabled", async () => {
     const guildId = "888888888888888883";
     const wikiKey = Object.keys(config.WIKIS)[0];
@@ -304,6 +368,90 @@ test("inline Special:EditCount keeps the heatmap behind the View page row when E
         assert.match(JSON.stringify(sent[0].components), /heatmap:open:/);
         assert.equal(sent[0].files, undefined);
         assert.equal(requests.some(url => url.searchParams.get("list") === "usercontribs"), false);
+    } finally {
+        extensionStatus = null;
+        setSavedState(previousState);
+    }
+});
+
+test("inline EditCount back view uses the emoji-free container Discord accepted", async () => {
+    const guildId = "888888888888888886";
+    const wikiKey = Object.keys(config.WIKIS)[0];
+    const previousState = structuredClone(getSavedState());
+    setSavedState({
+        ...previousState,
+        [guildId]: {
+            defaultWiki: wikiKey,
+            features: { heatmaps: true, editCountNeue: true },
+            heatmap: {
+                defaultPeriod: "30d",
+                crossWikiSupport: true,
+                namespaceFiltering: false,
+                maxHistory: 5000,
+                followProfilePictureAccent: false
+            }
+        }
+    });
+
+    try {
+        extensionStatus = true;
+        requests.length = 0;
+        const sent = [];
+        const wikiConfig = {
+            ...getServerWiki(guildId, wikiKey),
+            emoji: "<:heatmapRetry:123456789012345678>"
+        };
+        let failedEmojiAttempt = false;
+        await handleUserRequest(wikiConfig, "Special:EditCount/Splatched", {
+            guildId,
+            reply: async payload => {
+                sent.push(payload);
+                if (!failedEmojiAttempt) {
+                    failedEmojiAttempt = true;
+                    throw Object.assign(new Error("invalid component emoji"), {
+                        code: 50035,
+                        rawError: { errors: { components: "COMPONENT_INVALID_EMOJI" } }
+                    });
+                }
+                return { id: "inline-editcount-retry-message" };
+            }
+        });
+
+        assert.equal(sent.length, 2);
+        const acceptedContainer = sent[1].components[0];
+        const openButton = acceptedContainer.components
+            .flatMap(row => row.components || [])
+            .find(component => component.label === "User's heatmap");
+        assert.ok(openButton);
+        let heatmapPayload;
+        const componentInteraction = customId => ({
+            customId,
+            guildId,
+            message: { id: "inline-editcount-retry-message" },
+            isChatInputCommand: () => false,
+            isModalSubmit: () => false,
+            isButton: () => true,
+            isStringSelectMenu: () => false,
+            isCommand: () => false,
+            isAutocomplete: () => false,
+            deferUpdate: async () => {},
+            editReply: async payload => {
+                heatmapPayload = payload;
+                return { id: "inline-editcount-retry-message" };
+            },
+            reply: async () => {},
+            followUp: async () => {}
+        });
+
+        await handleInteraction(componentInteraction(openButton.custom_id));
+        const heatmapContainer = heatmapPayload.components[0].toJSON();
+        const backButton = heatmapContainer.components
+            .flatMap(row => row.components || [])
+            .find(component => component.label === "Back to edit count");
+        assert.ok(backButton);
+
+        await handleInteraction(componentInteraction(backButton.custom_id));
+        assert.deepEqual(heatmapPayload.components[0], acceptedContainer);
     } finally {
         extensionStatus = null;
         setSavedState(previousState);

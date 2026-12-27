@@ -3,6 +3,7 @@ require("dotenv").config();
 const { startStatusRotation } = require("./bot/presence.js");
 const { buildDmCommands, syncGuildCommands } = require("./bot/commands.js");
 const { handleInteraction, handleUserRequest, handleMultiplePageRequests, responseMap, botToAuthorMap, pruneMap, trackCardOwner } = require("./bot/interactions.js");
+const { beginInlineCardPublication, editInlineCard } = require("./functions/inlineCardPublication.js");
 const { findSyntaxMatches } = require("./bot/messageParser.js");
 const { resolveGameInput, fetchRobloxGame, buildGameMessage } = require("./functions/robloxGame.js");
 const { startDeletionWatch } = require("./functions/watchers/deletionWatch.js");
@@ -228,7 +229,7 @@ function getInlineRequests(messageContent, channel) {
 }
 
 // sends the same card as /game for an inline [[game:...]] link.
-async function handleGameRequest(input, message, botMessageToEdit = null) {
+async function handleGameRequest(input, message, botMessageToEdit = null, publication = null) {
     let game;
     try {
         game = await fetchRobloxGame(input);
@@ -243,17 +244,19 @@ async function handleGameRequest(input, message, botMessageToEdit = null) {
         // the original card is a Components V2 message: content must stay null
         // and the text has to be a component, or Discord rejects the edit.
         return botMessageToEdit
-            ? botMessageToEdit.edit({
+            ? editInlineCard(botMessageToEdit.id, publication, () => botMessageToEdit.edit({
                 content: null,
                 components: [new TextDisplayBuilder().setContent(`No Roblox game found for \`${shownInput}\`.`)],
                 flags: MessageFlags.IsComponentsV2,
-            }).catch(() => null)
+            })).then(result => result.published ? result.value : null).catch(() => null)
             : message.reply({ content: `No Roblox game found for \`${shownInput}\`.`, allowedMentions: { parse: [], repliedUser: false } }).catch(() => null);
     }
 
     const payload = buildGameMessage(game, message.guildId);
     const response = botMessageToEdit
-        ? await botMessageToEdit.edit(payload).catch(() => null)
+        ? await editInlineCard(botMessageToEdit.id, publication, () => botMessageToEdit.edit(payload))
+            .then(result => result.published ? result.value : null)
+            .catch(() => null)
         : await message.reply({ ...payload, allowedMentions: { parse: [], repliedUser: false } });
 
     if (response?.id && message.author?.id) {
@@ -268,6 +271,7 @@ client.on("messageCreate", async (message) => {
         if (message.author?.bot) return;
         if (INLINE_TEXT === false || !getServerFeature(message.guildId, 'inlineText')) return;
 
+        const publication = beginInlineCardPublication(message.id);
         const { pageRequests, gameInputs } = getInlineRequests(message.content, message.channel);
 
         // game embeds first, one card per link (up to MAX_INLINE_GAMES).
@@ -298,7 +302,7 @@ client.on("messageCreate", async (message) => {
 
         const { wikiConfig, rawPageName } = res;
         if (wikiConfig) {
-            const response = await handleUserRequest(wikiConfig, rawPageName, message);
+            const response = await handleUserRequest(wikiConfig, rawPageName, message, null, null, publication);
             if (response?.id) {
                 responseMap.set(message.id, response.id);
                 pruneMap(responseMap);
@@ -337,6 +341,7 @@ client.on("messageUpdate", async (oldMessage, newMessage) => {
     if (!responseMap.has(newMessage.id)) return;
     if (INLINE_TEXT === false || !getServerFeature(newMessage.guildId, 'inlineText')) return;
 
+    const publication = beginInlineCardPublication(newMessage.id);
     const { pageRequests, gameInputs } = getInlineRequests(newMessage.content, newMessage.channel);
     const botMessageId = responseMap.get(newMessage.id);
 
@@ -346,7 +351,7 @@ client.on("messageUpdate", async (oldMessage, newMessage) => {
 
         // an edited game link refreshes the card instead of leaving it stale.
         if (gameInputs.length > 0 && pageRequests.length === 0) {
-            await handleGameRequest(gameInputs[0], newMessage, botMessage);
+            await handleGameRequest(gameInputs[0], newMessage, botMessage, publication);
             return;
         }
 
@@ -355,8 +360,8 @@ client.on("messageUpdate", async (oldMessage, newMessage) => {
 
         const { wikiConfig, rawPageName } = res;
         const response = pageRequests.length > 1
-            ? await handleMultiplePageRequests(pageRequests, newMessage, botMessage)
-            : await handleUserRequest(wikiConfig, rawPageName, newMessage, botMessage);
+            ? await handleMultiplePageRequests(pageRequests, newMessage, botMessage, publication)
+            : await handleUserRequest(wikiConfig, rawPageName, newMessage, botMessage, null, publication);
         trackCardOwner(response, newMessage.author.id);
     } catch (err) {
         console.warn("Failed to fetch bot message for update:", err.message);

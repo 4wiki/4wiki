@@ -203,6 +203,7 @@ async function renderHeatmapPng({
     accentColor = "#2da44e",
     backgroundColor = null,
     truncated = false,
+    truncationReason = "history",
     maxHistory = 0
 }) {
     const palette = makePalette(theme, accentColor, backgroundColor);
@@ -297,7 +298,11 @@ async function renderHeatmapPng({
     const capLines = truncated
         ? wrapText(
             measureContext,
-            `History capped at ${formatNumber(maxHistory)} revisions; earlier activity may be omitted.`,
+            truncationReason === "history"
+                ? `History capped at ${formatNumber(maxHistory)} revisions; earlier activity may be omitted.`
+                : truncationReason === "render_span"
+                    ? "All-time display is limited to 100 years; earlier activity may be omitted."
+                : "History retrieval was truncated by the work budget; earlier activity may be omitted.",
             chartWidth
         )
         : [];

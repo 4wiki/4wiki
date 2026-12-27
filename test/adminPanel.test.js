@@ -8,6 +8,7 @@ config.ADMIN_PANEL_NOTICE = ADMIN_PANEL_NOTICE;
 const { buildModal, buildPanel, handleAdminInteraction, resolveDeletionChannelSelection } = require("../bot/adminPanel.js");
 config.ADMIN_PANEL_NOTICE = configuredNotice;
 const { normalizeCategoryTitle } = require("../functions/serverConfig.js");
+const { getSavedState, setSavedState } = require("../functions/config/store.js");
 const { exportConfig, importConfig } = require("../functions/configTransfer.js");
 const { ChannelType, MessageFlags } = require("discord.js");
 const { getRuntimeTrackerChannelIds, getNewTrackerChannelIds } = require("../bot/panel/shared.js");
@@ -102,6 +103,24 @@ test("heatmap settings are separate from feature enablement and include a color 
             component.components.some(child => child.custom_id === "admin:select:misc"));
     const menu = miscRow.components.find(child => child.custom_id === "admin:select:misc");
     assert.ok(menu.options.some(option => option.value === "heatmap"));
+});
+
+test("heatmap color picker is prefilled from saved color and remains clearable", () => {
+    const previousState = structuredClone(getSavedState());
+    const serverState = previousState[GUILD.id] || {};
+    setSavedState({
+        ...previousState,
+        [GUILD.id]: { ...serverState, heatmap: { ...serverState.heatmap, backgroundColor: "#123456" } }
+    });
+    try {
+        const colorPicker = labels("heatmap").find(label => label.label === "Background color").component;
+        assert.match(JSON.stringify(colorPicker), /1193046/);
+    } finally {
+        setSavedState(previousState);
+    }
+
+    const clearedColorPicker = labels("heatmap").find(label => label.label === "Background color").component;
+    assert.equal(clearedColorPicker.default, undefined);
 });
 
 test("event tracker modal has a multi-channel select and the interval in Advanced", () => {
