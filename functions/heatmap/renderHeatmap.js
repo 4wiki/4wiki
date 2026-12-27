@@ -1,17 +1,7 @@
-const sharp = require("sharp");
+const { createCanvas } = require("@napi-rs/canvas");
 const { addUtcDays, utcDateKey } = require("./processContributions.js");
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-function escapeXml(value) {
-    return String(value ?? "").replace(/[&<>"']/g, character => ({
-        "&": "&amp;",
-        "<": "&lt;",
-        ">": "&gt;",
-        '"': "&quot;",
-        "'": "&apos;"
-    })[character]);
-}
 
 function parseHex(color) {
     const match = String(color || "").match(/^#?([0-9a-f]{6})$/i);
@@ -120,7 +110,7 @@ function wrapText(value, maxLength = 46) {
     return lines;
 }
 
-function buildHeatmapSvg({
+async function renderHeatmapPng({
     wikiName,
     username,
     periodLabel,
@@ -156,7 +146,6 @@ function buildHeatmapSvg({
     const gridY = 48 + detailLines.length * 16 + 18;
     const gridWidth = Math.max(step, weekCount * step - gap);
     const gridRight = gridX + gridWidth;
-    const dateToPosition = new Map();
     const cells = [];
     const monthLabels = [];
     let previousMonthLabelX = -Infinity;
@@ -168,65 +157,79 @@ function buildHeatmapSvg({
         const weekday = date.getUTCDay();
         const x = gridX + week * step;
         const y = gridY + weekday * step;
-        dateToPosition.set(key, { x, y });
         if ((date.getUTCDate() === 1 || offset === 0) && x >= previousMonthLabelX + 27) {
-            monthLabels.push(`<text x="${x}" y="${gridY - 9}" class="muted">${MONTHS[date.getUTCMonth()]}</text>`);
+            monthLabels.push({ text: MONTHS[date.getUTCMonth()], x, y: gridY - 9 });
             previousMonthLabelX = x;
         }
         const count = Number(stats.daily[key] || 0);
         const fill = palette.levels[getIntensity(count)];
-        cells.push(`<rect x="${x}" y="${y}" width="${cell}" height="${cell}" rx="${Math.max(1, Math.floor(cell / 4))}" fill="${fill}"><title>${escapeXml(key)}: ${formatNumber(count)} edits</title></rect>`);
+        cells.push({ x, y, fill });
     }
 
     const weekdayLabels = [
         { label: "Mon", day: 1 },
         { label: "Wed", day: 3 },
         { label: "Fri", day: 5 }
-    ].map(({ label, day }) =>
-        `<text x="0" y="${gridY + day * step + cell - 1}" class="muted">${label}</text>`
-    ).join("");
+    ].map(({ label, day }) => ({ text: label, x: 0, y: gridY + day * step + cell - 1 }));
 
     const legendY = gridY + 7 * step + 22;
     const legendLabels = ["0", "1-2", "3-5", "6-10", "11+"];
-    const legend = legendLabels.map((label, index) => {
-        const x = gridX + index * 48;
-        return `<rect x="${x}" y="${legendY}" width="${cell}" height="${cell}" rx="${Math.max(1, Math.floor(cell / 4))}" fill="${palette.levels[index]}"/><text x="${x + cell + 4}" y="${legendY + cell - 1}" class="muted">${label}</text>`;
-    }).join("");
+    const legend = legendLabels.map((label, index) => ({
+        label,
+        x: gridX + index * 48,
+        fill: palette.levels[index]
+    }));
 
     const capLines = truncated
         ? wrapText(`History capped at ${formatNumber(maxHistory)} revisions; earlier activity may be omitted.`)
         : [];
     const capLineStart = legendY + cell + 18;
-    const capLine = capLines.map((line, index) =>
-        `<text x="0" y="${capLineStart + index * 14}" class="muted">${escapeXml(line)}</text>`
-    ).join("");
     const height = Math.max(capLineStart + capLines.length * 14 + 8, legendY + cell + 18);
     const width = Math.max(320, gridRight + 20);
-    const details = detailLines.map((line, index) =>
-        `<text x="0" y="${46 + index * 16}" class="detail">${escapeXml(line)}</text>`
-    ).join("");
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
-<style>text{font-family:Arial,sans-serif;fill:${palette.text}}.muted{fill:${palette.muted};font-size:11px}.title{font-size:18px;font-weight:700}.detail{font-size:12px}</style>
-<rect width="100%" height="100%" fill="${palette.background}"/>
-<text x="0" y="23" class="title">Contribution activity</text>
-${details}
-${monthLabels.join("")}
-${weekdayLabels}
-${cells.join("")}
-<text x="0" y="${legendY + cell - 1}" class="muted">Edits</text>
-${legend}
-${capLine}
-</svg>`;
-    return { svg, width, height };
-}
+    const scale = 2;
+    const canvas = createCanvas(width * scale, height * scale);
+    const context = canvas.getContext("2d");
+    context.scale(scale, scale);
+    context.fillStyle = palette.background;
+    context.fillRect(0, 0, width, height);
 
-async function renderHeatmapPng(options) {
-    const { svg, width, height } = buildHeatmapSvg(options);
-    const png = await sharp(Buffer.from(svg, "utf8"), {
-        density: 144,
-        limitInputPixels: 100_000_000
-    }).png().toBuffer();
+    context.fillStyle = palette.text;
+    context.font = "bold 18px Arial, sans-serif";
+    context.fillText("Contribution activity", 0, 23);
+
+    context.font = "12px Arial, sans-serif";
+    detailLines.forEach((line, index) => context.fillText(line, 0, 46 + index * 16));
+
+    context.fillStyle = palette.muted;
+    context.font = "11px Arial, sans-serif";
+    for (const label of monthLabels) context.fillText(label.text, label.x, label.y);
+    for (const label of weekdayLabels) context.fillText(label.text, label.x, label.y);
+
+    for (const square of cells) {
+        context.fillStyle = square.fill;
+        context.beginPath();
+        context.roundRect(square.x, square.y, cell, cell, Math.max(1, Math.floor(cell / 4)));
+        context.fill();
+    }
+
+    context.fillStyle = palette.muted;
+    context.fillText("Edits", 0, legendY + cell - 1);
+    legend.forEach(({ label, x, fill }) => {
+        context.fillStyle = fill;
+        context.beginPath();
+        context.roundRect(x, legendY, cell, cell, Math.max(1, Math.floor(cell / 4)));
+        context.fill();
+        context.fillStyle = palette.muted;
+        context.fillText(label, x + cell + 4, legendY + cell - 1);
+    });
+
+    capLines.forEach((line, index) => {
+        context.fillStyle = palette.muted;
+        context.fillText(line, 0, capLineStart + index * 14);
+    });
+
+    const png = canvas.toBuffer("image/png");
     return { png, width, height };
 }
 
-module.exports = { buildHeatmapSvg, renderHeatmapPng, makePalette, getIntensity, escapeXml, wrapText };
+module.exports = { renderHeatmapPng, makePalette, getIntensity, wrapText };

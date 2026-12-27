@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
+const { createCanvas, loadImage } = require("@napi-rs/canvas");
 const utils = require("../functions/utils/index.js");
 
 const originalFetch = utils.fetch;
@@ -20,7 +21,7 @@ const { getPeriodRange, processContributions } = require("../functions/heatmap/p
 const { fetchContributions } = require("../functions/heatmap/fetchContributions.js");
 const { getHeatmapData, clearHeatmapCache } = require("../functions/heatmap/service.js");
 const { DEFAULT_HEATMAP_CONFIG, getHeatmapConfig } = require("../functions/heatmap/config.js");
-const { getIntensity, buildHeatmapSvg, renderHeatmapPng } = require("../functions/heatmap/renderHeatmap.js");
+const { getIntensity, makePalette, renderHeatmapPng } = require("../functions/heatmap/renderHeatmap.js");
 const { createEditCountHeatmapButton, makeErrorMessage } = require("../functions/heatmap/discord.js");
 const { buildEditCountContainer } = require("../functions/editCountNeue.js");
 const { exportConfig, importConfig } = require("../functions/configTransfer.js");
@@ -248,28 +249,8 @@ test("heatmap settings survive configuration export and import", () => {
     assert.deepEqual(importConfig(exportConfig(configWithRemovedTheme)), config);
 });
 
-test("heatmap intensity, SVG labels and EditCount button remain predictable", () => {
+test("heatmap intensity and EditCount button remain predictable", () => {
     assert.deepEqual([0, 1, 3, 6, 11].map(getIntensity), [0, 1, 2, 3, 4]);
-    const { svg } = buildHeatmapSvg({
-        wikiName: "Example Wiki",
-        username: "A & B",
-        periodLabel: "30 days",
-        stats: {
-            daily: { "2025-01-01": 3 },
-            total: 3,
-            activeDays: 1,
-            averagePerActiveDay: 3,
-            highestDay: 3
-        },
-        startDate: "2025-01-01",
-        endDate: "2025-01-07",
-        theme: "light"
-    });
-    assert.match(svg, /Example Wiki/);
-    assert.match(svg, /A &amp; B/);
-    assert.match(svg, /UTC/);
-    assert.match(svg, /average per/);
-    assert.match(svg, /width="320"/);
 
     const editCount = buildEditCountContainer(
         { username: "Example", total: 0, edits: [] },
@@ -281,7 +262,7 @@ test("heatmap intensity, SVG labels and EditCount button remain predictable", ()
     assert.equal(editCount[1].components[1].custom_id, "heatmap:open:0123456789ab");
 });
 
-test("SVG heatmap renders to a PNG attachment buffer", async () => {
+test("Canvas heatmap renders a detailed high-resolution PNG", async () => {
     const { png, width, height } = await renderHeatmapPng({
         wikiName: "Example Wiki",
         username: "Example",
@@ -300,4 +281,16 @@ test("SVG heatmap renders to a PNG attachment buffer", async () => {
     });
     assert.ok(width > 0 && height > 0);
     assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+
+    const image = await loadImage(png);
+    assert.equal(image.width, width * 2);
+    assert.equal(image.height, height * 2);
+    const canvas = createCanvas(image.width, image.height);
+    const context = canvas.getContext("2d");
+    context.drawImage(image, 0, 0);
+    const cellColor = context.getImageData(94, 350, 1, 1).data;
+    assert.deepEqual(
+        [...cellColor.slice(0, 3)],
+        makePalette("dark", "#a23f8d").levels[1].match(/[0-9a-f]{2}/gi).map(value => parseInt(value, 16))
+    );
 });
