@@ -53,6 +53,7 @@ const {
 } = require("../functions/utils/heatmap/renderHeatmap.js");
 const {
     createEditCountHeatmapButton,
+    canUseHeatmapOnWiki,
     setHeatmapMessageId,
     showHeatmapDirect,
     handleHeatmapInteraction,
@@ -414,7 +415,6 @@ test("heatmap builds enforce a process-wide concurrent admission limit", async (
     responseGate = new Promise(resolve => { releaseResponses = resolve; });
     const config = {
         enabled: true,
-        crossWikiSupport: true,
         defaultPeriod: "30d",
         namespaceFiltering: false,
         maxHistory: 100,
@@ -746,7 +746,7 @@ test("heatmap control rejects a catalogue entry retargeted after publication", a
             wikis: [wikiKey],
             customWikis: { [wikiKey]: wikiConfig },
             features: { heatmaps: true },
-            heatmap: { crossWikiSupport: false }
+            heatmap: {}
         }
     });
 
@@ -784,7 +784,7 @@ test("failed namespace publication keeps the original menu state", async () => {
         ...previousState,
         [guildId]: {
             features: { heatmaps: true },
-            heatmap: { crossWikiSupport: true, namespaceFiltering: true, maxHistory: 100 }
+            heatmap: { namespaceFiltering: true, maxHistory: 100 }
         }
     });
     const namespaces = Array.from({ length: 51 }, (_, id) => ({ id, name: `Namespace ${id}` }));
@@ -833,7 +833,10 @@ test("heatmaps are enabled by default and /editcount can show its heatmap button
     const config = getHeatmapConfig(null);
     assert.equal(DEFAULT_HEATMAP_CONFIG.enabled, true);
     assert.equal(config.enabled, true);
+    assert.equal("crossWikiSupport" in config, false);
     assert.equal(config.followProfilePictureAccent, false);
+    assert.equal(canUseHeatmapOnWiki("guild", "other-wiki", { enabled: true }), true);
+    assert.equal(canUseHeatmapOnWiki("guild", "other-wiki", { enabled: false }), false);
     assert.match(
         createEditCountHeatmapButton("guild", "wiki", "User", config).customId,
         /^heatmap:open:[a-f0-9]{12}$/
@@ -850,7 +853,6 @@ test("heatmap settings survive configuration export and import", () => {
         heatmap: {
             enabled: true,
             defaultPeriod: "6m",
-            crossWikiSupport: false,
             namespaceFiltering: true,
             maxHistory: 12000,
             followProfilePictureAccent: true,
@@ -866,12 +868,12 @@ test("heatmap settings survive configuration export and import", () => {
     assert.deepEqual(importConfig(exportConfig(configWithRemovedTheme)), config);
 });
 
-test("configuration transfer versions heatmap settings and rejects unknown compact keys", () => {
-    const code = exportConfig({ heatmap: { crossWikiSupport: false } });
+test("configuration transfer ignores the removed cross-wiki heatmap setting", () => {
+    const code = exportConfig({ heatmap: { crossWikiSupport: false, namespaceFiltering: true } });
     const [, body] = code.split(".");
     const exported = JSON.parse(zlib.brotliDecompressSync(Buffer.from(body, "base64url")).toString("utf8"));
     assert.equal(exported.v, 3);
-    assert.deepEqual(importConfig(code), { heatmap: { crossWikiSupport: false } });
+    assert.deepEqual(importConfig(code), { heatmap: { namespaceFiltering: true } });
 
     const legacyCompatibleCode = exportConfig({ defaultWiki: "main" });
     const [, legacyCompatibleBody] = legacyCompatibleCode.split(".");

@@ -3,7 +3,7 @@ const test = require("node:test");
 
 const config = require("../config.js");
 const configExample = require("../config_example.js");
-const { buildDmCommands, buildGuildCommands } = require("../bot/commands.js");
+const { buildDmCommands, buildGuildCommands, getWikiChoicesFor } = require("../bot/commands.js");
 const { getServerCommandEnabled, getServerConfig } = require("../functions/serverConfig.js");
 const { getSavedState, setSavedState } = require("../functions/config/store.js");
 const { exportConfig, importConfig, sanitizeConfig } = require("../functions/configTransfer.js");
@@ -76,7 +76,24 @@ test("editcount and heatmap commands are gated by their separate features", () =
         guildCommands = buildGuildCommands(guildId);
         const heatmap = guildCommands.find(command => command.name === "heatmap");
         assert.ok(heatmap);
-        assert.ok(heatmap.options.some(option => option.name === "wiki"));
+        const otherWiki = "heatmap-choice-wiki";
+        setSavedState({
+            ...getSavedState(),
+            [guildId]: {
+                ...getSavedState()[guildId],
+                wikis: ["wikipedia-en", otherWiki],
+                customWikis: {
+                    [otherWiki]: {
+                        name: "Heatmap Choice Wiki",
+                        baseUrl: "https://heatmap-choice.example",
+                        apiEndpoint: "https://heatmap-choice.example/w/api.php",
+                        articlePath: "https://heatmap-choice.example/wiki/"
+                    }
+                },
+                heatmap: { crossWikiSupport: false }
+            }
+        });
+        assert.ok(getWikiChoicesFor(guildId, "heatmap").some(choice => choice.value === otherWiki));
         assert.equal(heatmap.options.find(option => option.name === "username")?.autocomplete, true);
         assert.equal(heatmap.options.find(option => option.name === "ephemeral")?.required, false);
         assert.ok(!guildCommands.some(command => command.name === "editcount"));

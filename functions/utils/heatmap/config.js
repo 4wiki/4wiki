@@ -4,7 +4,6 @@ const PERIODS = ["30d", "90d", "6m", "1y", "all"];
 const DEFAULT_HEATMAP_CONFIG = Object.freeze({
     enabled: true,
     defaultPeriod: "30d",
-    crossWikiSupport: true,
     namespaceFiltering: false,
     maxHistory: 5000,
     followProfilePictureAccent: false,
@@ -18,9 +17,6 @@ function getHeatmapConfig(guildId) {
     return {
         enabled: getServerFeature(guildId, "heatmaps"),
         defaultPeriod: PERIODS.includes(source.defaultPeriod) ? source.defaultPeriod : DEFAULT_HEATMAP_CONFIG.defaultPeriod,
-        crossWikiSupport: typeof source.crossWikiSupport === "boolean"
-            ? source.crossWikiSupport
-            : DEFAULT_HEATMAP_CONFIG.crossWikiSupport,
         namespaceFiltering: source.namespaceFiltering === true,
         maxHistory: Number.isInteger(maxHistory) && maxHistory >= 100 && maxHistory <= 20000
             ? maxHistory

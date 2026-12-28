@@ -21,7 +21,7 @@ const { getHeatmapData } = require("./utils/heatmap/service.js");
 const { getGridRange, PERIODS: PERIOD_DETAILS } = require("./utils/heatmap/processContributions.js");
 const { renderHeatmapPng } = require("./utils/heatmap/renderHeatmap.js");
 const { getProfilePictureAccent } = require("../bot/avatarAccent.js");
-const { getDefaultWikiKey, getServerWiki, isWikiEnabled } = require("./serverConfig.js");
+const { getServerWiki, isWikiEnabled } = require("./serverConfig.js");
 const { editInlineCard, isInlineCardPublicationCurrent } = require("./inlineCardPublication.js");
 
 const SESSION_TTL_MS = 20 * 60 * 1000;
@@ -73,8 +73,8 @@ function setHeatmapBackContainer(token, container) {
     if (session) session.backContainer = container;
 }
 
-function canUseHeatmapOnWiki(guildId, wikiKey, config = getHeatmapConfig(guildId)) {
-    return config.enabled && (config.crossWikiSupport || wikiKey === getDefaultWikiKey(guildId));
+function canUseHeatmapOnWiki(guildId, _wikiKey, config = getHeatmapConfig(guildId)) {
+    return config.enabled;
 }
 
 function getNamespaceName(namespaces, namespaceId) {
@@ -185,7 +185,7 @@ function buildHeatmapContainer(session, data, guildId, config, accentColor) {
             ...gridRange,
             theme: "dark",
             accentColor: accentColor || DEFAULT_ACCENT,
-            backgroundColor: config.backgroundColor,
+            backgroundColor: config.backgroundColor || (config.followProfilePictureAccent ? null : "#0a0a0c"),
             truncated: data.truncated,
             truncationReason: data.truncationReason,
             maxHistory: data.maxHistory
@@ -457,12 +457,6 @@ registerPanelModal("heatmap", (guild, { modal }) => {
                     id: "heatmapFlags",
                     options: [
                         {
-                            label: "Cross-wiki support",
-                            value: "crossWiki",
-                            default: config.crossWikiSupport,
-                            description: "Allow any enabled wiki; otherwise use only the default wiki."
-                        },
-                        {
                             label: "Allow namespace filtering",
                             value: "namespaceFiltering",
                             default: config.namespaceFiltering,
@@ -479,7 +473,7 @@ registerPanelModal("heatmap", (guild, { modal }) => {
             ),
             new LabelBuilder().setLabel("Default period").setStringSelectMenuComponent(periodSelect),
             new LabelBuilder().setLabel("Background color")
-                .setDescription("Optional. Leave empty to use the automatic accent-tinted background.")
+                .setDescription("Leave empty for #0a0a0c; enable profile picture accent for a matching background.")
                 .setColorPickerComponent(colorPicker),
             new LabelBuilder().setLabel("Maximum history (100-20,000 revisions)").setTextInputComponent(
                 textInput({ id: "heatmapMaxHistory", value: String(config.maxHistory), required: true })

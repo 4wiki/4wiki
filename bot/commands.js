@@ -6,7 +6,6 @@ const { getEnabledWikiKeys, getServerWikis, getServerCommandEnabled, isSpeedrunG
 const { uploadCommand } = require("../exclusive/doorswiki/uploadfile.js");
 const { hasContributionScores } = require("../functions/contribs.js");
 const { getEditCountExtensionStatus } = require("../functions/editCountNeue.js");
-const { getHeatmapConfig } = require("../functions/utils/heatmap/config.js");
 const { SB64_CATEGORIES, SB64_CHARACTER_CHOICES, SR_FILTER_CHOICES, SR_VERSION_CHOICES, SR_LEVELS, SR_EVENTS_CHOICES, ABJ_CATEGORIES, UTG_CATEGORIES, UTG_FIRST_TO_THE_TOKEN_SUBCATEGORIES, UFG_CATEGORIES } = require("../integrations/speedrun/speedrun.js");
 
 const wikiChoices = Object.entries(WIKIS).map(([key, wiki]) => ({
@@ -392,10 +391,8 @@ function getWikiChoicesFor(guildId, commandName = null) {
         // /contribs only offers wikis that have the ContributionScores extension.
         .filter(key => commandName !== "contribs" || contribsSupport.get(catalogue[key]?.apiEndpoint) !== false)
         .filter(key => commandName !== "editcount" || editCountSupport.get(catalogue[key]?.apiEndpoint) !== false)
-        // When cross-wiki heatmaps are off, offer only the default wiki.
         .filter(key => commandName !== "heatmap" ||
-            getServerFeature(guildId, "heatmaps") &&
-            (getHeatmapConfig(guildId).crossWikiSupport || key === getDefaultWikiKey(guildId)))
+            getServerFeature(guildId, "heatmaps"))
         .map(key => ({ name: catalogue[key].name, value: key }));
 }
 

@@ -1143,7 +1143,6 @@ async function handleAdminModal(interaction) {
             errorMessage = "Choose a valid background color.";
         } else {
             const heatmap = {
-                crossWikiSupport: selected.includes("crossWiki"),
                 namespaceFiltering: selected.includes("namespaceFiltering"),
                 followProfilePictureAccent: selected.includes("avatarAccent"),
                 defaultPeriod,
@@ -1153,7 +1152,6 @@ async function handleAdminModal(interaction) {
                     : null
             };
             saveOk = setServerOverrides(guildId, { heatmap });
-            registrationChanged = heatmap.crossWikiSupport !== current.crossWikiSupport;
             successNote = "Heatmap settings saved.";
         }
     } else if (type === "export") {

@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
+const { createCanvas, loadImage } = require("@napi-rs/canvas");
 const config = require("../config.js");
 const { getSavedState, setSavedState } = require("../functions/config/store.js");
 const utils = require("../functions/utils/index.js");
@@ -69,7 +70,6 @@ test("slash /editcount reports unavailable EditCountNeue without falling back to
             heatmap: {
                 enabled: true,
                 defaultPeriod: "30d",
-                crossWikiSupport: true,
                 namespaceFiltering: false,
                 maxHistory: 5000,
                 followProfilePictureAccent: false
@@ -127,7 +127,6 @@ test("slash /heatmap renders independently of EditCountNeue", async () => {
             features: { heatmaps: true },
             heatmap: {
                 defaultPeriod: "30d",
-                crossWikiSupport: false,
                 namespaceFiltering: false,
                 maxHistory: 5000,
                 followProfilePictureAccent: false
@@ -168,6 +167,11 @@ test("slash /heatmap renders independently of EditCountNeue", async () => {
         assert.ok(requests.some(url => url.searchParams.get("list") === "usercontribs"));
         assert.match(JSON.stringify(sent[0].components), /attachment:\/\/contribution-heatmap\.png/);
         assert.equal(sent[0].files[0].name, "contribution-heatmap.png");
+        const image = await loadImage(sent[0].files[0].attachment);
+        const canvas = createCanvas(image.width, image.height);
+        const context = canvas.getContext("2d");
+        context.drawImage(image, 0, 0);
+        assert.deepEqual([...context.getImageData(0, 0, 1, 1).data.slice(0, 3)], [10, 10, 12]);
     } finally {
         extensionStatus = null;
         setSavedState(previousState);
@@ -185,7 +189,6 @@ test("heatmap control rechecks enablement before publishing a completed update",
             features: { heatmaps: true },
             heatmap: {
                 defaultPeriod: "30d",
-                crossWikiSupport: false,
                 namespaceFiltering: false,
                 maxHistory: 5000,
                 followProfilePictureAccent: false
@@ -247,7 +250,7 @@ test("heatmap control rechecks enablement before publishing a completed update",
     }
 });
 
-test("heatmap username autocomplete does not query an unauthorized wiki", async () => {
+test("heatmap username autocomplete does not query a disabled wiki", async () => {
     const guildId = "888888888888888880";
     const defaultWiki = Object.keys(config.WIKIS)[0];
     const otherWiki = "unauthorized-public-wiki";
@@ -256,7 +259,7 @@ test("heatmap username autocomplete does not query an unauthorized wiki", async 
         ...previousState,
         [guildId]: {
             defaultWiki,
-            wikis: [defaultWiki, otherWiki],
+            wikis: [defaultWiki],
             customWikis: {
                 [otherWiki]: {
                     name: "Other Wiki",
@@ -266,7 +269,7 @@ test("heatmap username autocomplete does not query an unauthorized wiki", async 
                 }
             },
             features: { heatmaps: true },
-            heatmap: { crossWikiSupport: false }
+            heatmap: {}
         }
     });
 
@@ -307,7 +310,6 @@ test("inline [[heatmap:USERNAME]] renders a contribution heatmap", async () => {
             features: { heatmaps: true },
             heatmap: {
                 defaultPeriod: "30d",
-                crossWikiSupport: true,
                 namespaceFiltering: false,
                 maxHistory: 5000,
                 followProfilePictureAccent: false
@@ -353,7 +355,6 @@ test("inline Special:EditCount displays the enabled heatmap graph", async () => 
             features: { heatmaps: true },
             heatmap: {
                 defaultPeriod: "30d",
-                crossWikiSupport: true,
                 namespaceFiltering: false,
                 maxHistory: 5000,
                 followProfilePictureAccent: false
@@ -400,7 +401,6 @@ test("inline EditCount heatmap follows the resolved URL when it has no catalogue
             features: { heatmaps: true, editCountNeue: true },
             heatmap: {
                 defaultPeriod: "30d",
-                crossWikiSupport: true,
                 namespaceFiltering: false,
                 maxHistory: 5000,
                 followProfilePictureAccent: false
@@ -465,7 +465,6 @@ test("inline Special:EditCount keeps the heatmap behind the View page row when E
             features: { heatmaps: true, editCountNeue: true },
             heatmap: {
                 defaultPeriod: "30d",
-                crossWikiSupport: true,
                 namespaceFiltering: false,
                 maxHistory: 5000,
                 followProfilePictureAccent: false
@@ -512,7 +511,6 @@ test("inline EditCount back view uses the emoji-free container Discord accepted"
             features: { heatmaps: true, editCountNeue: true },
             heatmap: {
                 defaultPeriod: "30d",
-                crossWikiSupport: true,
                 namespaceFiltering: false,
                 maxHistory: 5000,
                 followProfilePictureAccent: false

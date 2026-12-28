@@ -84,6 +84,7 @@ test("heatmap settings are separate from feature enablement and include a color 
     const components = labels("heatmap");
     const flags = components.find(label => label.label === "Heatmap options").component.options;
     assert.equal(flags.find(option => option.value === "avatarAccent").default, false);
+    assert.equal(flags.some(option => option.value === "crossWiki"), false);
     assert.ok(flags.every(option => option.description));
     assert.equal(flags.some(option => option.value === "enabled"), false);
     assert.equal(components.find(label => label.label === "Default period").component.options

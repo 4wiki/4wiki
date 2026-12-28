@@ -274,7 +274,7 @@ function sanitizeConfig(raw) {
 
     if (raw.heatmap && typeof raw.heatmap === "object" && !Array.isArray(raw.heatmap)) {
         const heatmap = {};
-        for (const key of ["enabled", "crossWikiSupport", "namespaceFiltering", "followProfilePictureAccent"]) {
+        for (const key of ["enabled", "namespaceFiltering", "followProfilePictureAccent"]) {
             if (typeof raw.heatmap[key] === "boolean") heatmap[key] = raw.heatmap[key];
         }
         if (raw.heatmap.backgroundColor === null ||
