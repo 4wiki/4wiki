@@ -3,7 +3,13 @@ require("dotenv").config();
 const { startStatusRotation } = require("./bot/presence.js");
 const { buildDmCommands, syncGuildCommands } = require("./bot/commands.js");
 const { handleInteraction, handleUserRequest, handleMultiplePageRequests, responseMap, botToAuthorMap, pruneMap, trackCardOwner } = require("./bot/interactions.js");
-const { beginInlineCardPublication, editInlineCard } = require("./functions/inlineCardPublication.js");
+const {
+    beginInlineCardPublication,
+    cancelInlineCardPublication,
+    editInlineCard,
+    finishInlineCardPublication,
+    setInlineCardPublication
+} = require("./functions/inlineCardPublication.js");
 const { findSyntaxMatches } = require("./bot/messageParser.js");
 const { resolveGameInput, fetchRobloxGame, buildGameMessage } = require("./functions/robloxGame.js");
 const { startDeletionWatch } = require("./functions/watchers/deletionWatch.js");
@@ -262,22 +268,26 @@ async function handleGameRequest(input, message, botMessageToEdit = null, public
     if (response?.id && message.author?.id) {
         botToAuthorMap.set(response.id, message.author.id);
         pruneMap(botToAuthorMap);
+        setInlineCardPublication(response.id, publication);
     }
     return response;
 }
 
 client.on("messageCreate", async (message) => {
+    let publication = null;
     try {
         if (message.author?.bot) return;
         if (INLINE_TEXT === false || !getServerFeature(message.guildId, 'inlineText')) return;
 
-        const publication = beginInlineCardPublication(message.id);
         const { pageRequests, gameInputs } = getInlineRequests(message.content, message.channel);
+        publication = pageRequests.length > 0 || gameInputs.length > 0
+            ? beginInlineCardPublication(message.id)
+            : null;
 
         // game embeds first, one card per link (up to MAX_INLINE_GAMES).
         let gameResponse = null;
         for (const input of gameInputs.slice(0, MAX_INLINE_GAMES)) {
-            const response = await handleGameRequest(input, message);
+            const response = await handleGameRequest(input, message, null, publication);
             if (!gameResponse && response?.id) gameResponse = response;
         }
         // when the message also links a wiki page, the page reply is the one
@@ -288,11 +298,12 @@ client.on("messageCreate", async (message) => {
         }
 
         if (pageRequests.length > 1) {
-            const response = await handleMultiplePageRequests(pageRequests, message);
+            const response = await handleMultiplePageRequests(pageRequests, message, null, publication);
             if (response?.id) {
                 responseMap.set(message.id, response.id);
                 pruneMap(responseMap);
                 trackCardOwner(response, message.author.id);
+                setInlineCardPublication(response.id, publication);
             }
             return;
         }
@@ -307,6 +318,7 @@ client.on("messageCreate", async (message) => {
                 responseMap.set(message.id, response.id);
                 pruneMap(responseMap);
                 trackCardOwner(response, message.author.id);
+                setInlineCardPublication(response.id, publication);
             }
         }
     } catch (err) {
@@ -315,6 +327,8 @@ client.on("messageCreate", async (message) => {
         if (!isUnknownMessageError(err)) {
             console.error("Error handling message:", err);
         }
+    } finally {
+        finishInlineCardPublication(publication);
     }
 });
 
@@ -341,9 +355,10 @@ client.on("messageUpdate", async (oldMessage, newMessage) => {
     if (!responseMap.has(newMessage.id)) return;
     if (INLINE_TEXT === false || !getServerFeature(newMessage.guildId, 'inlineText')) return;
 
-    const publication = beginInlineCardPublication(newMessage.id);
     const { pageRequests, gameInputs } = getInlineRequests(newMessage.content, newMessage.channel);
     const botMessageId = responseMap.get(newMessage.id);
+    const publication = beginInlineCardPublication(newMessage.id);
+    let publicationWritten = false;
 
     try {
         const botMessage = await newMessage.channel.messages.fetch(botMessageId);
@@ -351,7 +366,13 @@ client.on("messageUpdate", async (oldMessage, newMessage) => {
 
         // an edited game link refreshes the card instead of leaving it stale.
         if (gameInputs.length > 0 && pageRequests.length === 0) {
-            await handleGameRequest(gameInputs[0], newMessage, botMessage, publication);
+            const response = await handleGameRequest(gameInputs[0], newMessage, botMessage, publication);
+            if (response?.id) {
+                responseMap.set(newMessage.id, response.id);
+                pruneMap(responseMap);
+                setInlineCardPublication(response.id, publication);
+                publicationWritten = true;
+            }
             return;
         }
 
@@ -360,11 +381,23 @@ client.on("messageUpdate", async (oldMessage, newMessage) => {
 
         const { wikiConfig, rawPageName } = res;
         const response = pageRequests.length > 1
-            ? await handleMultiplePageRequests(pageRequests, newMessage, botMessage, publication)
+            ? await handleMultiplePageRequests(pageRequests, newMessage, botMessage, publication, () => {
+                responseMap.delete(newMessage.id);
+                publicationWritten = true;
+            })
             : await handleUserRequest(wikiConfig, rawPageName, newMessage, botMessage, null, publication);
         trackCardOwner(response, newMessage.author.id);
+        if (response?.id) {
+            responseMap.set(newMessage.id, response.id);
+            pruneMap(responseMap);
+            setInlineCardPublication(response.id, publication);
+            publicationWritten = true;
+        }
     } catch (err) {
         console.warn("Failed to fetch bot message for update:", err.message);
+    } finally {
+        if (!publicationWritten) cancelInlineCardPublication(publication);
+        finishInlineCardPublication(publication);
     }
 });
 

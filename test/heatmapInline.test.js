@@ -10,6 +10,7 @@ const originalFetch = utils.fetch;
 const originalExtensionStatus = editCountFunctions.getEditCountExtensionStatus;
 const originalGetUserEditCounts = editCountFunctions.getUserEditCounts;
 let extensionStatus = null;
+let responseGate = null;
 editCountFunctions.getEditCountExtensionStatus = async () => extensionStatus;
 editCountFunctions.getUserEditCounts = async (_wikiConfig, username) => ({
     username,
@@ -24,11 +25,13 @@ utils.fetch = async rawUrl => {
         ok: true,
         status: 200,
         headers: { get: name => name.toLowerCase() === "content-type" ? "application/json" : null },
-        json: async () => url.searchParams.get("list") === "users"
-            ? { query: { users: [{ name: "Splatched" }] } }
-            : url.searchParams.get("list") === "editcount"
-                ? { query: { namespaces: [{ id: 0, name: "" }], editcount: [{ user: "Splatched", sum: 56, stat: [] }] } }
-                : {
+        json: async () => {
+            if (responseGate) await responseGate;
+            return url.searchParams.get("list") === "users"
+                ? { query: { users: [{ name: "Splatched" }] } }
+                : url.searchParams.get("list") === "editcount"
+                    ? { query: { namespaces: [{ id: 0, name: "" }], editcount: [{ user: "Splatched", sum: 56, stat: [] }] } }
+                    : {
                 query: {
                     namespaces: [{ id: 0, name: "" }],
                     usercontribs: [{
@@ -38,7 +41,8 @@ utils.fetch = async rawUrl => {
                         ns: 0
                     }]
                 }
-            }
+                };
+        }
     };
 };
 
@@ -49,6 +53,7 @@ test.after(() => {
     utils.fetch = originalFetch;
     editCountFunctions.getEditCountExtensionStatus = originalExtensionStatus;
     editCountFunctions.getUserEditCounts = originalGetUserEditCounts;
+    responseGate = null;
 });
 
 test("slash /editcount reports unavailable EditCountNeue without falling back to a heatmap", async () => {
@@ -165,6 +170,128 @@ test("slash /heatmap renders independently of EditCountNeue", async () => {
         assert.equal(sent[0].files[0].name, "contribution-heatmap.png");
     } finally {
         extensionStatus = null;
+        setSavedState(previousState);
+    }
+});
+
+test("heatmap control rechecks enablement before publishing a completed update", async () => {
+    const guildId = "888888888888888879";
+    const wikiKey = Object.keys(config.WIKIS)[0];
+    const previousState = structuredClone(getSavedState());
+    setSavedState({
+        ...previousState,
+        [guildId]: {
+            defaultWiki: wikiKey,
+            features: { heatmaps: true },
+            heatmap: {
+                defaultPeriod: "30d",
+                crossWikiSupport: false,
+                namespaceFiltering: false,
+                maxHistory: 5000,
+                followProfilePictureAccent: false
+            }
+        }
+    });
+
+    let releaseResponses = null;
+    try {
+        requests.length = 0;
+        const { getServerWiki } = require("../functions/serverConfig.js");
+        const { showHeatmapDirect, handleHeatmapInteraction } = require("../functions/heatmap.js");
+        const wikiConfig = getServerWiki(guildId, wikiKey);
+        const initial = await showHeatmapDirect({ guildId }, {
+            wikiConfig,
+            wikiKey,
+            username: "DisableDuringBuild",
+            config: getHeatmapConfig(guildId)
+        });
+        responseGate = new Promise(resolve => { releaseResponses = resolve; });
+        let editCount = 0;
+        const followUps = [];
+        const update = handleHeatmapInteraction({
+            customId: `heatmap:period:${initial.token}:90d`,
+            guildId,
+            message: { id: "heatmap-disable-message" },
+            isButton: () => true,
+            isStringSelectMenu: () => false,
+            values: [],
+            deferUpdate: async () => {},
+            editReply: async () => {
+                editCount++;
+                return { id: "heatmap-disable-message" };
+            },
+            followUp: async payload => followUps.push(payload),
+            reply: async () => {}
+        });
+        for (let attempt = 0; attempt < 20 &&
+            requests.filter(url => url.searchParams.get("list") === "users").length < 2;
+            attempt++) {
+            await new Promise(resolve => setImmediate(resolve));
+        }
+        setSavedState({
+            ...getSavedState(),
+            [guildId]: {
+                ...getSavedState()[guildId],
+                features: { heatmaps: false }
+            }
+        });
+        releaseResponses();
+        await update;
+
+        assert.equal(editCount, 0);
+        assert.match(followUps[0].content, /disabled/i);
+    } finally {
+        releaseResponses?.();
+        responseGate = null;
+        setSavedState(previousState);
+    }
+});
+
+test("heatmap username autocomplete does not query an unauthorized wiki", async () => {
+    const guildId = "888888888888888880";
+    const defaultWiki = Object.keys(config.WIKIS)[0];
+    const otherWiki = "unauthorized-public-wiki";
+    const previousState = structuredClone(getSavedState());
+    setSavedState({
+        ...previousState,
+        [guildId]: {
+            defaultWiki,
+            wikis: [defaultWiki, otherWiki],
+            customWikis: {
+                [otherWiki]: {
+                    name: "Other Wiki",
+                    baseUrl: "https://other.example",
+                    apiEndpoint: "https://other.example/w/api.php",
+                    articlePath: "https://other.example/wiki/"
+                }
+            },
+            features: { heatmaps: true },
+            heatmap: { crossWikiSupport: false }
+        }
+    });
+
+    try {
+        requests.length = 0;
+        const responses = [];
+        await handleInteraction({
+            guildId,
+            commandName: "heatmap",
+            options: {
+                getFocused: () => ({ name: "username", value: "private-prefix" }),
+                getString: name => name === "wiki" ? otherWiki : null
+            },
+            isAutocomplete: () => true,
+            isCommand: () => false,
+            isChatInputCommand: () => false,
+            isButton: () => false,
+            isStringSelectMenu: () => false,
+            isModalSubmit: () => false,
+            respond: async choices => responses.push(choices)
+        });
+
+        assert.deepEqual(responses, [[]]);
+        assert.equal(requests.length, 0);
+    } finally {
         setSavedState(previousState);
     }
 });

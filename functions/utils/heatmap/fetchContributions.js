@@ -1,4 +1,4 @@
-const { fetch, assertJsonResponse } = require("../index.js");
+const { fetch } = require("../index.js");
 const { getBotUserAgent } = require("../../../bot/name.js");
 const {
     getPeriodRange,
@@ -42,7 +42,15 @@ function throwIfTimeExceeded(budget) {
     if (remainingTime(budget) <= 0) throw new RetrievalBudgetExceeded("time");
 }
 
-async function readJsonResponse(response, budget) {
+function convertTimedOutAbort(error, budget, signal) {
+    if ((error.name === "AbortError" || error.code === "ABORT_ERR") &&
+        (signal?.aborted || remainingTime(budget) <= 0)) {
+        return new RetrievalBudgetExceeded("time");
+    }
+    return error;
+}
+
+async function readResponseBody(response, budget, signal) {
     const remainingBytes = budget.maxResponseBytes - budget.responseBytes;
     const contentLength = Number(response.headers.get("content-length"));
     if (Number.isFinite(contentLength) && contentLength > remainingBytes) {
@@ -52,31 +60,39 @@ async function readJsonResponse(response, budget) {
     }
 
     if (!response.body || typeof response.body[Symbol.asyncIterator] !== "function") {
-        const json = await response.json();
-        const size = Buffer.byteLength(JSON.stringify(json));
+        let body;
+        try {
+            body = typeof response.json === "function"
+                ? Buffer.from(JSON.stringify(await response.json()))
+                : Buffer.from(await response.arrayBuffer());
+        } catch (error) {
+            throw convertTimedOutAbort(error, budget, signal);
+        }
+        const size = body.length;
         if (size > remainingBytes) throw new RetrievalBudgetExceeded("response data");
         budget.responseBytes += size;
         throwIfTimeExceeded(budget);
-        return json;
+        return body;
     }
 
     const chunks = [];
     let size = 0;
-    for await (const chunk of response.body) {
-        size += Buffer.byteLength(chunk);
-        if (size > remainingBytes) {
-            response.body.destroy?.();
-            throw new RetrievalBudgetExceeded("response data");
+    try {
+        for await (const chunk of response.body) {
+            const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+            size += buffer.length;
+            if (size > remainingBytes) {
+                response.body.destroy?.();
+                throw new RetrievalBudgetExceeded("response data");
+            }
+            chunks.push(buffer);
         }
-        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    } catch (error) {
+        throw convertTimedOutAbort(error, budget, signal);
     }
     budget.responseBytes += size;
     throwIfTimeExceeded(budget);
-    try {
-        return JSON.parse(Buffer.concat(chunks).toString("utf8"));
-    } catch (error) {
-        throw new Error(`The wiki returned invalid JSON: ${error.message}`);
-    }
+    return Buffer.concat(chunks);
 }
 
 async function requestApi(wikiConfig, params, label, budget) {
@@ -86,20 +102,30 @@ async function requestApi(wikiConfig, params, label, budget) {
     const url = apiUrl.toString();
     throwIfTimeExceeded(budget);
     let response;
+    const signal = AbortSignal.timeout(Math.max(1, remainingTime(budget)));
     try {
         response = await fetch(url, {
             headers: { "User-Agent": getBotUserAgent() },
             validateDestination: true,
             logLabel: label,
-            signal: AbortSignal.timeout(Math.max(1, remainingTime(budget)))
+            signal
         });
     } catch (error) {
         if (remainingTime(budget) <= 0) throw new RetrievalBudgetExceeded("time");
         throw error;
     }
+    const body = await readResponseBody(response, budget, signal);
     if (!response.ok) throw new Error(`The wiki API returned HTTP ${response.status}.`);
-    await assertJsonResponse(response);
-    const json = await readJsonResponse(response, budget);
+    const contentType = response.headers.get("content-type") || "";
+    if (!/json/i.test(contentType)) {
+        throw new Error(`The wiki API returned a non-JSON response (${contentType || "(no content type)"}).`);
+    }
+    let json;
+    try {
+        json = JSON.parse(body.toString("utf8"));
+    } catch (error) {
+        throw new Error(`The wiki returned invalid JSON: ${error.message}`);
+    }
     if (json?.error) {
         const error = new Error(json.error.info || json.error.code || "The wiki API rejected the request.");
         error.code = String(json.error.code || "apierror");

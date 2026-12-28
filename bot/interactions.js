@@ -24,12 +24,18 @@ const { getWikiChoicesFor } = require("./commands.js");
 const { getServerCommandEnabled, isSpeedrunGameEnabled, getEnabledWikiKeys, getDefaultWikiKey, getServerWiki, getServerWikis, getServerConfig, getSavedConfig, getContribsEmoji, getGameShortcuts, getUserLookupConfig, getInterwikiRoles, getServerFeature, isWikiEnabled } = require("../functions/serverConfig.js");
 const { WIKIS, NOT_FOUND_DELETE_MS, COSMETIC } = require("../config.js");
 const { getBotUserAgent } = require("./name.js");
-const { fetch, truncateToParagraphs: truncateContentToParagraphs, assertJsonResponse, markEmojiInvalid } = require("../functions/utils/index.js");
+const { fetch, truncateToParagraphs: truncateContentToParagraphs, markEmojiInvalid } = require("../functions/utils/index.js");
 const { isPrivateAddress, assertPublicDestination } = require("../functions/utils/net.js");
-const { editInlineCard, deleteInlineCard } = require("../functions/inlineCardPublication.js");
+const {
+    editInlineCard,
+    deleteInlineCard,
+    getInlineCardPublication
+} = require("../functions/inlineCardPublication.js");
 
 const { ButtonBuilder, ButtonStyle, ActionRowBuilder, AttachmentBuilder, MessageFlags } = require("discord.js");
 
+const MAX_WIKI_DISCOVERY_BYTES = 64 * 1024;
+const MAX_AUTOCOMPLETE_RESPONSE_BYTES = 128 * 1024;
 
 const responseMap = new Map();
 const botToAuthorMap = new Map();
@@ -95,6 +101,41 @@ function isPublicHostname(host) {
     return !isPrivateAddress(lower);
 }
 
+async function readBoundedJsonResponse(response, maxBytes, requireJsonContentType = false) {
+    const contentType = response.headers.get("content-type") || "";
+    if (requireJsonContentType && !/json/i.test(contentType)) {
+        throw new Error("The wiki returned a non-JSON response.");
+    }
+    const contentLength = Number(response.headers.get("content-length"));
+    if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+        response.body?.cancel?.()?.catch?.(() => {});
+        response.body?.destroy?.();
+        throw new Error("The wiki response exceeded its size limit.");
+    }
+
+    let body;
+    if (response.body && typeof response.body[Symbol.asyncIterator] === "function") {
+        const chunks = [];
+        let size = 0;
+        for await (const chunk of response.body) {
+            const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+            size += buffer.length;
+            if (size > maxBytes) {
+                response.body.destroy?.();
+                throw new Error("The wiki response exceeded its size limit.");
+            }
+            chunks.push(buffer);
+        }
+        body = Buffer.concat(chunks);
+    } else if (typeof response.json === "function") {
+        body = Buffer.from(JSON.stringify(await response.json()));
+    } else {
+        body = Buffer.from(await response.arrayBuffer());
+    }
+    if (body.length > maxBytes) throw new Error("The wiki response exceeded its size limit.");
+    return JSON.parse(body.toString("utf8"));
+}
+
 const articlePathCache = new Map();
 const ARTICLE_PATH_CACHE_MS = 6 * 60 * 60 * 1000;
 
@@ -152,7 +193,7 @@ async function resolveWikiArticlePath(wikiConfig) {
                 logLabel: "resolveWikiArticlePath"
             });
             if (!res.ok) continue;
-            const general = (await res.json()).query?.general;
+            const general = (await readBoundedJsonResponse(res, MAX_WIKI_DISCOVERY_BYTES)).query?.general;
             if (!general) continue;
             let server = String(general.server || `https://${host}`).replace(/\/+$/, "");
             if (server.startsWith("//")) server = `https:${server}`;
@@ -236,9 +277,7 @@ async function fetchWikiChoices(wikiConfig, params, listKey, isFileSearch) {
             console.warn(`Wiki API returned ${res.status} for ${listKey} (${wikiConfig.apiEndpoint})`);
             return [];
         }
-        await assertJsonResponse(res);
-
-        const json = await res.json();
+        const json = await readBoundedJsonResponse(res, MAX_AUTOCOMPLETE_RESPONSE_BYTES, true);
         const items = json.query?.[listKey] || [];
         const results = [];
 
@@ -523,15 +562,32 @@ function checkCardOwner(interaction) {
     return true;
 }
 
-function scheduleNotFoundDeletion(response, target) {
+async function updateOwnedCard(interaction, publication, payload) {
+    const result = await editInlineCard(
+        interaction.message.id,
+        publication,
+        () => interaction.editReply(payload)
+    );
+    if (!result.published) {
+        return interaction.followUp({
+            content: "This card has been replaced. Use the controls on the current card.",
+            flags: MessageFlags.Ephemeral
+        }).catch(() => {});
+    }
+    return result.value;
+}
+
+function scheduleNotFoundDeletion(response, target, publication = null) {
     // single-link "not found" replies are temporary, and only regular
     // messages (not interactions) can be deleted by the bot.
     if (isInteractionTarget(target) || !response?.delete) return;
-    const deleteTimeout = setTimeout(() => response.delete().catch(() => {}), NOT_FOUND_DELETE_MS);
+    const deleteTimeout = setTimeout(() => {
+        deleteInlineCard(response.id, publication, () => response.delete()).catch(() => {});
+    }, NOT_FOUND_DELETE_MS);
     deleteTimeout.unref?.();
 }
 
-async function handleMultiplePageRequests(pageRequests, messageOrInteraction, botMessageToEdit = null, publication = null) {
+async function handleMultiplePageRequests(pageRequests, messageOrInteraction, botMessageToEdit = null, publication = null, onDeleted = null) {
     // confirm each page exists and keep its canonical title so button labels
     // use the page's real capitalisation instead of the text the user typed.
     const resolved = await Promise.all(pageRequests.map(async request => {
@@ -603,7 +659,8 @@ async function handleMultiplePageRequests(pageRequests, messageOrInteraction, bo
         }
     } else if (botMessageToEdit) {
         // nothing valid remains after an edit, so remove the stale button message.
-        await deleteInlineCard(botMessageToEdit.id, publication, () => botMessageToEdit.delete()).catch(() => {});
+        const result = await deleteInlineCard(botMessageToEdit.id, publication, () => botMessageToEdit.delete());
+        if (result.published) onDeleted?.();
     }
 
     // missing pages are reported in a separate, temporary message. when several
@@ -631,7 +688,7 @@ async function handleMultiplePageRequests(pageRequests, messageOrInteraction, bo
         } else {
             noticeResponse = await messageOrInteraction.channel?.send(notice);
         }
-        scheduleNotFoundDeletion(noticeResponse, messageOrInteraction);
+        scheduleNotFoundDeletion(noticeResponse, messageOrInteraction, publication);
     }
 
     return buttonsResponse;
@@ -1006,7 +1063,7 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
             });
         } else {
             const response = await smartReply({ content: `Page "${rawPageName}" not found on [${getWikiDisplayName(wikiConfig)}](<${wikiConfig.baseUrl}>).`, components: [], flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] }});
-            scheduleNotFoundDeletion(response, messageOrInteraction);
+            scheduleNotFoundDeletion(response, messageOrInteraction, publication);
             return response;
         }
 
@@ -1047,6 +1104,7 @@ async function handleInteraction(interaction) {
         if (!/^\d+$/.test(universeId || '') || !/^\d+$/.test(placeId || '') || !/^\d+$/.test(selectedPlaceId || '')) return;
         // only the user who ran /game may change the card.
         if (!checkCardOwner(interaction)) return;
+        const publication = getInlineCardPublication(interaction.message.id);
         try {
             await interaction.deferUpdate();
             const [places, iconUrl] = await Promise.all([
@@ -1057,7 +1115,11 @@ async function handleInteraction(interaction) {
             if (!place) {
                 return await interaction.followUp({ content: 'That place is no longer available.', flags: MessageFlags.Ephemeral }).catch(() => {});
             }
-            return await interaction.editReply(buildPlaceDetailsMessage({ universeId, placeId, place, places, iconUrl, guildId: interaction.guildId }));
+            return await updateOwnedCard(
+                interaction,
+                publication,
+                buildPlaceDetailsMessage({ universeId, placeId, place, places, iconUrl, guildId: interaction.guildId })
+            );
         } catch (err) {
             return sendInteractionError(interaction, err, 'game select');
         }
@@ -1069,13 +1131,14 @@ async function handleInteraction(interaction) {
         if (!/^\d+$/.test(placeId || '')) return;
         // only the user who ran /game may change the card.
         if (!checkCardOwner(interaction)) return;
+        const publication = getInlineCardPublication(interaction.message.id);
         try {
             await interaction.deferUpdate();
             const game = await fetchRobloxGame(placeId);
             if (game.error) {
                 return await interaction.followUp({ content: 'That game is no longer available.', flags: MessageFlags.Ephemeral }).catch(() => {});
             }
-            return await interaction.editReply(buildGameMessage(game, interaction.guildId));
+            return await updateOwnedCard(interaction, publication, buildGameMessage(game, interaction.guildId));
         } catch (err) {
             return sendInteractionError(interaction, err, 'game button');
         }
@@ -1167,6 +1230,14 @@ async function handleInteraction(interaction) {
             if (['editcount', 'heatmap'].includes(interaction.commandName) &&
                 !getServerCommandEnabled(interaction.guildId, interaction.commandName)) {
                 return interaction.respond([]).catch(() => {});
+            }
+            if (interaction.commandName === 'heatmap') {
+                const wikiKey = getInteractionWikiKey(interaction);
+                const heatmapConfig = getHeatmapConfig(interaction.guildId);
+                if (!isWikiEnabled(interaction.guildId, wikiKey) ||
+                    !canUseHeatmapOnWiki(interaction.guildId, wikiKey, heatmapConfig)) {
+                    return interaction.respond([]).catch(() => {});
+                }
             }
             const wikiConfig = await resolveWikiConfigAsync(interaction);
 

@@ -26,7 +26,9 @@ const { editInlineCard, isInlineCardPublicationCurrent } = require("./inlineCard
 
 const SESSION_TTL_MS = 20 * 60 * 1000;
 const MAX_SESSIONS = 500;
+const MAX_ACTIVE_HEATMAP_BUILDS = 4;
 const sessions = new Map();
+let activeHeatmapBuilds = 0;
 const PERIOD_LABELS = {
     "30d": "30 days",
     "90d": "90 days",
@@ -192,30 +194,41 @@ function buildHeatmapContainer(session, data, guildId, config, accentColor) {
 }
 
 async function buildHeatmapPayload(session, wikiConfig, guild, config) {
-    const data = await getHeatmapData(wikiConfig, session.username, {
-        period: session.period,
-        namespaceIds: session.namespaceIds,
-        maxHistory: config.maxHistory,
-        guildId: session.guildId
-    });
-    data.wikiName = wikiConfig.name;
-    data.wikiUrl = wikiConfig.articlePath;
-    let accentColor = null;
-    if (config.followProfilePictureAccent) {
-        accentColor = await getProfilePictureAccent(guild);
+    if (activeHeatmapBuilds >= MAX_ACTIVE_HEATMAP_BUILDS) {
+        const error = new Error("Too many heatmaps are currently being prepared.");
+        error.code = "HEATMAP_RETRIEVAL_BUSY";
+        throw error;
     }
-    const { container, imageOptions } = buildHeatmapContainer(session, data, session.guildId, config, accentColor);
-    const { png } = await renderHeatmapPng(imageOptions);
-    return {
-        components: [container],
-        files: [new AttachmentBuilder(png, { name: "contribution-heatmap.png" })],
-        attachments: [],
-        allowedMentions: { parse: [] }
-    };
+    activeHeatmapBuilds++;
+    try {
+        const data = await getHeatmapData(wikiConfig, session.username, {
+            period: session.period,
+            namespaceIds: session.namespaceIds,
+            maxHistory: config.maxHistory,
+            guildId: session.guildId
+        });
+        data.wikiName = wikiConfig.name;
+        data.wikiUrl = wikiConfig.articlePath;
+        let accentColor = null;
+        if (config.followProfilePictureAccent) {
+            accentColor = await getProfilePictureAccent(guild);
+        }
+        const { container, imageOptions } = buildHeatmapContainer(session, data, session.guildId, config, accentColor);
+        const { png } = await renderHeatmapPng(imageOptions);
+        return {
+            components: [container],
+            files: [new AttachmentBuilder(png, { name: "contribution-heatmap.png" })],
+            attachments: [],
+            allowedMentions: { parse: [] }
+        };
+    } finally {
+        activeHeatmapBuilds--;
+    }
 }
 
 function makeErrorMessage(error) {
     if (error?.code === "USER_NOT_FOUND") return "That wiki username was not found.";
+    if (error?.code === "HEATMAP_RETRIEVAL_BUSY") return "Heatmaps are busy right now. Please try again shortly.";
     if (error?.code === "HEATMAP_RETRIEVAL_BUDGET") {
         return "Heatmap retrieval exceeded its work limit before it could finish. Try a shorter period or fewer namespaces.";
     }
@@ -344,6 +357,15 @@ async function handleHeatmapInteraction(interaction) {
     }
     try {
         const payload = await buildHeatmapPayload(stagedSession, wikiConfig, interaction.guild, config);
+        const currentConfig = getHeatmapConfig(interaction.guildId);
+        if (!canUseHeatmapOnWiki(interaction.guildId, wikiKey, currentConfig) ||
+            (wikiKey && !isWikiEnabled(interaction.guildId, wikiKey))) {
+            await interaction.followUp({
+                content: "Heatmaps are disabled for this server or wiki.",
+                flags: MessageFlags.Ephemeral
+            }).catch(() => {});
+            return true;
+        }
         const result = await editInlineCard(session.messageId, session.publication, () => interaction.editReply(payload));
         if (result.published) {
             session.period = stagedSession.period;
@@ -480,5 +502,6 @@ module.exports = {
     buildHeatmapContainer,
     updateNamespaceSelection,
     SESSION_TTL_MS,
-    MAX_SESSIONS
+    MAX_SESSIONS,
+    MAX_ACTIVE_HEATMAP_BUILDS
 };

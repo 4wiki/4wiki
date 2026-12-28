@@ -2,9 +2,12 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const {
     beginInlineCardPublication,
+    cancelInlineCardPublication,
     editInlineCard,
     deleteInlineCard,
-    isInlineCardPublicationCurrent
+    finishInlineCardPublication,
+    isInlineCardPublicationCurrent,
+    setInlineCardPublication
 } = require("../functions/inlineCardPublication.js");
 
 test("stale inline card edits are skipped and current edits are serialized", async () => {
@@ -69,4 +72,67 @@ test("a current inline card deletion runs after an already-started component edi
     assert.equal(editResult.published, true);
     assert.equal(deleteResult.published, true);
     assert.deepEqual(operations, ["edit", "delete"]);
+});
+
+test("a source revision never repeats after its entry is evicted", () => {
+    const original = beginInlineCardPublication("source-a");
+    finishInlineCardPublication(original);
+    for (let index = 0; index < 1000; index++) {
+        const unrelated = beginInlineCardPublication(`unrelated-${index}`);
+        finishInlineCardPublication(unrelated);
+    }
+
+    const updated = beginInlineCardPublication("source-a");
+    assert.equal(isInlineCardPublicationCurrent(original), false);
+    assert.equal(isInlineCardPublicationCurrent(updated), true);
+    finishInlineCardPublication(updated);
+});
+
+test("pending source revisions survive unrelated revision churn", () => {
+    const pending = beginInlineCardPublication("pending-source");
+    for (let index = 0; index < 1000; index++) {
+        const unrelated = beginInlineCardPublication(`pending-unrelated-${index}`);
+        finishInlineCardPublication(unrelated);
+    }
+
+    assert.equal(isInlineCardPublicationCurrent(pending), true);
+    finishInlineCardPublication(pending);
+});
+
+test("cancelling an unpublished revision restores the prior card generation", () => {
+    const displayed = beginInlineCardPublication("cancel-source");
+    setInlineCardPublication("cancel-reply", displayed);
+    finishInlineCardPublication(displayed);
+    const replacement = beginInlineCardPublication("cancel-source");
+    const newerReplacement = beginInlineCardPublication("cancel-source");
+    assert.equal(isInlineCardPublicationCurrent(displayed), false);
+
+    assert.equal(cancelInlineCardPublication(newerReplacement), true);
+    assert.equal(isInlineCardPublicationCurrent(displayed), true);
+    assert.equal(cancelInlineCardPublication(replacement), false);
+    finishInlineCardPublication(newerReplacement);
+    finishInlineCardPublication(replacement);
+});
+
+test("cancelling a replacement restores a card revision published while it was pending", async () => {
+    const displayed = beginInlineCardPublication("racing-cancel-source");
+    setInlineCardPublication("racing-cancel-reply", displayed);
+    finishInlineCardPublication(displayed);
+    const firstReplacement = beginInlineCardPublication("racing-cancel-source");
+    let releaseWrite;
+    const writeStarted = new Promise(resolve => {
+        releaseWrite = resolve;
+    });
+    const write = editInlineCard("racing-cancel-reply", firstReplacement, async () => {
+        await writeStarted;
+    });
+    await new Promise(resolve => setImmediate(resolve));
+
+    const failedReplacement = beginInlineCardPublication("racing-cancel-source");
+    releaseWrite();
+    await write;
+    assert.equal(cancelInlineCardPublication(failedReplacement), true);
+    assert.equal(isInlineCardPublicationCurrent(firstReplacement), true);
+    finishInlineCardPublication(failedReplacement);
+    finishInlineCardPublication(firstReplacement);
 });

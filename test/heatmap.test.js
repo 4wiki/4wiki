@@ -2,12 +2,15 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const crypto = require("node:crypto");
 const zlib = require("node:zlib");
+const { Readable } = require("node:stream");
 const { createCanvas, GlobalFonts, loadImage } = require("@napi-rs/canvas");
 const utils = require("../functions/utils/index.js");
 
 const originalFetch = utils.fetch;
 let apiHandler = async () => ({});
+let responseGate = null;
 const requests = [];
+let responseOverride = null;
 function makeAvatarPng(color) {
     const canvas = createCanvas(8, 8);
     const context = canvas.getContext("2d");
@@ -20,6 +23,7 @@ const defaultAvatarPng = makeAvatarPng("#0000ff");
 utils.fetch = async rawUrl => {
     const url = new URL(rawUrl);
     requests.push(url);
+    if (responseOverride) return responseOverride(url);
     return {
         ok: true,
         status: 200,
@@ -27,7 +31,10 @@ utils.fetch = async rawUrl => {
         arrayBuffer: async () => url.pathname.includes("server-heatmap")
             ? serverAvatarPng
             : defaultAvatarPng,
-        json: async () => apiHandler(url)
+        json: async () => {
+            if (responseGate) await responseGate;
+            return apiHandler(url);
+        }
     };
 };
 
@@ -51,7 +58,8 @@ const {
     handleHeatmapInteraction,
     makeErrorMessage,
     buildHeatmapContainer,
-    updateNamespaceSelection
+    updateNamespaceSelection,
+    MAX_ACTIVE_HEATMAP_BUILDS
 } = require("../functions/heatmap.js");
 const { getProfilePictureAccent } = require("../bot/avatarAccent.js");
 const { buildEditCountContainer } = require("../functions/editCountNeue.js");
@@ -399,6 +407,210 @@ test("response-data cap stops retrieval and marks completed results truncated", 
     assert.equal(result.truncated, true);
 });
 
+test("heatmap builds enforce a process-wide concurrent admission limit", async () => {
+    requests.length = 0;
+    apiHandler = emptyApi;
+    let releaseResponses;
+    responseGate = new Promise(resolve => { releaseResponses = resolve; });
+    const config = {
+        enabled: true,
+        crossWikiSupport: true,
+        defaultPeriod: "30d",
+        namespaceFiltering: false,
+        maxHistory: 100,
+        followProfilePictureAccent: false
+    };
+    const sessions = Array.from({ length: MAX_ACTIVE_HEATMAP_BUILDS }, (_, index) => ({
+        guildId: "concurrent-heatmaps",
+        wikiKey: "concurrent-wiki",
+        username: `ConcurrentUser${index}`,
+        period: "30d",
+        namespaceIds: [],
+        namespacePage: 0,
+        pageNamespaceIds: [],
+        token: String(index).padStart(12, "0")
+    }));
+    let builds = [];
+    try {
+        builds = sessions.map(session => showHeatmapDirect({ guildId: session.guildId }, {
+            ...session,
+            wikiConfig: wiki(),
+            config
+        }));
+        for (let attempt = 0; attempt < 20 &&
+            requests.filter(url => url.searchParams.get("list") === "users").length < MAX_ACTIVE_HEATMAP_BUILDS;
+            attempt++) {
+            await new Promise(resolve => setImmediate(resolve));
+        }
+        assert.equal(
+            requests.filter(url => url.searchParams.get("list") === "users").length,
+            MAX_ACTIVE_HEATMAP_BUILDS
+        );
+        await assert.rejects(
+            showHeatmapDirect({ guildId: "concurrent-heatmaps" }, {
+                ...sessions[0],
+                wikiConfig: wiki(),
+                config,
+                username: "RejectedUser",
+                token: "999999999999"
+            }),
+            error => error.code === "HEATMAP_RETRIEVAL_BUSY"
+        );
+    } finally {
+        releaseResponses();
+        responseGate = null;
+    }
+    await Promise.all(builds);
+});
+
+test("non-JSON contribution bodies are bounded by the response budget", async () => {
+    requests.length = 0;
+    let consumedChunks = 0;
+    responseOverride = url => {
+        if (url.searchParams.get("list") === "users") {
+            return {
+                ok: true,
+                status: 200,
+                headers: { get: name => name.toLowerCase() === "content-type" ? "application/json" : null },
+                json: async () => ({ query: { users: [{ name: "LargeUser" }] } })
+            };
+        }
+        return {
+            ok: true,
+            status: 200,
+            headers: { get: name => name.toLowerCase() === "content-type" ? "text/html" : null },
+            body: Readable.from((async function* () {
+                for (let index = 0; index < 20; index++) {
+                    consumedChunks++;
+                    yield Buffer.alloc(20, 65);
+                }
+            })())
+        };
+    };
+    try {
+        const result = await fetchContributions(wiki(), "LargeUser", {
+            maxResponseBytes: 100,
+            now: new Date("2025-01-02T00:00:00Z")
+        });
+        assert.deepEqual(result.contributions, []);
+        assert.equal(result.truncationReason, "response_limit");
+        assert.ok(consumedChunks < 20);
+    } finally {
+        responseOverride = null;
+    }
+});
+
+test("HTTP error bodies are bounded by the response budget", async () => {
+    responseOverride = url => {
+        if (url.searchParams.get("list") === "users") {
+            return {
+                ok: true,
+                status: 200,
+                headers: { get: name => name.toLowerCase() === "content-type" ? "application/json" : null },
+                json: async () => ({ query: { users: [{ name: "ErrorUser" }] } })
+            };
+        }
+        return {
+            ok: false,
+            status: 503,
+            headers: { get: name => name.toLowerCase() === "content-type" ? "text/plain" : null },
+            body: Readable.from([Buffer.alloc(500, 65)])
+        };
+    };
+    try {
+        const result = await fetchContributions(wiki(), "ErrorUser", {
+            maxResponseBytes: 120,
+            now: new Date("2025-01-02T00:00:00Z")
+        });
+        assert.deepEqual(result.contributions, []);
+        assert.equal(result.truncated, true);
+        assert.equal(result.truncationReason, "response_limit");
+    } finally {
+        responseOverride = null;
+    }
+});
+
+test("an AbortError while reading a contribution body becomes time-limit truncation", async () => {
+    responseOverride = url => {
+        if (url.searchParams.get("list") === "users") {
+            return {
+                ok: true,
+                status: 200,
+                headers: { get: name => name.toLowerCase() === "content-type" ? "application/json" : null },
+                json: async () => ({ query: { users: [{ name: "TimedUser" }] } })
+            };
+        }
+        if (!url.searchParams.has("uccontinue")) {
+            return {
+                ok: true,
+                status: 200,
+                headers: { get: name => name.toLowerCase() === "content-type" ? "application/json" : null },
+                body: Readable.from([Buffer.from(JSON.stringify({
+                    query: {
+                        namespaces: [{ id: 0, name: "Main" }],
+                        usercontribs: [{
+                            revid: 1,
+                            title: "Completed page",
+                            timestamp: "2025-01-02T00:00:00Z",
+                            ns: 0
+                        }]
+                    },
+                    continue: { continue: "-||", uccontinue: "next-page" }
+                }))])
+            };
+        }
+        return {
+            ok: true,
+            status: 200,
+            headers: { get: name => name.toLowerCase() === "content-type" ? "application/json" : null },
+            body: Readable.from((async function* () {
+                await new Promise(resolve => setTimeout(resolve, 250));
+                throw new DOMException("The operation was aborted.", "AbortError");
+            })())
+        };
+    };
+    try {
+        const result = await fetchContributions(wiki(), "TimedUser", {
+            maxDurationMs: 200,
+            now: new Date("2025-01-02T00:00:00Z")
+        });
+        assert.deepEqual(result.contributions.map(item => item.title), ["Completed page"]);
+        assert.equal(result.truncated, true);
+        assert.equal(result.truncationReason, "time_limit");
+    } finally {
+        responseOverride = null;
+    }
+});
+
+test("non-timeout AbortErrors while reading contribution bodies still propagate", async () => {
+    responseOverride = url => {
+        if (url.searchParams.get("list") === "users") {
+            return {
+                ok: true,
+                status: 200,
+                headers: { get: name => name.toLowerCase() === "content-type" ? "application/json" : null },
+                json: async () => ({ query: { users: [{ name: "AbortUser" }] } })
+            };
+        }
+        return {
+            ok: true,
+            status: 200,
+            headers: { get: name => name.toLowerCase() === "content-type" ? "application/json" : null },
+            body: Readable.from((async function* () {
+                throw new DOMException("The operation was aborted.", "AbortError");
+            })())
+        };
+    };
+    try {
+        await assert.rejects(
+            fetchContributions(wiki(), "AbortUser", { maxDurationMs: 10_000 }),
+            error => error.name === "AbortError"
+        );
+    } finally {
+        responseOverride = null;
+    }
+});
+
 test("talk and system namespace edits do not consume the contribution history cap", async () => {
     apiHandler = url => {
         if (url.searchParams.get("list") === "users") {
@@ -660,6 +872,11 @@ test("configuration transfer versions heatmap settings and rejects unknown compa
     const exported = JSON.parse(zlib.brotliDecompressSync(Buffer.from(body, "base64url")).toString("utf8"));
     assert.equal(exported.v, 3);
     assert.deepEqual(importConfig(code), { heatmap: { crossWikiSupport: false } });
+
+    const legacyCompatibleCode = exportConfig({ defaultWiki: "main" });
+    const [, legacyCompatibleBody] = legacyCompatibleCode.split(".");
+    const legacyCompatible = JSON.parse(zlib.brotliDecompressSync(Buffer.from(legacyCompatibleBody, "base64url")).toString("utf8"));
+    assert.equal(legacyCompatible.v, 2);
 
     const legacyBody = zlib.brotliCompressSync(Buffer.from(JSON.stringify({ v: 2, c: { d: "main" } }))).toString("base64url");
     const legacyCode = `WGC1.${legacyBody}.${crypto.createHash("sha256").update(legacyBody).digest("hex").slice(0, 8)}`;

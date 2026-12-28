@@ -111,7 +111,9 @@ function expandConfig(compact) {
 }
 
 function exportConfig(config) {
-    const payload = JSON.stringify({ v: CODE_VERSION, c: compactConfig(config) });
+    const compact = compactConfig(config);
+    const version = compact.hm === undefined ? 2 : CODE_VERSION;
+    const payload = JSON.stringify({ v: version, c: compact });
     const body = zlib.brotliCompressSync(Buffer.from(payload, "utf8"), {
         params: {
             [zlib.constants.BROTLI_PARAM_QUALITY]: 11,

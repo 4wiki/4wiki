@@ -1,16 +1,47 @@
 const revisions = new Map();
+const publishedRevisions = new Map();
 const editQueues = new Map();
+const cardPublications = new Map();
+const activePublications = new Map();
 const MAX_TRACKED_REVISIONS = 1000;
+let nextRevision = 0n;
 
 function beginInlineCardPublication(sourceMessageId) {
     const sourceId = String(sourceMessageId || "");
-    const revision = (revisions.get(sourceId) || 0) + 1;
+    const revision = ++nextRevision;
     revisions.delete(sourceId);
     revisions.set(sourceId, revision);
+    activePublications.set(sourceId, (activePublications.get(sourceId) || 0) + 1);
     while (revisions.size > MAX_TRACKED_REVISIONS) {
-        revisions.delete(revisions.keys().next().value);
+        const evictableSource = [...revisions.keys()].find(key => !activePublications.has(key));
+        if (evictableSource === undefined) break;
+        revisions.delete(evictableSource);
+        publishedRevisions.delete(evictableSource);
     }
     return { sourceMessageId: sourceId, revision };
+}
+
+function cancelInlineCardPublication(publication) {
+    if (!publication || !isInlineCardPublicationCurrent(publication)) return false;
+    const sourceId = String(publication.sourceMessageId);
+    const publishedRevision = publishedRevisions.get(sourceId);
+    if (publishedRevision === undefined) revisions.delete(sourceId);
+    else revisions.set(sourceId, publishedRevision);
+    return true;
+}
+
+function finishInlineCardPublication(publication) {
+    if (!publication) return;
+    const sourceId = String(publication.sourceMessageId);
+    const activeCount = activePublications.get(sourceId) || 0;
+    if (activeCount <= 1) activePublications.delete(sourceId);
+    else activePublications.set(sourceId, activeCount - 1);
+    while (revisions.size > MAX_TRACKED_REVISIONS) {
+        const evictableSource = [...revisions.keys()].find(key => !activePublications.has(key));
+        if (evictableSource === undefined) break;
+        revisions.delete(evictableSource);
+        publishedRevisions.delete(evictableSource);
+    }
 }
 
 function isInlineCardPublicationCurrent(publication) {
@@ -24,7 +55,9 @@ async function publishInlineCardOperation(messageId, publication, write) {
     const previous = editQueues.get(key) || Promise.resolve();
     const queuedOperation = previous.catch(() => {}).then(async () => {
         if (!isInlineCardPublicationCurrent(publication)) return { published: false, value: null };
-        return { published: true, value: await write() };
+        const value = await write();
+        publishedRevisions.set(String(publication.sourceMessageId), publication.revision);
+        return { published: true, value };
     });
     editQueues.set(key, queuedOperation);
     try {
@@ -42,9 +75,28 @@ function deleteInlineCard(messageId, publication, remove) {
     return publishInlineCardOperation(messageId, publication, remove);
 }
 
+function setInlineCardPublication(messageId, publication) {
+    if (!publication) return;
+    const key = String(messageId || "");
+    cardPublications.delete(key);
+    cardPublications.set(key, publication);
+    publishedRevisions.set(String(publication.sourceMessageId), publication.revision);
+    while (cardPublications.size > MAX_TRACKED_REVISIONS) {
+        cardPublications.delete(cardPublications.keys().next().value);
+    }
+}
+
+function getInlineCardPublication(messageId) {
+    return cardPublications.get(String(messageId || "")) || null;
+}
+
 module.exports = {
     beginInlineCardPublication,
+    cancelInlineCardPublication,
+    finishInlineCardPublication,
     isInlineCardPublicationCurrent,
     editInlineCard,
-    deleteInlineCard
+    deleteInlineCard,
+    setInlineCardPublication,
+    getInlineCardPublication
 };
