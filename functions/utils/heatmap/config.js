@@ -5,7 +5,7 @@ const DEFAULT_HEATMAP_CONFIG = Object.freeze({
     enabled: true,
     defaultPeriod: "30d",
     namespaceFiltering: false,
-    maxHistory: 5000,
+    maxHistory: 8000,
     followProfilePictureAccent: false,
     backgroundColor: null
 });

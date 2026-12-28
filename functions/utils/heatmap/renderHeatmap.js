@@ -1,4 +1,4 @@
-const { createCanvas, GlobalFonts } = require("@napi-rs/canvas");
+const { createCanvas, GlobalFonts, loadImage } = require("@napi-rs/canvas");
 const { addUtcDays, utcDateKey } = require("./processContributions.js");
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -204,7 +204,8 @@ async function renderHeatmapPng({
     backgroundColor = null,
     truncated = false,
     truncationReason = "history",
-    maxHistory = 0
+    maxHistory = 0,
+    logoBuffer = null
 }) {
     const palette = makePalette(theme, accentColor, backgroundColor);
     const start = new Date(`${startDate}T00:00:00.000Z`);
@@ -299,7 +300,7 @@ async function renderHeatmapPng({
         ? wrapText(
             measureContext,
             truncationReason === "history"
-                ? `History capped at ${formatNumber(maxHistory)} revisions; earlier activity may be omitted.`
+                ? `History capped at ${formatNumber(maxHistory)} edits; earlier activity may be omitted.`
                 : truncationReason === "render_span"
                     ? "All-time display is limited to 100 years; earlier activity may be omitted."
                 : "History retrieval was truncated by the work budget; earlier activity may be omitted.",
@@ -316,6 +317,40 @@ async function renderHeatmapPng({
     context.scale(scale, scale);
     context.fillStyle = palette.background;
     context.fillRect(0, 0, width, height);
+
+    if (logoBuffer) {
+        try {
+            const logo = await loadImage(logoBuffer);
+            const logoWidth = Math.min(336, Math.round(width * 0.736));
+            const logoHeight = Math.min(264, Math.round(height * 0.608));
+            const ratio = Math.min(logoWidth / logo.width, logoHeight / logo.height);
+            const drawWidth = Math.max(1, Math.round(logo.width * ratio));
+            const drawHeight = Math.max(1, Math.round(logo.height * ratio));
+            const mask = createCanvas(drawWidth, drawHeight);
+            const maskContext = mask.getContext("2d");
+            maskContext.drawImage(logo, 0, 0, drawWidth, drawHeight);
+            maskContext.globalCompositeOperation = "destination-in";
+            const radius = Math.max(drawWidth, drawHeight) * 0.55;
+            const gradient = maskContext.createRadialGradient(
+                drawWidth / 2, drawHeight / 2, 0,
+                drawWidth / 2, drawHeight / 2, radius
+            );
+            gradient.addColorStop(0, "rgba(255,255,255,0.72)");
+            gradient.addColorStop(0.48, "rgba(255,255,255,0.34)");
+            gradient.addColorStop(0.8, "rgba(255,255,255,0.1)");
+            gradient.addColorStop(1, "rgba(255,255,255,0)");
+            maskContext.fillStyle = gradient;
+            maskContext.fillRect(0, 0, drawWidth, drawHeight);
+
+            context.save();
+            context.globalAlpha = 0.2;
+            context.filter = "blur(6px)";
+            context.drawImage(mask, width - drawWidth + width * 0.1, -height * 0.1);
+            context.restore();
+        } catch (error) {
+            console.warn("Could not render wiki logo in heatmap:", error.message);
+        }
+    }
 
     context.fillStyle = palette.text;
     context.font = '700 18px "Google Sans Flex", Arial, sans-serif';

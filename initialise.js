@@ -8,6 +8,7 @@ const {
     cancelInlineCardPublication,
     editInlineCard,
     finishInlineCardPublication,
+    isInlineCardPublicationCurrent,
     setInlineCardPublication
 } = require("./functions/inlineCardPublication.js");
 const { findSyntaxMatches } = require("./bot/messageParser.js");
@@ -367,7 +368,7 @@ client.on("messageUpdate", async (oldMessage, newMessage) => {
         // an edited game link refreshes the card instead of leaving it stale.
         if (gameInputs.length > 0 && pageRequests.length === 0) {
             const response = await handleGameRequest(gameInputs[0], newMessage, botMessage, publication);
-            if (response?.id) {
+            if (response?.id && isInlineCardPublicationCurrent(publication)) {
                 responseMap.set(newMessage.id, response.id);
                 pruneMap(responseMap);
                 setInlineCardPublication(response.id, publication);
@@ -382,12 +383,14 @@ client.on("messageUpdate", async (oldMessage, newMessage) => {
         const { wikiConfig, rawPageName } = res;
         const response = pageRequests.length > 1
             ? await handleMultiplePageRequests(pageRequests, newMessage, botMessage, publication, () => {
-                responseMap.delete(newMessage.id);
-                publicationWritten = true;
+                if (isInlineCardPublicationCurrent(publication)) {
+                    responseMap.delete(newMessage.id);
+                    publicationWritten = true;
+                }
             })
             : await handleUserRequest(wikiConfig, rawPageName, newMessage, botMessage, null, publication);
-        trackCardOwner(response, newMessage.author.id);
-        if (response?.id) {
+        if (response?.id && isInlineCardPublicationCurrent(publication)) {
+            trackCardOwner(response, newMessage.author.id);
             responseMap.set(newMessage.id, response.id);
             pruneMap(responseMap);
             setInlineCardPublication(response.id, publication);

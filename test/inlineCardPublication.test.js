@@ -99,6 +99,21 @@ test("pending source revisions survive unrelated revision churn", () => {
     finishInlineCardPublication(pending);
 });
 
+test("an older card publication cannot replace a newer published revision", async () => {
+    const older = beginInlineCardPublication("racing-card-source");
+    finishInlineCardPublication(older);
+    const newer = beginInlineCardPublication("racing-card-source");
+
+    setInlineCardPublication("newer-reply", newer);
+    setInlineCardPublication("older-reply", older);
+
+    assert.equal(cancelInlineCardPublication(newer), true);
+    assert.equal(isInlineCardPublicationCurrent(newer), true);
+    assert.equal(cancelInlineCardPublication(older), false);
+    finishInlineCardPublication(newer);
+    finishInlineCardPublication(older);
+});
+
 test("cancelling an unpublished revision restores the prior card generation", () => {
     const displayed = beginInlineCardPublication("cancel-source");
     setInlineCardPublication("cancel-reply", displayed);

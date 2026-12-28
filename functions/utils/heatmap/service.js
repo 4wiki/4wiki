@@ -55,7 +55,7 @@ async function getHeatmapData(wikiConfig, username, {
     period = "30d",
     namespaceId = null,
     namespaceIds,
-    maxHistory = 5000,
+    maxHistory = 8000,
     guildId = "",
     now = new Date()
 } = {}) {

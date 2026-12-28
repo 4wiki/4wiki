@@ -20,6 +20,7 @@ const { getHeatmapConfig, PERIODS } = require("./utils/heatmap/config.js");
 const { getHeatmapData } = require("./utils/heatmap/service.js");
 const { getGridRange, PERIODS: PERIOD_DETAILS } = require("./utils/heatmap/processContributions.js");
 const { renderHeatmapPng } = require("./utils/heatmap/renderHeatmap.js");
+const { getWikiLogoImage } = require("./wikiStats.js");
 const { getProfilePictureAccent } = require("../bot/avatarAccent.js");
 const { getServerWiki, isWikiEnabled } = require("./serverConfig.js");
 const { editInlineCard, isInlineCardPublicationCurrent } = require("./inlineCardPublication.js");
@@ -113,7 +114,7 @@ function buildHeatmapContainer(session, data, guildId, config, accentColor) {
     const cappedNote = data.truncated
         ? data.truncationReason && data.truncationReason !== "history"
             ? "\n-# History retrieval was truncated by the work budget; earlier activity may be omitted."
-            : `\n-# History capped at ${data.maxHistory.toLocaleString("en-US")} revisions.`
+            : `\n-# History capped at ${data.maxHistory.toLocaleString("en-US")} edits.`
         : "";
     const wikiLabel = escapeMarkdown(data.wikiName || "Wiki");
     const wikiLink = data.wikiUrl ? `[${wikiLabel}](${data.wikiUrl})` : wikiLabel;
@@ -188,7 +189,8 @@ function buildHeatmapContainer(session, data, guildId, config, accentColor) {
             backgroundColor: config.backgroundColor || (config.followProfilePictureAccent ? null : "#0a0a0c"),
             truncated: data.truncated,
             truncationReason: data.truncationReason,
-            maxHistory: data.maxHistory
+            maxHistory: data.maxHistory,
+            logoBuffer: data.logoBuffer
         }
     };
 }
@@ -201,14 +203,21 @@ async function buildHeatmapPayload(session, wikiConfig, guild, config) {
     }
     activeHeatmapBuilds++;
     try {
-        const data = await getHeatmapData(wikiConfig, session.username, {
-            period: session.period,
-            namespaceIds: session.namespaceIds,
-            maxHistory: config.maxHistory,
-            guildId: session.guildId
-        });
+        const [data, logoBuffer] = await Promise.all([
+            getHeatmapData(wikiConfig, session.username, {
+                period: session.period,
+                namespaceIds: session.namespaceIds,
+                maxHistory: config.maxHistory,
+                guildId: session.guildId
+            }),
+            getWikiLogoImage(wikiConfig).catch(error => {
+                console.warn("Could not load wiki logo for heatmap:", error.message);
+                return null;
+            })
+        ]);
         data.wikiName = wikiConfig.name;
         data.wikiUrl = wikiConfig.articlePath;
+        data.logoBuffer = logoBuffer;
         let accentColor = null;
         if (config.followProfilePictureAccent) {
             accentColor = await getProfilePictureAccent(guild);
@@ -475,7 +484,7 @@ registerPanelModal("heatmap", (guild, { modal }) => {
             new LabelBuilder().setLabel("Background color")
                 .setDescription("Leave empty for #0a0a0c; enable profile picture accent for a matching background.")
                 .setColorPickerComponent(colorPicker),
-            new LabelBuilder().setLabel("Maximum history (100-20,000 revisions)").setTextInputComponent(
+            new LabelBuilder().setLabel("Maximum history (100-20,000 edits)").setTextInputComponent(
                 textInput({ id: "heatmapMaxHistory", value: String(config.maxHistory), required: true })
             )
         );

@@ -49,6 +49,14 @@ function isInlineCardPublicationCurrent(publication) {
         revisions.get(String(publication.sourceMessageId)) === publication.revision;
 }
 
+function recordPublishedRevision(sourceMessageId, revision) {
+    const sourceId = String(sourceMessageId);
+    const publishedRevision = publishedRevisions.get(sourceId);
+    if (publishedRevision === undefined || revision >= publishedRevision) {
+        publishedRevisions.set(sourceId, revision);
+    }
+}
+
 async function publishInlineCardOperation(messageId, publication, write) {
     if (!publication) return { published: true, value: await write() };
     const key = String(messageId || "");
@@ -56,7 +64,7 @@ async function publishInlineCardOperation(messageId, publication, write) {
     const queuedOperation = previous.catch(() => {}).then(async () => {
         if (!isInlineCardPublicationCurrent(publication)) return { published: false, value: null };
         const value = await write();
-        publishedRevisions.set(String(publication.sourceMessageId), publication.revision);
+        recordPublishedRevision(publication.sourceMessageId, publication.revision);
         return { published: true, value };
     });
     editQueues.set(key, queuedOperation);
@@ -80,7 +88,7 @@ function setInlineCardPublication(messageId, publication) {
     const key = String(messageId || "");
     cardPublications.delete(key);
     cardPublications.set(key, publication);
-    publishedRevisions.set(String(publication.sourceMessageId), publication.revision);
+    recordPublishedRevision(publication.sourceMessageId, publication.revision);
     while (cardPublications.size > MAX_TRACKED_REVISIONS) {
         cardPublications.delete(cardPublications.keys().next().value);
     }

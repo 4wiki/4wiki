@@ -168,7 +168,7 @@ async function fetchContributions(wikiConfig, username, {
     period = "30d",
     namespaceId = null,
     namespaceIds,
-    maxHistory = 5000,
+    maxHistory = 8000,
     now = new Date(),
     maxPages = MAX_CONTRIBUTION_PAGES,
     maxDurationMs = MAX_RETRIEVAL_TIME_MS,
@@ -274,8 +274,86 @@ async function fetchContributions(wikiConfig, username, {
         if (stopAllNamespaces) break;
     }
 
-    const uniqueContributions = [...new Map(contributions.map(item => [
-        item.revid ?? `${item.ns}:${item.timestamp}:${item.title}`,
+    const uploadEvents = [];
+    if (!selectedNamespaceIds || selectedNamespaceIds.includes(6)) {
+        const uploadParams = new URLSearchParams({
+            action: "query",
+            format: "json",
+            formatversion: "2",
+            list: "logevents",
+            letype: "upload",
+            leuser: canonicalUsername,
+            lenamespace: "6",
+            leprop: "ids|title|type|user|timestamp",
+            lelimit: "max",
+            ledir: "older",
+            lestart: range.end.toISOString()
+        });
+        if (range.start) uploadParams.set("leend", range.start.toISOString());
+        const seenContinuations = new Set();
+        let uploadPages = 0;
+        for (;;) {
+            if (uploadPages >= maxPages) {
+                truncated = true;
+                truncationReason ||= "page_limit";
+                break;
+            }
+            let json;
+            try {
+                json = await requestApi(wikiConfig, uploadParams, "heatmapUploads", budget);
+            } catch (error) {
+                if (error.code !== "HEATMAP_RETRIEVAL_BUDGET") throw error;
+                truncated = true;
+                truncationReason = error.limit === "time"
+                    ? "time_limit"
+                    : error.limit === "response data" ? "response_limit" : "page_limit";
+                break;
+            }
+            uploadPages++;
+            const batch = json.query?.logevents;
+            if (!Array.isArray(batch)) throw new Error("The wiki returned an invalid upload log response.");
+            for (const item of batch) {
+                const logid = Number(item?.logid);
+                if (!item || !Number.isInteger(logid) || logid < 1 ||
+                    typeof item.title !== "string" || typeof item.timestamp !== "string" ||
+                    Number(item.ns) !== 6) {
+                    throw new Error("The wiki returned malformed upload log data.");
+                }
+                if (uploadEvents.length >= maxHistory) {
+                    truncated = true;
+                    truncationReason ||= "history";
+                    break;
+                }
+                uploadEvents.push({
+                    logid,
+                    title: item.title,
+                    timestamp: item.timestamp,
+                    ns: 6,
+                    type: "upload"
+                });
+            }
+            if (!json.continue || uploadEvents.length >= maxHistory) {
+                if (json.continue && uploadEvents.length >= maxHistory) {
+                    truncated = true;
+                    truncationReason ||= "history";
+                }
+                break;
+            }
+            const continuationKey = JSON.stringify(json.continue);
+            if (seenContinuations.has(continuationKey)) {
+                throw new Error("The wiki repeated a continuation token; the upload history could not be completed.");
+            }
+            seenContinuations.add(continuationKey);
+            for (const [key, value] of Object.entries(json.continue)) uploadParams.set(key, String(value));
+        }
+    }
+
+    const uniqueContributions = [...new Map([...contributions, ...uploadEvents].map(item => [
+        item.revid !== undefined
+            ? `revision:${item.revid}`
+            : item.logid !== undefined
+                ? `upload:${item.logid}`
+                : `${item.ns}:${item.timestamp}:${item.title}`,
         item
     ])).values()]
         .sort((left, right) => right.timestamp.localeCompare(left.timestamp));

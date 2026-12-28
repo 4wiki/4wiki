@@ -8,6 +8,7 @@ const utils = require("../functions/utils/index.js");
 
 const originalFetch = utils.fetch;
 let apiHandler = async () => ({});
+let uploadEventHandler = async () => ({ query: { logevents: [] } });
 let responseGate = null;
 const requests = [];
 let responseOverride = null;
@@ -33,7 +34,9 @@ utils.fetch = async rawUrl => {
             : defaultAvatarPng,
         json: async () => {
             if (responseGate) await responseGate;
-            return apiHandler(url);
+            return url.searchParams.get("list") === "logevents"
+                ? uploadEventHandler(url)
+                : apiHandler(url);
         }
     };
 };
@@ -62,6 +65,7 @@ const {
     updateNamespaceSelection,
     MAX_ACTIVE_HEATMAP_BUILDS
 } = require("../functions/heatmap.js");
+const { getWikiLogoImage } = require("../functions/wikiStats.js");
 const { getProfilePictureAccent } = require("../bot/avatarAccent.js");
 const { buildEditCountContainer } = require("../functions/editCountNeue.js");
 const { exportConfig, importConfig } = require("../functions/configTransfer.js");
@@ -266,6 +270,88 @@ test("multiple namespace filters fetch and merge each selected namespace", async
     assert.deepEqual(contributionRequests.map(url => url.searchParams.get("ucnamespace")).sort(), ["0", "2"]);
     assert.deepEqual(result.contributions.map(item => item.ns), [2, 0]);
     assert.equal(result.truncated, false);
+});
+
+test("upload and reupload events count as File activity and follow namespace filters", async () => {
+    requests.length = 0;
+    let uploadQueries = 0;
+    apiHandler = url => {
+        if (url.searchParams.get("list") === "users") {
+            return { query: { users: [{ name: "Uploader" }] } };
+        }
+        const revisions = [
+            { revid: 1, title: "File:Example.png", timestamp: "2025-01-30T00:00:00Z", ns: 6 },
+            { revid: 2, title: "Main Page", timestamp: "2025-01-29T00:00:00Z", ns: 0 }
+        ];
+        const namespaceId = url.searchParams.get("ucnamespace");
+        return {
+            query: {
+                namespaces: [
+                    { id: 0, name: "Main" },
+                    { id: 6, name: "File" }
+                ],
+                usercontribs: namespaceId === null
+                    ? revisions
+                    : revisions.filter(item => String(item.ns) === namespaceId)
+            }
+        };
+    };
+    uploadEventHandler = url => {
+        uploadQueries++;
+        if (url.searchParams.has("lecontinue")) {
+            return {
+                query: {
+                    logevents: [
+                        { logid: 102, ns: 6, title: "File:Example.png", timestamp: "2025-01-31T12:00:00Z" }
+                    ]
+                }
+            };
+        }
+        return {
+            query: {
+                logevents: [
+                    { logid: 101, ns: 6, title: "File:Example.png", timestamp: "2025-01-30T12:00:00Z" }
+                ]
+            },
+            continue: { continue: "||", lecontinue: "upload-continuation" }
+        };
+    };
+
+    try {
+        const options = { period: "30d", maxHistory: 10, now: new Date("2025-01-31T12:00:00Z") };
+        const allNamespaces = await fetchContributions(wiki(), "Uploader", options);
+        assert.equal(allNamespaces.contributions.filter(item => item.type === "upload").length, 2);
+        assert.equal(processContributions(allNamespaces.contributions, {
+            startDate: "2025-01-02",
+            endDate: "2025-01-31"
+        }).total, 4);
+        assert.ok(allNamespaces.namespaces.some(namespace => namespace.id === 6));
+        const uploadRequests = requests.filter(url => url.searchParams.get("list") === "logevents");
+        const uploadRequest = uploadRequests[0];
+        assert.equal(uploadRequest.searchParams.get("letype"), "upload");
+        assert.equal(uploadRequest.searchParams.get("leuser"), "Uploader");
+        assert.equal(uploadRequest.searchParams.get("lenamespace"), "6");
+        assert.equal(uploadRequest.searchParams.get("leprop"), "ids|title|type|user|timestamp");
+        assert.equal(uploadRequests[1].searchParams.get("lecontinue"), "upload-continuation");
+        assert.equal(uploadQueries, 2);
+
+        const withoutFile = await fetchContributions(wiki(), "Uploader", {
+            ...options,
+            namespaceIds: [0]
+        });
+        assert.deepEqual(withoutFile.contributions.map(item => item.ns), [0]);
+        assert.equal(uploadQueries, 2);
+
+        const onlyFile = await fetchContributions(wiki(), "Uploader", {
+            ...options,
+            namespaceIds: [6]
+        });
+        assert.equal(onlyFile.contributions.length, 3);
+        assert.equal(onlyFile.contributions.filter(item => item.type === "upload").length, 2);
+        assert.equal(uploadQueries, 4);
+    } finally {
+        uploadEventHandler = async () => ({ query: { logevents: [] } });
+    }
 });
 
 test("missing users are distinguished from valid users with no contributions", async () => {
@@ -666,7 +752,7 @@ test("heatmap cache separates guilds, wikis, users and namespace filters", async
         getHeatmapData(baseWiki, "User", options)
     ]);
     const firstRequestCount = requests.length;
-    assert.equal(firstRequestCount, 2);
+    assert.equal(firstRequestCount, 3);
 
     await getHeatmapData(wiki("https://other.example/w/api.php"), "User", options);
     await getHeatmapData(baseWiki, "OtherUser", options);
@@ -678,7 +764,7 @@ test("heatmap cache separates guilds, wikis, users and namespace filters", async
     await getHeatmapData(baseWiki, "User", { ...options, namespaceIds: [2, 0] });
     assert.equal(requests.length, afterMultipleNamespaces);
     await getHeatmapData(baseWiki, "User", { ...options, guildId: "guild-b" });
-    assert.equal(requests.length, 2 + 2 + 2 + 2 + 3 + 2);
+    assert.equal(requests.length, 3 + 3 + 3 + 2 + 3 + 3);
 });
 
 test("heatmap cache keys preserve endpoint path and username case", async () => {
@@ -692,11 +778,11 @@ test("heatmap cache keys preserve endpoint path and username case", async () => 
     await getHeatmapData(wiki("https://wiki.example/wiki/api.php"), "user", options);
     await getHeatmapData(wiki("HTTPS://WIKI.EXAMPLE/wiki/api.php"), "user", options);
 
-    assert.equal(requests.length, 6);
+    assert.equal(requests.length, 9);
     assert.deepEqual(requests.map(url => url.pathname), [
-        "/Wiki/api.php", "/Wiki/api.php",
-        "/wiki/api.php", "/wiki/api.php",
-        "/wiki/api.php", "/wiki/api.php"
+        "/Wiki/api.php", "/Wiki/api.php", "/Wiki/api.php",
+        "/wiki/api.php", "/wiki/api.php", "/wiki/api.php",
+        "/wiki/api.php", "/wiki/api.php", "/wiki/api.php"
     ]);
 
     const cacheKey = endpoint => makeCacheKey(
@@ -942,6 +1028,78 @@ test("Canvas heatmap renders a detailed high-resolution PNG", async () => {
         [...legendColor.slice(0, 3)],
         makePalette("dark", "#a23f8d").levels[0].match(/[0-9a-f]{2}/gi).map(value => parseInt(value, 16))
     );
+});
+
+test("Canvas heatmap adds the wiki logo as a softly faded top-right watermark", async () => {
+    const logoCanvas = createCanvas(8, 8);
+    const logoContext = logoCanvas.getContext("2d");
+    logoContext.fillStyle = "#ff0000";
+    logoContext.fillRect(0, 0, 8, 8);
+    const options = {
+        wikiName: "Example Wiki",
+        username: "Example",
+        periodLabel: "30 days",
+        stats: {
+            daily: {},
+            total: 0,
+            activeDays: 0,
+            averagePerActiveDay: 0,
+            highestDay: 0
+        },
+        startDate: "2025-01-01",
+        endDate: "2025-01-30",
+        theme: "dark",
+        accentColor: "#a23f8d"
+    };
+    const plain = await renderHeatmapPng(options);
+    const watermarked = await renderHeatmapPng({ ...options, logoBuffer: logoCanvas.toBuffer("image/png") });
+    const plainImage = await loadImage(plain.png);
+    const watermarkedImage = await loadImage(watermarked.png);
+    const drawWidth = Math.min(336, Math.round(watermarked.width * 0.736));
+    const drawHeight = Math.min(264, Math.round(watermarked.height * 0.608));
+    const drawnSize = Math.round(8 * Math.min(drawWidth / 8, drawHeight / 8));
+    const sampleX = Math.round((watermarked.width - drawnSize + watermarked.width * 0.1 + drawnSize / 2) * 2);
+    const sampleY = Math.round((-watermarked.height * 0.1 + drawnSize / 2) * 2);
+    const plainCanvas = createCanvas(plainImage.width, plainImage.height);
+    const watermarkedCanvas = createCanvas(watermarkedImage.width, watermarkedImage.height);
+    plainCanvas.getContext("2d").drawImage(plainImage, 0, 0);
+    watermarkedCanvas.getContext("2d").drawImage(watermarkedImage, 0, 0);
+    const plainPixel = plainCanvas.getContext("2d").getImageData(sampleX, sampleY, 1, 1).data;
+    const logoPixel = watermarkedCanvas.getContext("2d").getImageData(sampleX, sampleY, 1, 1).data;
+    assert.ok(logoPixel[0] > plainPixel[0] + 10);
+    assert.ok(logoPixel[3] === 255);
+});
+
+test("wiki logo loading accepts a 1 MiB image within its bounded download size", async () => {
+    const previousApiHandler = apiHandler;
+    const previousResponseOverride = responseOverride;
+    const logoUrl = "https://cdn.example/logo-over-512k.png?heatmap-test=1";
+    const logoBytes = Buffer.alloc(1024 * 1024, 1);
+    apiHandler = () => ({ query: { general: { logo: logoUrl } } });
+    responseOverride = url => {
+        const isLogo = url.href === logoUrl;
+        return {
+            ok: true,
+            status: 200,
+            headers: {
+                get: name => name.toLowerCase() === "content-type"
+                    ? isLogo ? "image/png" : "application/json"
+                    : name.toLowerCase() === "content-length" && isLogo
+                        ? String(logoBytes.length)
+                        : null
+            },
+            arrayBuffer: async () => isLogo ? logoBytes : Buffer.alloc(0),
+            json: async () => apiHandler(url)
+        };
+    };
+
+    try {
+        const image = await getWikiLogoImage(wiki("https://logo-size-test.example/w/api.php"));
+        assert.equal(image.length, logoBytes.length);
+    } finally {
+        apiHandler = previousApiHandler;
+        responseOverride = previousResponseOverride;
+    }
 });
 
 test("heatmap captions name the user and bold only their numeric statistics", () => {

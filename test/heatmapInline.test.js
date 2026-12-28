@@ -28,11 +28,18 @@ utils.fetch = async rawUrl => {
         headers: { get: name => name.toLowerCase() === "content-type" ? "application/json" : null },
         json: async () => {
             if (responseGate) await responseGate;
-            return url.searchParams.get("list") === "users"
-                ? { query: { users: [{ name: "Splatched" }] } }
-                : url.searchParams.get("list") === "editcount"
-                    ? { query: { namespaces: [{ id: 0, name: "" }], editcount: [{ user: "Splatched", sum: 56, stat: [] }] } }
-                    : {
+            const list = url.searchParams.get("list");
+            if (list === "logevents") return { query: { logevents: [] } };
+            if (list === "users") return { query: { users: [{ name: "Splatched" }] } };
+            if (list === "editcount") {
+                return {
+                    query: {
+                        namespaces: [{ id: 0, name: "" }],
+                        editcount: [{ user: "Splatched", sum: 56, stat: [] }]
+                    }
+                };
+            }
+            return {
                 query: {
                     namespaces: [{ id: 0, name: "" }],
                     usercontribs: [{
@@ -42,7 +49,7 @@ utils.fetch = async rawUrl => {
                         ns: 0
                     }]
                 }
-                };
+            };
         }
     };
 };
@@ -71,7 +78,7 @@ test("slash /editcount reports unavailable EditCountNeue without falling back to
                 enabled: true,
                 defaultPeriod: "30d",
                 namespaceFiltering: false,
-                maxHistory: 5000,
+                maxHistory: 8000,
                 followProfilePictureAccent: false
             }
         }
@@ -128,7 +135,7 @@ test("slash /heatmap renders independently of EditCountNeue", async () => {
             heatmap: {
                 defaultPeriod: "30d",
                 namespaceFiltering: false,
-                maxHistory: 5000,
+                maxHistory: 8000,
                 followProfilePictureAccent: false
             }
         }
@@ -190,7 +197,7 @@ test("heatmap control rechecks enablement before publishing a completed update",
             heatmap: {
                 defaultPeriod: "30d",
                 namespaceFiltering: false,
-                maxHistory: 5000,
+                maxHistory: 8000,
                 followProfilePictureAccent: false
             }
         }
@@ -311,7 +318,7 @@ test("inline [[heatmap:USERNAME]] renders a contribution heatmap", async () => {
             heatmap: {
                 defaultPeriod: "30d",
                 namespaceFiltering: false,
-                maxHistory: 5000,
+                maxHistory: 8000,
                 followProfilePictureAccent: false
             }
         }
@@ -356,7 +363,7 @@ test("inline Special:EditCount displays the enabled heatmap graph", async () => 
             heatmap: {
                 defaultPeriod: "30d",
                 namespaceFiltering: false,
-                maxHistory: 5000,
+                maxHistory: 8000,
                 followProfilePictureAccent: false
             }
         }
@@ -402,7 +409,7 @@ test("inline EditCount heatmap follows the resolved URL when it has no catalogue
             heatmap: {
                 defaultPeriod: "30d",
                 namespaceFiltering: false,
-                maxHistory: 5000,
+                maxHistory: 8000,
                 followProfilePictureAccent: false
             }
         }
@@ -466,7 +473,7 @@ test("inline Special:EditCount keeps the heatmap behind the View page row when E
             heatmap: {
                 defaultPeriod: "30d",
                 namespaceFiltering: false,
-                maxHistory: 5000,
+                maxHistory: 8000,
                 followProfilePictureAccent: false
             }
         }
@@ -512,7 +519,7 @@ test("inline EditCount back view uses the emoji-free container Discord accepted"
             heatmap: {
                 defaultPeriod: "30d",
                 namespaceFiltering: false,
-                maxHistory: 5000,
+                maxHistory: 8000,
                 followProfilePictureAccent: false
             }
         }
