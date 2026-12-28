@@ -8,7 +8,7 @@ const { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, PermissionFl
 
 const { setServerOverrides, getServerFeature, getDefaultWikiKey, getServerProfile, getServerWikis, resolveWikiKey, getServerWikiMap, getWatcherChannel, getTrackerConfig, getEventTrackerConfig, normalizeCategoryTitle, getUserLookupConfig, getGameShortcuts, removeWiki, getRemovedWikiKeys, setWikiMap, getServerConfig, getSavedConfig, isServerConfigured, applyServerProfile } = require("../../functions/serverConfig.js");
 const { newContainer } = require("../../functions/container.js");
-const { exportConfig, importConfig, UPLOAD_LIMITS } = require("../../functions/configTransfer.js");
+const { exportConfig, importConfig, mergeImportedWikiConfig, UPLOAD_LIMITS } = require("../../functions/configTransfer.js");
 const { syncGuildCommands } = require("../commands.js");
 
 const { getBotUserAgent } = require("../name.js");
@@ -1169,7 +1169,10 @@ async function handleAdminModal(interaction) {
         });
     } else if (type === "import") {
         try {
-            const imported = importConfig(interaction.fields.getTextInputValue("code"));
+            const imported = mergeImportedWikiConfig(
+                getServerConfig(guildId),
+                importConfig(interaction.fields.getTextInputValue("code"))
+            );
             saveOk = setServerOverrides(guildId, imported);
             if (saveOk) {
                 registrationChanged = true;
