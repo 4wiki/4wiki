@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 
-const { buildPageEmbed, getRedirectFragment } = require("../functions/page.js");
+const { buildPageEmbed, getPageImageData, getRedirectFragment } = require("../functions/page.js");
 
 const WIKI = {
     name: "Fischipedia",
@@ -34,6 +34,14 @@ function buttons(node, found = []) {
 test("page embeds show the content without a wiki source line", () => {
     const embed = buildPageEmbed("Fisch", "## Fisch\nA fish.", null, WIKI);
     assert.deepEqual(textContents(embed.toJSON()), ["## Fisch\nA fish."]);
+});
+
+test("video page images use MediaWiki's poster while retaining the source video URL", () => {
+    const posterUrl = "https://uploads.example/thumb/a/ab/Short.webm/320px-Short.webm.jpg";
+    const imageData = getPageImageData(posterUrl);
+
+    assert.equal(imageData.imageUrl, posterUrl);
+    assert.equal(imageData.videoUrl, "https://uploads.example/a/ab/Short.webm");
 });
 
 test("section embeds link to the page and its section separately", () => {

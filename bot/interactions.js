@@ -16,7 +16,7 @@ const { WIKIS, NOT_FOUND_DELETE_MS, COSMETIC } = require("../config.js");
 const { getBotUserAgent } = require("./name.js");
 const { fetch, truncateToParagraphs: truncateContentToParagraphs, assertJsonResponse, markEmojiInvalid } = require("../functions/utils/index.js");
 const { isPrivateAddress, assertPublicDestination } = require("../functions/utils/net.js");
-const { isVideoUrl, convertVideoToAnimatedWebp } = require("../functions/videoThumbnail.js");
+const { convertVideoToAnimatedWebp } = require("../functions/videoThumbnail.js");
 
 const { ButtonBuilder, ButtonStyle, ActionRowBuilder, AttachmentBuilder, MessageFlags } = require("discord.js");
 
@@ -876,6 +876,7 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
         let gallery = null;
         let imageUrl = null;
         let imageSvgUrl = null;
+        let videoUrl = null;
         let canonical = null;
 
         if (sectionName) {
@@ -894,6 +895,7 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
                 const pageData = await getPageData(canonical, wikiConfig);
                 imageUrl = pageData?.imageUrl;
                 imageSvgUrl = pageData?.imageSvgUrl;
+                videoUrl = pageData?.videoUrl;
             }
         } else {
             const pageData = await getPageData(rawPageName, wikiConfig);
@@ -902,6 +904,7 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
                 content = linkIntroductionPageName(pageData.extract, pageData.canonical, wikiConfig);
                 imageUrl = pageData.imageUrl;
                 imageSvgUrl = pageData.imageSvgUrl;
+                videoUrl = pageData.videoUrl;
                 displayTitle = linkTitleOverride || canonical;
 
                 if (pageData.redirectFragment) {
@@ -936,7 +939,7 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
                 flags: MessageFlags.IsComponentsV2,
                 allowedMentions: { repliedUser: false },
             });
-            if (isVideoUrl(imageUrl)) {
+            if (videoUrl) {
                 void (async () => {
                     let sentMessage = botMessageToEdit || response?.resource?.message || response;
                     if (!sentMessage?.id && isInteractionTarget(messageOrInteraction) && messageOrInteraction.fetchReply) {
@@ -952,7 +955,7 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
                     try {
                         let animatedWebp;
                         try {
-                            animatedWebp = await convertVideoToAnimatedWebp(imageUrl, { signal: deletionWatch.signal });
+                            animatedWebp = await convertVideoToAnimatedWebp(videoUrl, { signal: deletionWatch.signal });
                         } catch (error) {
                             if (deletionWatch.signal.aborted || isUnknownMessageError(error)) return;
                             console.warn("Could not convert the page video thumbnail:", error.message);

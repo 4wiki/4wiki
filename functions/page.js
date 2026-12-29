@@ -3,6 +3,7 @@ const { createCache } = require("./utils/cache.js");
 const { PAGE_CACHE_MS, WIKIS } = require("../config.js");
 const { getBotName, getBotUserAgent } = require("../bot/name.js");
 const { newContainer } = require("./container.js");
+const { isVideoUrl } = require("./videoThumbnail.js");
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, MediaGalleryBuilder, MediaGalleryItemBuilder, SectionBuilder, TextDisplayBuilder } = require("discord.js");
 const cheerio = require('cheerio');
 
@@ -73,6 +74,23 @@ function getGalleryImageUrl(url, width = 800) {
     if (hash1.length !== 1 || hash2.length !== 2 || !hash2.startsWith(hash1)) return url;
     urlObj.pathname = [...parts, 'thumb', hash1, hash2, filename, `${width}px-${filename}.png`].join('/');
     return urlObj.href;
+}
+
+function getPageImageData(thumbnailUrl, preferredUrl = null) {
+    const fullImageUrl = preferredUrl || getFullSizeImageUrl(thumbnailUrl);
+    const convertedImageUrl = getGalleryImageUrl(fullImageUrl);
+    const couldConvert = convertedImageUrl !== fullImageUrl;
+    const isSvg = /\.svg($|[?/])/i.test(String(fullImageUrl || ""));
+    const isVideo = isVideoUrl(fullImageUrl);
+    const hasStaticThumbnail = thumbnailUrl && !isVideoUrl(thumbnailUrl);
+
+    return {
+        imageUrl: couldConvert
+            ? convertedImageUrl
+            : ((isSvg || isVideo) && hasStaticThumbnail ? thumbnailUrl : fullImageUrl),
+        imageSvgUrl: couldConvert ? fullImageUrl : null,
+        videoUrl: isVideo ? fullImageUrl : null
+    };
 }
 
 function linkIntroductionPageName(content, pageTitle, wikiConfig) {
@@ -375,25 +393,18 @@ async function getPageData(input, wikiConfig, { allowSearch = true } = {}) {
 
         const extract = usableSeoDescription || (page.extract ? htmlToMarkdown(page.extract, wikiConfig.baseUrl) : null);
 
-        let fullImageUrl = getFullSizeImageUrl(page.thumbnail?.source || null);
+        const thumbnailUrl = page.thumbnail?.source || null;
+        let preferredImageUrl = null;
         if (seoImageName) {
             const seoImageUrl = /^https?:\/\//i.test(seoImageName)
                 ? seoImageName
                 : await getFileUrl(/^File:/i.test(seoImageName) ? seoImageName : `File:${seoImageName}`, wikiConfig);
-            if (seoImageUrl) fullImageUrl = seoImageUrl;
+            if (seoImageUrl) preferredImageUrl = seoImageUrl;
         }
-        const convertedImageUrl = getGalleryImageUrl(fullImageUrl);
-        const couldConvert = convertedImageUrl !== fullImageUrl;
-        // SVGs can't be shown in a discord embed: keep the wiki's PNG thumbnail
-        // as the fallback, and hand the original SVG to callers that can
-        // rasterize it themselves.
-        const isSvg = /\.svg($|[?/])/i.test(String(fullImageUrl || ""));
-        const imageUrl = couldConvert
-            ? convertedImageUrl
-            : (isSvg && page.thumbnail?.source ? page.thumbnail.source : fullImageUrl);
-        const imageSvgUrl = couldConvert ? fullImageUrl : null;
-
-        const data = { extract, imageUrl, imageSvgUrl };
+        // Keep MediaWiki's generated poster for video images; the full-size URL
+        // is the video stream and Discord can't show its first frame as a thumbnail.
+        const imageData = getPageImageData(thumbnailUrl, preferredImageUrl);
+        const data = { extract, ...imageData };
 
         // 5. update cache
         CANONICAL_CACHE.set(cacheKey, canonical);
@@ -436,7 +447,8 @@ async function getInterwikiEntries(sourceWikiConfig, prefix) {
             siprop: 'interwikimap',
             format: 'json'
         });
-        const res = await fetch(`${sourceWikiConfig.apiEndpoint}?${params.toString()}`, {
+        const apiUrl = `${sourceWikiConfig.apiEndpoint}?${params.toString()}`;
+        const res = await fetch(apiUrl, {
             headers: { 'User-Agent': getBotUserAgent() }
         });
         await assertJsonResponse(res);
@@ -446,14 +458,21 @@ async function getInterwikiEntries(sourceWikiConfig, prefix) {
             if (String(entry.prefix || '').toLowerCase() === prefix.toLowerCase()) addEntry(entry);
         }
     } catch (err) {
-        console.warn('interwiki api lookup failed:', err?.message || err);
+        console.warn(
+            `interwiki API lookup failed for prefix "${prefix}" on ${sourceWikiConfig.name || sourceKey}:`,
+            err?.message || err
+        );
     }
 
     try {
-        const res = await fetch(`${sourceWikiConfig.baseUrl}/Special:Interwiki`, {
+        const specialUrl = `${sourceWikiConfig.baseUrl}/Special:Interwiki`;
+        const res = await fetch(specialUrl, {
             headers: { 'User-Agent': getBotUserAgent() }
         });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (!res.ok) {
+            const statusText = res.statusText ? ` ${res.statusText}` : "";
+            throw new Error(`HTTP ${res.status}${statusText}`);
+        }
         const $ = cheerio.load(await res.text());
         lookedUp = true;
         $('.mw-interwikitable-row').each((_, row) => {
@@ -465,7 +484,9 @@ async function getInterwikiEntries(sourceWikiConfig, prefix) {
             }
         });
     } catch (err) {
-        console.warn('special interwiki lookup failed:', err?.message || err);
+        console.warn(
+            `Special:Interwiki lookup failed for prefix "${prefix}" on ${sourceWikiConfig.name || sourceKey} (${sourceWikiConfig.baseUrl}/Special:Interwiki): ${err?.message || err}`
+        );
     }
 
     // never cache a failed lookup: a transient outage would hide the prefix
@@ -860,6 +881,7 @@ module.exports = {
     getSectionContent,
     getSectionChoices,
     getFullSizeImageUrl,
+    getPageImageData,
     linkIntroductionPageName,
     resolveInterwikiPage,
     buildPageEmbed,
