@@ -16,7 +16,7 @@ const { WIKIS, NOT_FOUND_DELETE_MS, COSMETIC } = require("../config.js");
 const { getBotUserAgent } = require("./name.js");
 const { fetch, truncateToParagraphs: truncateContentToParagraphs, assertJsonResponse, markEmojiInvalid } = require("../functions/utils/index.js");
 const { isPrivateAddress, assertPublicDestination } = require("../functions/utils/net.js");
-const { convertVideoToAnimatedWebp } = require("../functions/videoThumbnail.js");
+const { prepareVideoThumbnail, convertVideoBufferToAnimatedWebp, convertVideoToAnimatedWebp } = require("../functions/videoThumbnail.js");
 
 const { ButtonBuilder, ButtonStyle, ActionRowBuilder, AttachmentBuilder, MessageFlags } = require("discord.js");
 
@@ -935,14 +935,30 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
                 content = "No content available.";
             }
 
+            let preparedVideo = null;
+            if (videoUrl) {
+                try {
+                    preparedVideo = await prepareVideoThumbnail(videoUrl);
+                } catch (error) {
+                    console.warn("Could not extract the first frame of the page video:", error.message);
+                }
+            }
+
             const image = await resolvePageImage(imageUrl, imageSvgUrl);
             const embedContent = truncateContentToParagraphs(content).replace(/\\n/g, "\n");
-            const container = buildPageEmbed(displayTitle, embedContent, image.url, wikiConfig, gallery, buttonEmoji, messageOrInteraction.guildId);
+            const posterFilename = preparedVideo ? `page-video-poster-${Date.now()}.png` : null;
+            const posterUrl = posterFilename ? `attachment://${posterFilename}` : image.url;
+            const container = buildPageEmbed(displayTitle, embedContent, posterUrl, wikiConfig, gallery, buttonEmoji, messageOrInteraction.guildId);
 
             const response = await smartReply({
                 content: "",
                 components: [container],
-                ...(image.files.length > 0 ? { files: image.files } : {}),
+                ...(image.files.length > 0 || preparedVideo ? {
+                    files: [
+                        ...image.files,
+                        ...(preparedVideo ? [new AttachmentBuilder(preparedVideo.posterPng, { name: posterFilename })] : [])
+                    ]
+                } : {}),
                 flags: MessageFlags.IsComponentsV2,
                 allowedMentions: { repliedUser: false },
             });
@@ -962,7 +978,9 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
                     try {
                         let animatedWebp;
                         try {
-                            animatedWebp = await convertVideoToAnimatedWebp(videoUrl, { signal: deletionWatch.signal });
+                            animatedWebp = preparedVideo
+                                ? await convertVideoBufferToAnimatedWebp(preparedVideo.video, { signal: deletionWatch.signal })
+                                : await convertVideoToAnimatedWebp(videoUrl, { signal: deletionWatch.signal });
                         } catch (error) {
                             if (deletionWatch.signal.aborted || isUnknownMessageError(error)) return;
                             console.warn("Could not convert the page video thumbnail:", error.message);

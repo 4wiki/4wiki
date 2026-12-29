@@ -36,11 +36,11 @@ test("page embeds show the content without a wiki source line", () => {
     assert.deepEqual(textContents(embed.toJSON()), ["## Fisch\nA fish."]);
 });
 
-test("video page images use MediaWiki's poster while retaining the source video URL", () => {
+test("video page images leave the thumbnail to the extracted video frame", () => {
     const posterUrl = "https://uploads.example/thumb/a/ab/Short.webm/320px-Short.webm.jpg";
     const imageData = getPageImageData(posterUrl);
 
-    assert.equal(imageData.imageUrl, posterUrl);
+    assert.equal(imageData.imageUrl, null);
     assert.equal(imageData.videoUrl, "https://uploads.example/a/ab/Short.webm");
 });
 

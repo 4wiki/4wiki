@@ -3,6 +3,7 @@ const { spawn } = require("node:child_process");
 const { fetch } = require("./utils/index.js");
 
 const MAX_VIDEO_BYTES = 30 * 1024 * 1024;
+const MAX_PNG_BYTES = 8 * 1024 * 1024;
 const MAX_WEBP_BYTES = 8 * 1024 * 1024;
 const MAX_VIDEO_SECONDS = 10;
 
@@ -131,11 +132,35 @@ async function downloadVideo(url, signal) {
     return Buffer.concat(chunks, size);
 }
 
-async function convertVideoToAnimatedWebp(url, { signal } = {}) {
-    if (!isVideoUrl(url)) return null;
+async function extractVideoFirstFrame(video, { signal } = {}) {
+    if (!Buffer.isBuffer(video) || video.length === 0) throw new Error("Video data is empty.");
     if (signal?.aborted) throw abortError(signal);
 
+    const extracted = await runMediaTool(
+        process.env.FFMPEG_PATH || "ffmpeg",
+        [
+            "-hide_banner", "-loglevel", "error",
+            "-protocol_whitelist", "pipe", "-max_pixels", "10485760", "-threads", "1",
+            "-i", "pipe:0",
+            "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "pipe:1"
+        ],
+        video,
+        MAX_PNG_BYTES,
+        signal
+    );
+    if (extracted.stdout.length === 0) throw new Error("FFmpeg produced an empty first-frame PNG.");
+    return extracted.stdout;
+}
+
+async function prepareVideoThumbnail(url, { signal } = {}) {
+    if (!isVideoUrl(url)) return null;
+    if (signal?.aborted) throw abortError(signal);
     const video = await downloadVideo(url, signal);
+    const posterPng = await extractVideoFirstFrame(video, { signal });
+    return { video, posterPng };
+}
+
+async function getVideoDuration(video, signal) {
     const probe = await runMediaTool(
         process.env.FFPROBE_PATH || "ffprobe",
         ["-v", "error", "-protocol_whitelist", "pipe", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", "pipe:0"],
@@ -143,7 +168,13 @@ async function convertVideoToAnimatedWebp(url, { signal } = {}) {
         4096,
         signal
     );
-    const duration = Number(probe.stdout.toString("utf8").trim());
+    return Number(probe.stdout.toString("utf8").trim());
+}
+
+async function convertVideoBufferToAnimatedWebp(video, { signal } = {}) {
+    if (!Buffer.isBuffer(video) || video.length === 0) throw new Error("Video data is empty.");
+    if (signal?.aborted) throw abortError(signal);
+    const duration = await getVideoDuration(video, signal);
     if (!Number.isFinite(duration) || duration <= 0 || duration >= MAX_VIDEO_SECONDS) return null;
 
     const converted = await runMediaTool(
@@ -166,4 +197,17 @@ async function convertVideoToAnimatedWebp(url, { signal } = {}) {
     return converted.stdout;
 }
 
-module.exports = { isVideoUrl, convertVideoToAnimatedWebp };
+async function convertVideoToAnimatedWebp(url, { signal } = {}) {
+    if (!isVideoUrl(url)) return null;
+    if (signal?.aborted) throw abortError(signal);
+    const video = await downloadVideo(url, signal);
+    return convertVideoBufferToAnimatedWebp(video, { signal });
+}
+
+module.exports = {
+    isVideoUrl,
+    prepareVideoThumbnail,
+    extractVideoFirstFrame,
+    convertVideoBufferToAnimatedWebp,
+    convertVideoToAnimatedWebp
+};

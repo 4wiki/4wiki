@@ -87,7 +87,7 @@ function getPageImageData(thumbnailUrl, preferredUrl = null) {
     return {
         imageUrl: couldConvert
             ? convertedImageUrl
-            : ((isSvg || isVideo) && hasStaticThumbnail ? thumbnailUrl : fullImageUrl),
+            : (isVideo ? null : (isSvg && hasStaticThumbnail ? thumbnailUrl : fullImageUrl)),
         imageSvgUrl: couldConvert ? fullImageUrl : null,
         videoUrl: isVideo ? fullImageUrl : null
     };
