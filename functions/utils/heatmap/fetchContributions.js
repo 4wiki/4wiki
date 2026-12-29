@@ -10,6 +10,9 @@ const {
 const MAX_CONTRIBUTION_PAGES = 20;
 const MAX_RETRIEVAL_TIME_MS = 15_000;
 const MAX_RETRIEVAL_BYTES = 4 * 1024 * 1024;
+const MAX_CONCURRENT_QUERIES = 4;
+const ALL_TIME_WINDOW_COUNT = 4;
+const EARLIEST_MEDIAWIKI_TIMESTAMP = new Date("0001-01-01T00:00:00.000Z");
 
 class RetrievalBudgetExceeded extends Error {
     constructor(limit) {
@@ -30,7 +33,11 @@ function createRetrievalBudget({
         maxDurationMs,
         maxResponseBytes,
         pages: 0,
-        responseBytes: 0
+        pagesInFlight: 0,
+        uploadPages: 0,
+        uploadPagesInFlight: 0,
+        responseBytes: 0,
+        stopReason: null
     };
 }
 
@@ -69,30 +76,208 @@ async function readResponseBody(response, budget, signal) {
             throw convertTimedOutAbort(error, budget, signal);
         }
         const size = body.length;
-        if (size > remainingBytes) throw new RetrievalBudgetExceeded("response data");
+        if (size > budget.maxResponseBytes - budget.responseBytes) {
+            throw new RetrievalBudgetExceeded("response data");
+        }
         budget.responseBytes += size;
         throwIfTimeExceeded(budget);
         return body;
     }
 
     const chunks = [];
-    let size = 0;
     try {
         for await (const chunk of response.body) {
             const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-            size += buffer.length;
-            if (size > remainingBytes) {
+            if (buffer.length > budget.maxResponseBytes - budget.responseBytes) {
                 response.body.destroy?.();
                 throw new RetrievalBudgetExceeded("response data");
             }
+            budget.responseBytes += buffer.length;
             chunks.push(buffer);
         }
     } catch (error) {
         throw convertTimedOutAbort(error, budget, signal);
     }
-    budget.responseBytes += size;
     throwIfTimeExceeded(budget);
     return Buffer.concat(chunks);
+}
+
+function reservePage(budget, pageType = "pages") {
+    const inFlightType = `${pageType}InFlight`;
+    if (budget[pageType] + budget[inFlightType] >= budget.maxPages) return false;
+    budget[inFlightType]++;
+    return true;
+}
+
+function finishPage(budget, succeeded, pageType = "pages") {
+    const inFlightType = `${pageType}InFlight`;
+    budget[inFlightType]--;
+    if (succeeded) budget[pageType]++;
+}
+
+function getTimeWindows(range, earliestTimestamp = null) {
+    if (range.start) return [{ start: range.start, end: range.end }];
+    if (!earliestTimestamp) return [];
+
+    const earliest = new Date(earliestTimestamp);
+    if (!Number.isFinite(earliest.getTime())) throw new Error("The wiki returned an invalid activity timestamp.");
+    if (earliest > range.end) throw new Error("The wiki returned activity after the requested end date.");
+    const duration = range.end.getTime() - earliest.getTime();
+    if (duration <= 1000) return [{ start: earliest, end: range.end }];
+
+    return Array.from({ length: ALL_TIME_WINDOW_COUNT }, (_, index) => {
+        const end = new Date(range.end.getTime() - Math.floor(duration * index / ALL_TIME_WINDOW_COUNT));
+        const start = new Date(range.end.getTime() - Math.floor(duration * (index + 1) / ALL_TIME_WINDOW_COUNT));
+        if (index < ALL_TIME_WINDOW_COUNT - 1) start.setTime(start.getTime() - 1000);
+        if (index > 0) end.setTime(end.getTime() + 1000);
+        return { start, end };
+    });
+}
+
+async function runConcurrent(items, callback) {
+    let nextIndex = 0;
+    let firstError = null;
+    const results = new Array(items.length);
+    const workerCount = Math.min(MAX_CONCURRENT_QUERIES, items.length);
+    const workers = Array.from({ length: workerCount }, async () => {
+        while (!firstError && nextIndex < items.length) {
+            const index = nextIndex++;
+            try {
+                results[index] = await callback(items[index], () => Boolean(firstError));
+            } catch (error) {
+                firstError ||= error;
+            }
+        }
+    });
+    await Promise.all(workers);
+    if (firstError) throw firstError;
+    return results;
+}
+
+async function probeContributionHistory(wikiConfig, username, end, budget) {
+    const params = new URLSearchParams({
+        action: "query",
+        format: "json",
+        formatversion: "2",
+        list: "usercontribs",
+        ucuser: username,
+        ucprop: "ids|title|timestamp",
+        uclimit: "100",
+        ucdir: "older",
+        ucstart: end.toISOString(),
+        meta: "siteinfo",
+        siprop: "namespaces"
+    });
+    const json = await requestApi(wikiConfig, params, "heatmapHistoryBounds", budget);
+    if (!Array.isArray(json.query?.usercontribs)) {
+        throw new Error("The wiki returned an invalid contribution response.");
+    }
+    const rawContributions = json.query.usercontribs;
+    return {
+        hasMore: Boolean(json.continue),
+        contributions: rawContributions.map(item => {
+            if (!item || typeof item.timestamp !== "string" || !Number.isInteger(Number(item.ns))) {
+                throw new Error("The wiki returned malformed contribution data.");
+            }
+            if (isTalkNamespaceId(item.ns) || isExcludedNamespaceId(item.ns)) return null;
+            return {
+                revid: item.revid,
+                title: item.title,
+                timestamp: item.timestamp,
+                ns: Number(item.ns)
+            };
+        }).filter(Boolean),
+        namespaces: getNamespaceMap(json.query?.namespaces)
+    };
+}
+
+async function probeUploadHistory(wikiConfig, username, end, budget) {
+    const params = new URLSearchParams({
+        action: "query",
+        format: "json",
+        formatversion: "2",
+        list: "logevents",
+        letype: "upload",
+        leuser: username,
+        lenamespace: "6",
+        leprop: "ids|title|type|user|timestamp",
+        lelimit: "100",
+        ledir: "older",
+        lestart: end.toISOString()
+    });
+    const json = await requestApi(wikiConfig, params, "heatmapUploadHistoryBounds", budget);
+    if (!Array.isArray(json.query?.logevents)) {
+        throw new Error("The wiki returned an invalid upload log response.");
+    }
+    const rawEvents = json.query.logevents;
+    return {
+        hasMore: Boolean(json.continue),
+        events: rawEvents.map(item => {
+            const logid = Number(item?.logid);
+            if (!item || !Number.isInteger(logid) || logid < 1 ||
+                typeof item.title !== "string" || typeof item.timestamp !== "string" ||
+                Number(item.ns) !== 6) {
+                throw new Error("The wiki returned malformed upload log data.");
+            }
+            return {
+                logid,
+                title: item.title,
+                timestamp: item.timestamp,
+                ns: 6,
+                type: "upload"
+            };
+        })
+    };
+}
+
+async function findOldestContributionTimestamp(wikiConfig, username, end, budget) {
+    const params = new URLSearchParams({
+        action: "query",
+        format: "json",
+        formatversion: "2",
+        list: "usercontribs",
+        ucuser: username,
+        ucprop: "timestamp",
+        uclimit: "1",
+        ucdir: "newer",
+        ucstart: EARLIEST_MEDIAWIKI_TIMESTAMP.toISOString(),
+        ucend: end.toISOString()
+    });
+    const json = await requestApi(wikiConfig, params, "heatmapHistoryBounds", budget);
+    if (!Array.isArray(json.query?.usercontribs)) {
+        throw new Error("The wiki returned an invalid contribution response.");
+    }
+    const timestamp = json.query.usercontribs[0]?.timestamp || null;
+    if (timestamp !== null && (typeof timestamp !== "string" || !Number.isFinite(Date.parse(timestamp)))) {
+        throw new Error("The wiki returned malformed contribution data.");
+    }
+    return timestamp;
+}
+
+async function findOldestUploadTimestamp(wikiConfig, username, end, budget) {
+    const params = new URLSearchParams({
+        action: "query",
+        format: "json",
+        formatversion: "2",
+        list: "logevents",
+        letype: "upload",
+        leuser: username,
+        lenamespace: "6",
+        leprop: "timestamp",
+        lelimit: "1",
+        ledir: "newer",
+        lestart: EARLIEST_MEDIAWIKI_TIMESTAMP.toISOString(),
+        leend: end.toISOString()
+    });
+    const json = await requestApi(wikiConfig, params, "heatmapUploadHistoryBounds", budget);
+    if (!Array.isArray(json.query?.logevents)) {
+        throw new Error("The wiki returned an invalid upload log response.");
+    }
+    const timestamp = json.query.logevents[0]?.timestamp || null;
+    if (timestamp !== null && (typeof timestamp !== "string" || !Number.isFinite(Date.parse(timestamp)))) {
+        throw new Error("The wiki returned malformed upload log data.");
+    }
+    return timestamp;
 }
 
 async function requestApi(wikiConfig, params, label, budget) {
@@ -203,37 +388,110 @@ async function fetchContributions(wikiConfig, username, {
     let namespaces = [];
     let truncated = false;
     let truncationReason = null;
+    const markTruncated = reason => {
+        truncated = true;
+        truncationReason ||= reason;
+        if (reason === "time_limit" || reason === "response_limit") budget.stopReason = reason;
+    };
     const contributions = [];
+    const uploadEvents = [];
+    let contributionWindows = getTimeWindows(range);
+    let uploadWindows = getTimeWindows(range);
+    if (!range.start) {
+        const discoveryTasks = [
+            probeContributionHistory(wikiConfig, canonicalUsername, range.end, budget)
+        ];
+        if (!selectedNamespaceIds || selectedNamespaceIds.includes(6)) {
+            discoveryTasks.push(probeUploadHistory(wikiConfig, canonicalUsername, range.end, budget));
+        }
+        const discoveryResults = await Promise.allSettled(discoveryTasks);
+        const probeResults = discoveryResults.map(result => {
+            if (result.status === "fulfilled") return result.value;
+            const error = result.reason;
+            if (error.code !== "HEATMAP_RETRIEVAL_BUDGET") throw error;
+            markTruncated(error.limit === "time"
+                ? "time_limit"
+                : error.limit === "response data" ? "response_limit" : "page_limit");
+            return null;
+        });
+        const contributionProbe = probeResults[0];
+        const uploadProbe = discoveryTasks.length > 1 ? probeResults[1] : null;
+        const oldestTasks = [];
+        const oldestTaskKinds = [];
+        if (!budget.stopReason && contributionProbe?.hasMore) {
+            oldestTasks.push(findOldestContributionTimestamp(wikiConfig, canonicalUsername, range.end, budget));
+            oldestTaskKinds.push("contributions");
+        }
+        if (!budget.stopReason && uploadProbe?.hasMore) {
+            oldestTasks.push(findOldestUploadTimestamp(wikiConfig, canonicalUsername, range.end, budget));
+            oldestTaskKinds.push("uploads");
+        }
+        const oldestResults = await Promise.allSettled(oldestTasks);
+        const oldestTimestamps = {};
+        oldestResults.forEach((result, index) => {
+            if (result.status === "fulfilled") {
+                oldestTimestamps[oldestTaskKinds[index]] = result.value;
+                return;
+            }
+            const error = result.reason;
+            if (error.code !== "HEATMAP_RETRIEVAL_BUDGET") throw error;
+            markTruncated(error.limit === "time"
+                ? "time_limit"
+                : error.limit === "response data" ? "response_limit" : "page_limit");
+        });
+        if (contributionProbe) {
+            namespaces = contributionProbe.namespaces;
+            contributions.push(...contributionProbe.contributions);
+            if (contributionProbe.hasMore) {
+                contributionWindows = !budget.stopReason && oldestTimestamps.contributions
+                    ? getTimeWindows(range, oldestTimestamps.contributions)
+                    : [];
+                if (!contributionWindows.length) markTruncated(budget.stopReason || "page_limit");
+            }
+        } else {
+            contributionWindows = [];
+        }
+        if (uploadProbe) {
+            uploadEvents.push(...uploadProbe.events);
+            if (uploadProbe.hasMore) {
+                uploadWindows = !budget.stopReason && oldestTimestamps.uploads
+                    ? getTimeWindows(range, oldestTimestamps.uploads)
+                    : [];
+                if (!uploadWindows.length) markTruncated(budget.stopReason || "page_limit");
+            }
+        } else {
+            uploadWindows = [];
+        }
+    }
     const queryNamespaceIds = selectedNamespaceIds || [null];
-    for (const selectedNamespaceId of queryNamespaceIds) {
+    const contributionJobs = contributionWindows.flatMap(window =>
+        queryNamespaceIds.map(selectedNamespaceId => ({ window, selectedNamespaceId })));
+    const contributionResults = await runConcurrent(contributionJobs, async ({ window, selectedNamespaceId }, shouldStop) => {
         const queryParams = new URLSearchParams(params);
+        queryParams.set("ucdir", "older");
+        queryParams.set("ucstart", window.end.toISOString());
+        queryParams.set("ucend", window.start.toISOString());
         if (selectedNamespaceId !== null) queryParams.set("ucnamespace", String(selectedNamespaceId));
         const namespaceContributions = [];
         const seenContinuations = new Set();
-        let namespaceTruncated = false;
-        let stopAllNamespaces = false;
         for (;;) {
-            if (budget.pages >= budget.maxPages) {
-                namespaceTruncated = true;
-                truncated = true;
-                truncationReason = "page_limit";
-                stopAllNamespaces = true;
+            if (budget.stopReason || shouldStop()) break;
+            if (!reservePage(budget)) {
+                markTruncated("page_limit");
                 break;
             }
             let json;
             try {
                 json = await requestApi(wikiConfig, queryParams, "heatmapContributions", budget);
             } catch (error) {
+                finishPage(budget, false);
                 if (error.code !== "HEATMAP_RETRIEVAL_BUDGET") throw error;
-                namespaceTruncated = true;
-                truncated = true;
-                truncationReason = error.limit === "time"
+                markTruncated(error.limit === "time"
                     ? "time_limit"
-                    : error.limit === "response data" ? "response_limit" : "page_limit";
-                stopAllNamespaces = true;
+                    : error.limit === "response data" ? "response_limit" : "page_limit");
                 break;
             }
-            budget.pages++;
+            finishPage(budget, true);
             const batch = json.query?.usercontribs;
             if (!Array.isArray(batch)) throw new Error("The wiki returned an invalid contribution response.");
             if (namespaces.length === 0) namespaces = getNamespaceMap(json.query?.namespaces);
@@ -243,7 +501,7 @@ async function fetchContributions(wikiConfig, username, {
                 }
                 if (isTalkNamespaceId(item.ns) || isExcludedNamespaceId(item.ns)) continue;
                 if (namespaceContributions.length >= maxHistory) {
-                    namespaceTruncated = true;
+                    markTruncated("history");
                     break;
                 }
                 namespaceContributions.push({
@@ -253,10 +511,9 @@ async function fetchContributions(wikiConfig, username, {
                     ns: Number(item.ns)
                 });
             }
-            if (namespaceTruncated || !json.continue || namespaceContributions.length >= maxHistory) {
+            if (!json.continue || namespaceContributions.length >= maxHistory) {
                 if (json.continue && namespaceContributions.length >= maxHistory) {
-                    namespaceTruncated = true;
-                    truncationReason = "history";
+                    markTruncated("history");
                 }
                 break;
             }
@@ -268,84 +525,81 @@ async function fetchContributions(wikiConfig, username, {
             seenContinuations.add(continuationKey);
             for (const [key, value] of Object.entries(json.continue)) queryParams.set(key, String(value));
         }
-        if (namespaceTruncated && !truncationReason) truncationReason = "history";
-        truncated ||= namespaceTruncated;
-        contributions.push(...namespaceContributions);
-        if (stopAllNamespaces) break;
-    }
+        return namespaceContributions;
+    });
+    contributions.push(...contributionResults.flat());
 
-    const uploadEvents = [];
     if (!selectedNamespaceIds || selectedNamespaceIds.includes(6)) {
-        const uploadParams = new URLSearchParams({
-            action: "query",
-            format: "json",
-            formatversion: "2",
-            list: "logevents",
-            letype: "upload",
-            leuser: canonicalUsername,
-            lenamespace: "6",
-            leprop: "ids|title|type|user|timestamp",
-            lelimit: "max",
-            ledir: "older",
-            lestart: range.end.toISOString()
-        });
-        if (range.start) uploadParams.set("leend", range.start.toISOString());
-        const seenContinuations = new Set();
-        let uploadPages = 0;
-        for (;;) {
-            if (uploadPages >= maxPages) {
-                truncated = true;
-                truncationReason ||= "page_limit";
-                break;
-            }
-            let json;
-            try {
-                json = await requestApi(wikiConfig, uploadParams, "heatmapUploads", budget);
-            } catch (error) {
-                if (error.code !== "HEATMAP_RETRIEVAL_BUDGET") throw error;
-                truncated = true;
-                truncationReason = error.limit === "time"
-                    ? "time_limit"
-                    : error.limit === "response data" ? "response_limit" : "page_limit";
-                break;
-            }
-            uploadPages++;
-            const batch = json.query?.logevents;
-            if (!Array.isArray(batch)) throw new Error("The wiki returned an invalid upload log response.");
-            for (const item of batch) {
-                const logid = Number(item?.logid);
-                if (!item || !Number.isInteger(logid) || logid < 1 ||
-                    typeof item.title !== "string" || typeof item.timestamp !== "string" ||
-                    Number(item.ns) !== 6) {
-                    throw new Error("The wiki returned malformed upload log data.");
-                }
-                if (uploadEvents.length >= maxHistory) {
-                    truncated = true;
-                    truncationReason ||= "history";
+        const uploadResults = await runConcurrent(uploadWindows, async (window, shouldStop) => {
+            const uploadParams = new URLSearchParams({
+                action: "query",
+                format: "json",
+                formatversion: "2",
+                list: "logevents",
+                letype: "upload",
+                leuser: canonicalUsername,
+                lenamespace: "6",
+                leprop: "ids|title|type|user|timestamp",
+                lelimit: "max",
+                ledir: "older",
+                lestart: window.end.toISOString(),
+                leend: window.start.toISOString()
+            });
+            const windowUploads = [];
+            const seenContinuations = new Set();
+            for (;;) {
+                if (budget.stopReason || shouldStop()) break;
+                if (!reservePage(budget, "uploadPages")) {
+                    markTruncated("page_limit");
                     break;
                 }
-                uploadEvents.push({
-                    logid,
-                    title: item.title,
-                    timestamp: item.timestamp,
-                    ns: 6,
-                    type: "upload"
-                });
-            }
-            if (!json.continue || uploadEvents.length >= maxHistory) {
-                if (json.continue && uploadEvents.length >= maxHistory) {
-                    truncated = true;
-                    truncationReason ||= "history";
+                let json;
+                try {
+                    json = await requestApi(wikiConfig, uploadParams, "heatmapUploads", budget);
+                } catch (error) {
+                    finishPage(budget, false, "uploadPages");
+                    if (error.code !== "HEATMAP_RETRIEVAL_BUDGET") throw error;
+                    markTruncated(error.limit === "time"
+                        ? "time_limit"
+                        : error.limit === "response data" ? "response_limit" : "page_limit");
+                    break;
                 }
-                break;
+                finishPage(budget, true, "uploadPages");
+                const batch = json.query?.logevents;
+                if (!Array.isArray(batch)) throw new Error("The wiki returned an invalid upload log response.");
+                for (const item of batch) {
+                    const logid = Number(item?.logid);
+                    if (!item || !Number.isInteger(logid) || logid < 1 ||
+                        typeof item.title !== "string" || typeof item.timestamp !== "string" ||
+                        Number(item.ns) !== 6) {
+                        throw new Error("The wiki returned malformed upload log data.");
+                    }
+                    if (windowUploads.length >= maxHistory) {
+                        markTruncated("history");
+                        break;
+                    }
+                    windowUploads.push({
+                        logid,
+                        title: item.title,
+                        timestamp: item.timestamp,
+                        ns: 6,
+                        type: "upload"
+                    });
+                }
+                if (!json.continue || windowUploads.length >= maxHistory) {
+                    if (json.continue && windowUploads.length >= maxHistory) markTruncated("history");
+                    break;
+                }
+                const continuationKey = JSON.stringify(json.continue);
+                if (seenContinuations.has(continuationKey)) {
+                    throw new Error("The wiki repeated a continuation token; the upload history could not be completed.");
+                }
+                seenContinuations.add(continuationKey);
+                for (const [key, value] of Object.entries(json.continue)) uploadParams.set(key, String(value));
             }
-            const continuationKey = JSON.stringify(json.continue);
-            if (seenContinuations.has(continuationKey)) {
-                throw new Error("The wiki repeated a continuation token; the upload history could not be completed.");
-            }
-            seenContinuations.add(continuationKey);
-            for (const [key, value] of Object.entries(json.continue)) uploadParams.set(key, String(value));
-        }
+            return windowUploads;
+        });
+        uploadEvents.push(...uploadResults.flat());
     }
 
     const uniqueContributions = [...new Map([...contributions, ...uploadEvents].map(item => [

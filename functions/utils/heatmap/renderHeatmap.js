@@ -303,7 +303,7 @@ async function renderHeatmapPng({
                 ? `History capped at ${formatNumber(maxHistory)} edits; earlier activity may be omitted.`
                 : truncationReason === "render_span"
                     ? "All-time display is limited to 100 years; earlier activity may be omitted."
-                : "History retrieval was truncated by the work budget; earlier activity may be omitted.",
+                : "Some older activity may be missing because history retrieval was limited.",
             chartWidth
         )
         : [];

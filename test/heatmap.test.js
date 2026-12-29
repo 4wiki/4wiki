@@ -227,7 +227,7 @@ test("usercontribs continuation tokens fetch subsequent pages", async () => {
         };
     };
     const result = await fetchContributions(wiki(), "Example", {
-        period: "all",
+        period: "30d",
         maxHistory: 10,
         now: new Date("2025-01-02T12:00:00Z")
     });
@@ -260,7 +260,7 @@ test("multiple namespace filters fetch and merge each selected namespace", async
         };
     };
     const result = await fetchContributions(wiki(), "Example", {
-        period: "all",
+        period: "30d",
         namespaceIds: [2, 0],
         maxHistory: 10,
         now: new Date("2025-01-04T00:00:00Z")
@@ -389,7 +389,7 @@ test("contribution retrieval stops at the configured maximum history", async () 
         };
     };
     const result = await fetchContributions(wiki(), "BusyUser", {
-        period: "all",
+        period: "30d",
         maxHistory: 1,
         now: new Date("2025-01-02T12:00:00Z")
     });
@@ -421,7 +421,10 @@ test("contribution pagination is bounded independently of retained history", asy
 
     assert.equal(result.contributions.length, 1);
     assert.equal(result.truncated, true);
-    assert.equal(requests.filter(url => url.searchParams.get("list") === "usercontribs").length, 1);
+    assert.equal(requests.filter(url =>
+        url.searchParams.get("list") === "usercontribs" &&
+        url.searchParams.get("ucdir") === "older" &&
+        url.searchParams.get("uclimit") === "max").length, 1);
 });
 
 test("the contribution page budget is shared across namespace queries", async () => {
@@ -492,6 +495,78 @@ test("response-data cap stops retrieval and marks completed results truncated", 
     });
     assert.deepEqual(result.contributions, []);
     assert.equal(result.truncated, true);
+});
+
+test("the response-data cap is shared by concurrent all-time windows", async () => {
+    const previousResponseOverride = responseOverride;
+    responseOverride = url => ({
+        ok: true,
+        status: 200,
+        headers: { get: name => name.toLowerCase() === "content-type" ? "application/json" : null },
+        json: async () => {
+            if (url.searchParams.get("list") === "users") {
+                return { query: { users: [{ name: "LargeHistoryUser" }] } };
+            }
+            if (url.searchParams.get("list") === "usercontribs" &&
+                url.searchParams.get("ucdir") === "older" &&
+                url.searchParams.get("uclimit") === "100") {
+                return {
+                    query: {
+                        namespaces: [{ id: 0, name: "Main" }],
+                        usercontribs: [{
+                            revid: 1,
+                            title: "Recent probe edit",
+                            timestamp: "2025-01-01T00:00:00Z",
+                            ns: 0
+                        }]
+                    },
+                    continue: { continue: "-||", uccontinue: "probe-more" }
+                };
+            }
+            if (url.searchParams.get("list") === "usercontribs" &&
+                url.searchParams.get("ucdir") === "newer") {
+                return {
+                    query: {
+                        namespaces: [{ id: 0, name: "Main" }],
+                        usercontribs: [{
+                            revid: 1,
+                            title: "Earliest edit",
+                            timestamp: "2001-01-01T00:00:00Z",
+                            ns: 0
+                        }]
+                    },
+                    continue: { continue: "-||", uccontinue: "probe-more" }
+                };
+            }
+            if (url.searchParams.get("list") === "usercontribs") {
+                return {
+                    query: {
+                        namespaces: [{ id: 0, name: "Main" }],
+                        usercontribs: [{
+                            revid: Math.floor(Date.parse(url.searchParams.get("ucstart")) / 1000),
+                            title: "Large".repeat(80),
+                            timestamp: url.searchParams.get("ucstart"),
+                            ns: 0
+                        }]
+                    }
+                };
+            }
+            return { query: { logevents: [] } };
+        }
+    });
+
+    try {
+        const result = await fetchContributions(wiki(), "LargeHistoryUser", {
+            period: "all",
+            maxResponseBytes: 1200,
+            now: new Date("2025-01-02T12:00:00Z")
+        });
+        assert.ok(result.contributions.length > 0);
+        assert.equal(result.truncated, true);
+        assert.equal(result.truncationReason, "response_limit");
+    } finally {
+        responseOverride = previousResponseOverride;
+    }
 });
 
 test("heatmap builds enforce a process-wide concurrent admission limit", async () => {
@@ -729,6 +804,139 @@ test("talk and system namespace edits do not consume the contribution history ca
     assert.equal(result.truncated, false);
 });
 
+test("all-time contributions are fetched concurrently in date windows and merged once", async () => {
+    requests.length = 0;
+    let activeRequests = 0;
+    let maximumActiveRequests = 0;
+    const now = new Date("2025-01-02T12:00:00Z");
+    const earliest = Date.parse("2001-01-01T00:00:00Z");
+    const duration = now.getTime() - earliest;
+    const probeTimestamp = "2024-12-31T12:00:00Z";
+    const windowBoundaries = Array.from({ length: 5 }, (_, index) =>
+        now.getTime() - Math.floor(duration * index / 4));
+    const eventByTimestamp = new Map([[probeTimestamp, Math.floor(Date.parse(probeTimestamp) / 1000)]]);
+    apiHandler = async url => {
+        if (url.searchParams.get("list") === "users") {
+            return { query: { users: [{ name: "WindowUser" }] } };
+        }
+        if (url.searchParams.get("ucdir") === "older" && url.searchParams.get("uclimit") === "100") {
+            return {
+                query: {
+                    namespaces: [{ id: 0, name: "Main" }],
+                    usercontribs: [{
+                        revid: Math.floor(Date.parse(probeTimestamp) / 1000),
+                        title: "Recent probe edit",
+                        timestamp: probeTimestamp,
+                        ns: 0
+                    }]
+                },
+                continue: { continue: "-||", uccontinue: "probe-more" }
+            };
+        }
+        if (url.searchParams.get("ucdir") === "newer") {
+            return {
+                query: {
+                    namespaces: [{ id: 0, name: "Main" }],
+                    usercontribs: [{
+                        revid: 1,
+                        title: "Earliest edit",
+                        timestamp: "2001-01-01T00:00:00Z",
+                        ns: 0
+                    }]
+                },
+                continue: { continue: "-||", uccontinue: "probe-more" }
+            };
+        }
+        activeRequests++;
+        maximumActiveRequests = Math.max(maximumActiveRequests, activeRequests);
+        await new Promise(resolve => setTimeout(resolve, 10));
+        activeRequests--;
+
+        const start = Date.parse(url.searchParams.get("ucend"));
+        const end = Date.parse(url.searchParams.get("ucstart"));
+        const timestamps = [
+            new Date(start + Math.floor((end - start) / 2)).toISOString(),
+            ...[probeTimestamp]
+                .filter(timestamp => Date.parse(timestamp) >= start && Date.parse(timestamp) <= end),
+            ...windowBoundaries.slice(1, -1)
+                .filter(boundary => boundary >= start && boundary <= end)
+                .map(boundary => new Date(boundary).toISOString())
+        ];
+        const usercontribs = timestamps.map(timestamp => {
+            const revisionId = Math.floor(Date.parse(timestamp) / 1000);
+            eventByTimestamp.set(timestamp, revisionId);
+            return { revid: revisionId, title: `Page ${revisionId}`, timestamp, ns: 0 };
+        });
+        return {
+            query: {
+                namespaces: [{ id: 0, name: "Main" }],
+                usercontribs
+            }
+        };
+    };
+
+    const result = await fetchContributions(wiki(), "WindowUser", {
+        period: "all",
+        maxHistory: 20,
+        now
+    });
+    const contributionRequests = requests.filter(url =>
+        url.searchParams.get("list") === "usercontribs" &&
+        url.searchParams.get("ucdir") === "older" &&
+        url.searchParams.get("uclimit") === "max");
+
+    assert.equal(contributionRequests.length, 4);
+    assert.ok(maximumActiveRequests > 1);
+    assert.ok(maximumActiveRequests <= 4);
+    assert.equal(new Set(contributionRequests.map(url => url.searchParams.get("ucstart"))).size, 4);
+    assert.equal(result.contributions.length, eventByTimestamp.size);
+    assert.deepEqual(
+        result.contributions.map(item => item.timestamp),
+        [...eventByTimestamp.keys()].sort().reverse()
+    );
+    assert.equal(result.truncated, false);
+});
+
+test("small all-time histories finish from the probe batches without extra windows", async () => {
+    requests.length = 0;
+    apiHandler = url => url.searchParams.get("list") === "users"
+        ? { query: { users: [{ name: "SmallHistoryUser" }] } }
+        : {
+            query: {
+                namespaces: [{ id: 0, name: "Main" }],
+                usercontribs: [{
+                    revid: 1,
+                    title: "Main page",
+                    timestamp: "2025-01-02T00:00:00Z",
+                    ns: 0
+                }]
+            }
+        };
+    uploadEventHandler = () => ({
+        query: {
+            logevents: [{
+                logid: 101,
+                ns: 6,
+                title: "File:Example.png",
+                timestamp: "2025-01-01T00:00:00Z"
+            }]
+        }
+    });
+
+    try {
+        const result = await fetchContributions(wiki(), "SmallHistoryUser", {
+            period: "all",
+            now: new Date("2025-01-02T12:00:00Z")
+        });
+        assert.deepEqual(result.contributions.map(item => item.type || "revision").sort(), ["revision", "upload"]);
+        assert.equal(requests.filter(url => url.searchParams.get("list") === "usercontribs").length, 1);
+        assert.equal(requests.filter(url => url.searchParams.get("list") === "logevents").length, 1);
+        assert.equal(result.truncated, false);
+    } finally {
+        uploadEventHandler = async () => ({ query: { logevents: [] } });
+    }
+});
+
 test("heatmap cache separates guilds, wikis, users and namespace filters", async () => {
     clearHeatmapCache();
     requests.length = 0;
@@ -863,6 +1071,78 @@ test("heatmap control rejects a catalogue entry retargeted after publication", a
     }
 });
 
+test("heatmap control rejects a wiki endpoint retargeted while building", async () => {
+    const guildId = "heatmap-wiki-change-during-build";
+    const wikiKey = "heatmap-wiki";
+    const previousState = structuredClone(getSavedState());
+    const wikiConfig = {
+        name: "Heatmap Wiki",
+        baseUrl: "https://first.example",
+        apiEndpoint: "https://first.example/w/api.php",
+        articlePath: "https://first.example/wiki/"
+    };
+    setSavedState({
+        ...previousState,
+        [guildId]: {
+            defaultWiki: wikiKey,
+            wikis: [wikiKey],
+            customWikis: { [wikiKey]: wikiConfig },
+            features: { heatmaps: true },
+            heatmap: {}
+        }
+    });
+
+    let releaseResponses = null;
+    try {
+        const config = getHeatmapConfig(guildId);
+        const initial = await showHeatmapDirect({ guildId }, {
+            wikiConfig,
+            wikiKey,
+            username: "BuildTarget",
+            config
+        });
+        setHeatmapMessageId(initial.token, "retargeted-wiki-message");
+        requests.length = 0;
+        responseGate = new Promise(resolve => { releaseResponses = resolve; });
+
+        const followUps = [];
+        let edits = 0;
+        const update = handleHeatmapInteraction({
+            customId: `heatmap:period:${initial.token}:90d`,
+            guildId,
+            message: { id: "retargeted-wiki-message" },
+            deferUpdate: async () => {},
+            editReply: async () => { edits++; },
+            followUp: async payload => followUps.push(payload),
+            reply: async () => {}
+        });
+        for (let attempt = 0; attempt < 20 &&
+            requests.filter(url => url.searchParams.get("list") === "users").length < 1;
+            attempt++) {
+            await new Promise(resolve => setImmediate(resolve));
+        }
+        setSavedState({
+            ...getSavedState(),
+            [guildId]: {
+                ...getSavedState()[guildId],
+                customWikis: {
+                    [wikiKey]: { ...wikiConfig, apiEndpoint: "https://second.example/w/api.php" }
+                }
+            }
+        });
+        releaseResponses();
+        responseGate = null;
+        await update;
+
+        assert.equal(edits, 0);
+        assert.match(followUps[0].content, /configuration changed/);
+    } finally {
+        releaseResponses?.();
+        responseGate = null;
+        setSavedState(previousState);
+    }
+});
+
 test("failed namespace publication keeps the original menu state", async () => {
     const guildId = "heatmap-namespace-transaction";
     const previousState = structuredClone(getSavedState());
@@ -988,6 +1268,46 @@ test("heatmap intensity and EditCount button remain predictable", () => {
     assert.equal(editCount[1].components[1].custom_id, "heatmap:open:0123456789ab");
 });
 
+test("incomplete heatmap copy does not expose internal retrieval budget wording", () => {
+    const data = {
+        username: "Example",
+        wikiName: "Example Wiki",
+        namespaces: [],
+        stats: {
+            daily: Object.create(null),
+            total: 0,
+            activeDays: 0,
+            averagePerActiveDay: 0,
+            highestDay: 0
+        },
+        period: { end: new Date("2025-01-02T00:00:00Z") },
+        truncated: true,
+        truncationReason: "time_limit",
+        maxHistory: 8000
+    };
+    const session = {
+        token: "0123456789ab",
+        username: "Example",
+        period: "all",
+        namespaceIds: [],
+        namespacePage: 0,
+        pageNamespaceIds: [],
+        backContainer: null
+    };
+    const { container, imageOptions } = buildHeatmapContainer(
+        session,
+        data,
+        "guild",
+        { namespaceFiltering: false },
+        "#2da44e"
+    );
+    const serialized = JSON.stringify(container.toJSON());
+
+    assert.match(serialized, /Some older activity may be missing/);
+    assert.doesNotMatch(serialized, /work budget/i);
+    assert.equal(imageOptions.truncationReason, "time_limit");
+});
+
 test("Canvas heatmap renders a detailed high-resolution PNG", async () => {
     assert.equal(GlobalFonts.has("Google Sans Flex"), true);
     const { png, width, height } = await renderHeatmapPng({
@@ -1068,6 +1388,37 @@ test("Canvas heatmap adds the wiki logo as a softly faded top-right watermark", 
     const logoPixel = watermarkedCanvas.getContext("2d").getImageData(sampleX, sampleY, 1, 1).data;
     assert.ok(logoPixel[0] > plainPixel[0] + 10);
     assert.ok(logoPixel[3] === 255);
+});
+
+test("wiki logo requests preserve existing API endpoint query parameters", async () => {
+    const previousApiHandler = apiHandler;
+    const previousResponseOverride = responseOverride;
+    const logoUrl = "https://cdn.example/logo.png";
+    apiHandler = () => ({ query: { general: { logo: logoUrl } } });
+    responseOverride = url => ({
+        ok: true,
+        status: 200,
+        headers: {
+            get: name => name.toLowerCase() === "content-type"
+                ? url.href === logoUrl ? "image/png" : "application/json"
+                : null
+        },
+        arrayBuffer: async () => url.href === logoUrl
+            ? Buffer.from([137, 80, 78, 71])
+            : Buffer.alloc(0),
+        json: async () => apiHandler(url)
+    });
+
+    try {
+        requests.length = 0;
+        await getWikiLogoImage(wiki("https://logo-query.example/w/api.php?origin=*"));
+        const apiRequest = requests.find(url => url.searchParams.get("meta") === "siteinfo");
+        assert.equal(apiRequest.searchParams.get("origin"), "*");
+        assert.equal(apiRequest.searchParams.get("action"), "query");
+    } finally {
+        apiHandler = previousApiHandler;
+        responseOverride = previousResponseOverride;
+    }
 });
 
 test("wiki logo loading accepts a 1 MiB image within its bounded download size", async () => {

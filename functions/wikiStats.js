@@ -11,7 +11,9 @@ const logoUrlCache = new Map();
 const logoImageCache = new Map();
 
 async function requestWikiApi(wikiConfig, params, label) {
-    const response = await fetch(`${wikiConfig.apiEndpoint}?${params}`, {
+    const apiUrl = new URL(wikiConfig.apiEndpoint);
+    for (const [key, value] of params) apiUrl.searchParams.set(key, value);
+    const response = await fetch(apiUrl.toString(), {
         headers: { "User-Agent": getBotUserAgent() },
         signal: AbortSignal.timeout(5000),
         validateDestination: true,

@@ -112,9 +112,11 @@ function buildHeatmapContainer(session, data, guildId, config, accentColor) {
         ? selectedNamespaceNames.join(", ")
         : "All namespaces";
     const cappedNote = data.truncated
-        ? data.truncationReason && data.truncationReason !== "history"
-            ? "\n-# History retrieval was truncated by the work budget; earlier activity may be omitted."
-            : `\n-# History capped at ${data.maxHistory.toLocaleString("en-US")} edits.`
+        ? data.truncationReason === "history"
+            ? `\n-# History capped at ${data.maxHistory.toLocaleString("en-US")} edits.`
+            : data.truncationReason === "render_span"
+                ? "\n-# All-time display is limited to 100 years; earlier activity may be omitted."
+                : "\n-# Some older activity may be missing because history retrieval was limited."
         : "";
     const wikiLabel = escapeMarkdown(data.wikiName || "Wiki");
     const wikiLink = data.wikiUrl ? `[${wikiLabel}](${data.wikiUrl})` : wikiLabel;
@@ -203,7 +205,7 @@ async function buildHeatmapPayload(session, wikiConfig, guild, config) {
     }
     activeHeatmapBuilds++;
     try {
-        const [data, logoBuffer] = await Promise.all([
+        const [dataResult, logoResult] = await Promise.allSettled([
             getHeatmapData(wikiConfig, session.username, {
                 period: session.period,
                 namespaceIds: session.namespaceIds,
@@ -215,6 +217,9 @@ async function buildHeatmapPayload(session, wikiConfig, guild, config) {
                 return null;
             })
         ]);
+        if (dataResult.status === "rejected") throw dataResult.reason;
+        const data = dataResult.value;
+        const logoBuffer = logoResult.status === "fulfilled" ? logoResult.value : null;
         data.wikiName = wikiConfig.name;
         data.wikiUrl = wikiConfig.articlePath;
         data.logoBuffer = logoBuffer;
@@ -313,6 +318,14 @@ async function handleHeatmapInteraction(interaction) {
         try {
             const acknowledged = await interaction.deferUpdate().then(() => true, () => false);
             if (!acknowledged) return true;
+            const finalWikiConfig = wikiKey ? getServerWiki(interaction.guildId, wikiKey) : session.wikiConfig;
+            if (wikiKey && finalWikiConfig?.apiEndpoint !== session.wikiIdentity) {
+                await interaction.followUp({
+                    content: "This heatmap control is out of date because the wiki configuration changed. Run `/heatmap` or `/editcount` again.",
+                    flags: MessageFlags.Ephemeral
+                }).catch(() => {});
+                return true;
+            }
             const result = await editInlineCard(session.messageId, session.publication, () => interaction.editReply({
                 content: "",
                 components: [session.backContainer],
@@ -371,6 +384,14 @@ async function handleHeatmapInteraction(interaction) {
             (wikiKey && !isWikiEnabled(interaction.guildId, wikiKey))) {
             await interaction.followUp({
                 content: "Heatmaps are disabled for this server or wiki.",
+                flags: MessageFlags.Ephemeral
+            }).catch(() => {});
+            return true;
+        }
+        const finalWikiConfig = wikiKey ? getServerWiki(interaction.guildId, wikiKey) : session.wikiConfig;
+        if (wikiKey && finalWikiConfig?.apiEndpoint !== session.wikiIdentity) {
+            await interaction.followUp({
+                content: "This heatmap control is out of date because the wiki configuration changed. Run `/heatmap` or `/editcount` again.",
                 flags: MessageFlags.Ephemeral
             }).catch(() => {});
             return true;
