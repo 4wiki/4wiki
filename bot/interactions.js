@@ -11,7 +11,7 @@ const { resolveGameInput, searchRobloxGames, fetchRobloxGame, buildGameMessage, 
 const { handleAdminInteraction, buildModal } = require("./adminPanel.js");
 const { handleUploadInteraction } = require("../exclusive/doorswiki/uploadfile.js");
 const { getWikiChoicesFor } = require("./commands.js");
-const { getServerCommandEnabled, isSpeedrunGameEnabled, getEnabledWikiKeys, getDefaultWikiKey, getServerWiki, getServerWikis, getServerConfig, getSavedConfig, getContribsEmoji, getGameShortcuts, getUserLookupConfig, getInterwikiRoles, getServerFeature, isWikiEnabled } = require("../functions/serverConfig.js");
+const { getServerCommandEnabled, isSpeedrunGameEnabled, getEnabledWikiKeys, getDefaultWikiKey, getServerWiki, getServerWikis, getServerWikiMap, getServerConfig, getSavedConfig, getContribsEmoji, getGameShortcuts, getUserLookupConfig, getInterwikiRoles, getServerFeature, isWikiEnabled } = require("../functions/serverConfig.js");
 const { WIKIS, NOT_FOUND_DELETE_MS, COSMETIC } = require("../config.js");
 const { getBotUserAgent } = require("./name.js");
 const { fetch, truncateToParagraphs: truncateContentToParagraphs, assertJsonResponse, markEmojiInvalid } = require("../functions/utils/index.js");
@@ -42,6 +42,13 @@ function getStringOption(interaction, name) {
 function getInteractionWikiKey(interaction, allowRandom = false) {
     const requested = getStringOption(interaction, 'wiki');
     if (requested) return requested;
+
+    const wikiMap = getServerWikiMap(interaction.guildId);
+    for (const channelId of [interaction.channelId, interaction.channel?.parentId]) {
+        const mappedWikiKey = channelId && wikiMap[channelId];
+        if (mappedWikiKey && isWikiEnabled(interaction.guildId, mappedWikiKey)) return mappedWikiKey;
+    }
+
     const serverDefault = getDefaultWikiKey(interaction.guildId);
     if (serverDefault) return serverDefault;
     return SINGLE_WIKI_KEY || (allowRandom ? nextRandomWikiKey(interaction.guildId) : null);
@@ -1514,6 +1521,7 @@ module.exports = {
     handleMultiplePageRequests,
     getInteractionErrorContext,
     logInteractionError,
+    getInteractionWikiKey,
     responseMap,
     botToAuthorMap,
     pruneMap,

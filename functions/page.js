@@ -1,6 +1,6 @@
 const { fetch, assertJsonResponse, encodeWikiTitle, safeEmoji } = require("./utils/index.js");
 const { createCache } = require("./utils/cache.js");
-const { PAGE_CACHE_MS, WIKIS } = require("../config.js");
+const { PAGE_CACHE_MS } = require("../config.js");
 const { getBotName, getBotUserAgent } = require("../bot/name.js");
 const { newContainer } = require("./container.js");
 const { isVideoUrl } = require("./videoThumbnail.js");
@@ -533,20 +533,8 @@ async function resolveInterwikiPage(input, sourceWikiConfig, depth = 0) {
     const fragment = hashIndex === -1 ? '' : parsed.pageName.slice(hashIndex + 1).trim();
     if (!targetPageName) return null;
 
-    const sourceConfigs = [
-        sourceWikiConfig,
-        ...Object.values(WIKIS).filter(wiki => wiki !== sourceWikiConfig)
-    ];
-    let interwiki = null;
-
-    for (const candidateWiki of sourceConfigs) {
-        const entries = await getInterwikiEntries(candidateWiki, parsed.prefix);
-        const candidateInterwiki = selectInterwikiEntry(entries, targetPageName);
-        if (candidateInterwiki) {
-            interwiki = candidateInterwiki;
-            break;
-        }
-    }
+    const entries = await getInterwikiEntries(sourceWikiConfig, parsed.prefix);
+    const interwiki = selectInterwikiEntry(entries, targetPageName);
 
     if (!interwiki) return null;
 
