@@ -19,4 +19,4 @@ The [documentation](https://github.com/4wiki/4wiki/tree/docs) contains the insta
 - [Set up a server with `/panel`](https://github.com/4wiki/4wiki/blob/docs/config/panel/README.md)
 - [Deployment and runtime details](https://github.com/4wiki/4wiki/blob/docs/dev/deployment.md)
 
-For local development, install dependencies with `npm install`, create `.env` from `.env.example`, and start the bot with `npm start`. The docs explain the requirements and configuration options.
+For local development, install dependencies with `npm install`, create `.env` from `.env.example`, and start the bot with `npm start`. FFmpeg and ffprobe on `PATH` enable animated WebP thumbnails for page videos shorter than 10 seconds; `FFMPEG_PATH` and `FFPROBE_PATH` can point to nonstandard executable locations. The docs explain the requirements and configuration options.

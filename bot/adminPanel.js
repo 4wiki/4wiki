@@ -1,11 +1,11 @@
-const { CheckboxBuilder, LabelBuilder, MessageFlags, ModalBuilder, TextInputStyle } = require("discord.js");
+const { LabelBuilder, MessageFlags, ModalBuilder, TextInputStyle } = require("discord.js");
 
 const { resetServerOverrides, getServerProfile, applyServerProfile, getContainerColor } = require("../functions/serverConfig.js");
 
 const { registerPanelModal, getPanelModal } = require("./panel/registry.js");
 const { EDIT_PREFIX, MODAL_PREFIX, RESET_ID, EXPORT_ID, BACK_ID, CONFIG_SELECT, MISC_SELECT, createModalId } = require("./panel/ids.js");
 const { formatGameShortcuts, formatWikiMap, formatWikiCatalogue, parseGameShortcuts, foldLegacyTrackerRoutes, getTrackerDisplayDistribution, trackerUnionEntries, formatTrackerAspect } = require("./panel/parsers.js");
-const { textInput, fileUpload } = require("./panel/fields.js");
+const { textInput, fileUpload, checkboxGroup } = require("./panel/fields.js");
 const { getModalCommands, getAvailableFeatures, hasAdminAccess, getEventChannelDistribution, formatEventAdvanced, getExportableSections, exportGroupId, loadUserGroups, getUserGroupOptions, minutesValue, getAspectChannels, mergeAspectChannels, trackerUniversesEdited, eventChannelsUnchanged, isSelectableDeletionChannel, resolveDeletionChannelSelection, PLACEHOLDER_WIKI_MAP, DELETION_CHANNEL_TYPES, FEATURE_LABELS, FEATURE_DESCRIPTIONS, userGroupSnapshots, SPEEDRUN_GAMES } = require("./panel/shared.js");
 const { buildPanel, buildPanelPayload, refreshPanel } = require("./panel/render.js");
 const { replyGameShortcutsError, syncGuildCommandsOrReport, buildNoticePayload, buildResetConfirm, handleAdminModal } = require("./panel/handlers.js");
@@ -51,8 +51,14 @@ registerPanelModal("profile", (guild, { modal }) => {
         new LabelBuilder().setLabel("Bio (empty removes it)").setTextInputComponent(
             textInput({ id: "bio", value: profile.bio, style: TextInputStyle.Paragraph })
         ),
-        new LabelBuilder().setLabel("Remove profile picture").setCheckboxComponent(
-            new CheckboxBuilder().setCustomId("removePfp")
+        new LabelBuilder().setLabel("Remove profile picture or banner").setCheckboxGroupComponent(
+            checkboxGroup({
+                id: "removeAssets",
+                options: [
+                    { label: "Remove profile picture", value: "pfp" },
+                    { label: "Remove banner", value: "banner" }
+                ]
+            })
         ),
         new LabelBuilder().setLabel("Profile picture (optional)").setFileUploadComponent(
             fileUpload({ id: "pfp_file" })

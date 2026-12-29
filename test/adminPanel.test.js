@@ -5,12 +5,13 @@ const config = require("../config.js");
 const ADMIN_PANEL_NOTICE = "Admin panel test notice.";
 const configuredNotice = config.ADMIN_PANEL_NOTICE;
 config.ADMIN_PANEL_NOTICE = ADMIN_PANEL_NOTICE;
-const { buildModal, handleAdminInteraction, resolveDeletionChannelSelection } = require("../bot/adminPanel.js");
+const { buildModal, buildPanel, handleAdminInteraction, resolveDeletionChannelSelection } = require("../bot/adminPanel.js");
 config.ADMIN_PANEL_NOTICE = configuredNotice;
 const { normalizeCategoryTitle } = require("../functions/serverConfig.js");
 const { exportConfig, importConfig } = require("../functions/configTransfer.js");
 const { ChannelType, MessageFlags } = require("discord.js");
 const { getRuntimeTrackerChannelIds, getNewTrackerChannelIds } = require("../bot/panel/shared.js");
+const { defaultSaveNote } = require("../bot/panel/handlers.js");
 
 // an unknown server: only the config.js defaults apply.
 const GUILD = { id: "000000000000000000" };
@@ -48,6 +49,12 @@ test("/panel puts the configured notice after the panel in one ephemeral respons
     assert.equal(notice.type, 17); // container
     assert.equal(notice.components[0].content, ADMIN_PANEL_NOTICE);
     assert.equal(panel.type, 17); // panel container precedes the notice
+    const utilityRow = replies[0].components
+        .map(component => component.toJSON())
+        .find(component => component.type === 1 && component.components.some(button => button.style === 5));
+    const helpButton = utilityRow.components.find(button => button.label === "Need help?");
+    assert.equal(helpButton.url, "https://4wiki.github.io/docs");
+    assert.equal(helpButton.emoji.name, "📰");
 });
 
 test("/panel does not send its notice to users without admin access", async () => {
@@ -207,6 +214,52 @@ test("voice messages are enabled by default in the features modal", () => {
     const voiceMessages = checkboxGroup.options.find(option => option.value === "voiceMessages");
     assert.ok(voiceMessages, "voice messages should be listed with the features");
     assert.equal(voiceMessages.default, true);
+});
+
+test("profile modal offers separate profile picture and banner removal options", () => {
+    const removeGroup = labels("profile").find(component =>
+        component.label === "Remove profile picture or banner"
+    ).component;
+
+    assert.deepEqual(removeGroup.options.map(option => option.value), ["pfp", "banner"]);
+});
+
+test("panel summarizes commands and features and places edit buttons above feature settings", () => {
+    const panel = buildPanel({ ...GUILD, name: "Test server" }).toJSON();
+    const contents = panel.components
+        .filter(component => component.type === 10)
+        .map(component => component.content)
+        .join("\n");
+
+    assert.match(contents, /\*\*Commands:\*\* \d+ enabled/);
+    assert.match(contents, /\*\*Features:\*\* \d+ enabled/);
+    assert.match(contents, /^- \*\*Nickname:/m);
+    assert.match(contents, /^- \*\*Bio:/m);
+    assert.doesNotMatch(contents, /^- `\/[^`]+`$/m);
+
+    const buttonRowIndex = panel.components.findIndex(component =>
+        component.type === 1 &&
+        component.components.some(child => child.label === "Profile")
+    );
+    const buttonRow = panel.components[buttonRowIndex];
+    assert.notEqual(buttonRowIndex, -1);
+    assert.deepEqual(buttonRow.components.map(button => button.label), [
+        "Profile",
+        "Wiki configuration",
+        "Customise features",
+        "Commands"
+    ]);
+    const selectIndex = panel.components.findIndex(component =>
+        component.type === 1 &&
+        component.components.some(child => child.placeholder === "More features bundled here...")
+    );
+    if (selectIndex !== -1) assert.ok(buttonRowIndex < selectIndex);
+});
+
+test("successful admin saves have a command, feature, or settings confirmation", () => {
+    assert.match(defaultSaveNote("commands", GUILD.id), /^Enabled \d+ commands?\.$/);
+    assert.match(defaultSaveNote("features", GUILD.id), /^Enabled \d+ features?\.$/);
+    assert.equal(defaultSaveNote("contribs", GUILD.id), "Contribution scores saved.");
 });
 
 test("the permissions modal has no user select anymore", () => {

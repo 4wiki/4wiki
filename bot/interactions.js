@@ -16,6 +16,7 @@ const { WIKIS, NOT_FOUND_DELETE_MS, COSMETIC } = require("../config.js");
 const { getBotUserAgent } = require("./name.js");
 const { fetch, truncateToParagraphs: truncateContentToParagraphs, assertJsonResponse, markEmojiInvalid } = require("../functions/utils/index.js");
 const { isPrivateAddress, assertPublicDestination } = require("../functions/utils/net.js");
+const { isVideoUrl, convertVideoToAnimatedWebp } = require("../functions/videoThumbnail.js");
 
 const { ButtonBuilder, ButtonStyle, ActionRowBuilder, AttachmentBuilder, MessageFlags } = require("discord.js");
 
@@ -894,13 +895,46 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
             const embedContent = truncateContentToParagraphs(content).replace(/\\n/g, "\n");
             const container = buildPageEmbed(displayTitle, embedContent, image.url, wikiConfig, gallery, buttonEmoji, messageOrInteraction.guildId);
 
-            return await smartReply({
+            const response = await smartReply({
                 content: "",
                 components: [container],
                 ...(image.files.length > 0 ? { files: image.files } : {}),
                 flags: MessageFlags.IsComponentsV2,
                 allowedMentions: { repliedUser: false },
             });
+            if (isVideoUrl(imageUrl)) {
+                void convertVideoToAnimatedWebp(imageUrl).then(async animatedWebp => {
+                    if (!animatedWebp) return;
+                    const filename = `page-video-${Date.now()}.webp`;
+                    const animatedContainer = buildPageEmbed(
+                        displayTitle,
+                        embedContent,
+                        `attachment://${filename}`,
+                        wikiConfig,
+                        gallery,
+                        buttonEmoji,
+                        messageOrInteraction.guildId
+                    );
+                    const editPayload = {
+                        components: [animatedContainer],
+                        files: [new AttachmentBuilder(animatedWebp, { name: filename })],
+                        attachments: []
+                    };
+                    const sentMessage = response?.resource?.message || response;
+                    if (botMessageToEdit?.edit) {
+                        await botMessageToEdit.edit(editPayload);
+                    } else if (sentMessage?.edit) {
+                        await sentMessage.edit(editPayload);
+                    } else if (isInteractionTarget(messageOrInteraction) && messageOrInteraction.editReply) {
+                        await messageOrInteraction.editReply(editPayload);
+                    } else {
+                        console.warn("Could not update the page message with its animated video thumbnail.");
+                    }
+                }).catch(error => {
+                    console.warn("Could not convert the page video thumbnail:", error.message);
+                });
+            }
+            return response;
         } else {
             const response = await smartReply({ content: `Page "${rawPageName}" not found on [${getWikiDisplayName(wikiConfig)}](<${wikiConfig.baseUrl}>).`, components: [], flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] }});
             scheduleNotFoundDeletion(response, messageOrInteraction);
