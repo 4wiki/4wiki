@@ -512,6 +512,25 @@ function importConfig(code) {
     return config;
 }
 
+function mergeImportedWikiConfig(current, imported) {
+    if (!Array.isArray(current?.wikis)) return imported;
+
+    const customWikiKeys = imported.customWikis && typeof imported.customWikis === "object"
+        ? Object.keys(imported.customWikis)
+        : [];
+    const importedWikiKeys = [
+        ...(Array.isArray(imported.wikis) ? imported.wikis : []),
+        ...customWikiKeys,
+        ...(typeof imported.defaultWiki === "string" ? [imported.defaultWiki] : [])
+    ];
+    if (importedWikiKeys.length === 0) return imported;
+
+    return {
+        ...imported,
+        wikis: [...new Set([...current.wikis, ...importedWikiKeys])]
+    };
+}
+
 // the export/import editors belong to the code format they produce.
 registerPanelModal("export", (guild, { modal, getExportableSections, exportGroupId }) => {
     const sections = getExportableSections(guild.id);
@@ -552,4 +571,4 @@ registerPanelModal("import", (guild, { modal }) => {
     return modal;
 });
 
-module.exports = { exportConfig, importConfig, parseCode, sanitizeConfig, UPLOAD_LIMITS };
+module.exports = { exportConfig, importConfig, parseCode, sanitizeConfig, mergeImportedWikiConfig, UPLOAD_LIMITS };
