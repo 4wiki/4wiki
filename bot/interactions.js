@@ -194,6 +194,16 @@ function trackCardOwner(response, userId) {
     return response;
 }
 
+function getMessageOwnerId(message) {
+    return message?.interactionMetadata?.user?.id
+        || message?.interaction?.user?.id
+        || null;
+}
+
+function getPageReplyAllowedMentions(isEdit = false) {
+    return { parse: [], repliedUser: Boolean(isEdit) };
+}
+
 function replyWithError(target, payload) {
     const reportReplyFailure = error => {
         console.error(`Failed to send interaction error reply ("${payload.content}"):`, error);
@@ -637,7 +647,7 @@ async function handleMultiplePageRequests(pageRequests, messageOrInteraction, bo
             content: "",
             components: buildPageButtons(validRequests),
             flags: MessageFlags.IsComponentsV2,
-            allowedMentions: { parse: [], repliedUser: false }
+            allowedMentions: getPageReplyAllowedMentions(Boolean(botMessageToEdit))
         };
 
         if (botMessageToEdit) {
@@ -960,7 +970,7 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
                     ]
                 } : {}),
                 flags: MessageFlags.IsComponentsV2,
-                allowedMentions: { repliedUser: false },
+                allowedMentions: getPageReplyAllowedMentions(Boolean(botMessageToEdit)),
             });
             if (videoUrl) {
                 void (async () => {
@@ -1001,7 +1011,8 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
                         const editPayload = {
                             components: [animatedContainer],
                             files: [new AttachmentBuilder(animatedWebp, { name: filename })],
-                            attachments: []
+                            attachments: [],
+                            allowedMentions: getPageReplyAllowedMentions(true)
                         };
 
                         try {
@@ -1540,6 +1551,8 @@ module.exports = {
     getInteractionErrorContext,
     logInteractionError,
     getInteractionWikiKey,
+    getMessageOwnerId,
+    getPageReplyAllowedMentions,
     responseMap,
     botToAuthorMap,
     pruneMap,

@@ -2,7 +2,7 @@ require("dotenv").config();
 
 const { startStatusRotation } = require("./bot/presence.js");
 const { buildDmCommands, syncGuildCommands } = require("./bot/commands.js");
-const { handleInteraction, handleUserRequest, handleMultiplePageRequests, logInteractionError, responseMap, botToAuthorMap, pruneMap, trackCardOwner } = require("./bot/interactions.js");
+const { handleInteraction, handleUserRequest, handleMultiplePageRequests, logInteractionError, responseMap, botToAuthorMap, pruneMap, trackCardOwner, getMessageOwnerId } = require("./bot/interactions.js");
 const { findSyntaxMatches } = require("./bot/messageParser.js");
 const { resolveGameInput, fetchRobloxGame, buildGameMessage } = require("./functions/robloxGame.js");
 const { startDeletionWatch } = require("./functions/watchers/deletionWatch.js");
@@ -379,10 +379,20 @@ client.on("messageReactionAdd", async (reaction, user) => {
     const emoji = reaction.emoji.name?.toLowerCase();
     if (emoji === "🗑️" || emoji === "wastebucket") {
         const message = reaction.message;
+        if (message.partial) {
+            try {
+                await message.fetch();
+            } catch (error) {
+                if (!isUnknownMessageError(error)) {
+                    console.error("Something went wrong when fetching the reacted-to message:", error);
+                }
+                return;
+            }
+        }
         // don't let an incomplete partial payload bypass the bot-message check.
         if (!message.author?.id || message.author.id !== client.user.id) return;
 
-        let originalAuthorId = botToAuthorMap.get(message.id);
+        let originalAuthorId = botToAuthorMap.get(message.id) || getMessageOwnerId(message);
 
         if (!originalAuthorId && message.reference?.messageId) {
             try {
