@@ -2,7 +2,7 @@ require("dotenv").config();
 
 const { startStatusRotation } = require("./bot/presence.js");
 const { buildDmCommands, syncGuildCommands } = require("./bot/commands.js");
-const { handleInteraction, handleUserRequest, handleMultiplePageRequests, responseMap, botToAuthorMap, pruneMap, trackCardOwner } = require("./bot/interactions.js");
+const { handleInteraction, handleUserRequest, handleMultiplePageRequests, logInteractionError, responseMap, botToAuthorMap, pruneMap, trackCardOwner } = require("./bot/interactions.js");
 const { findSyntaxMatches } = require("./bot/messageParser.js");
 const { resolveGameInput, fetchRobloxGame, buildGameMessage } = require("./functions/robloxGame.js");
 const { startDeletionWatch } = require("./functions/watchers/deletionWatch.js");
@@ -408,16 +408,12 @@ client.on("messageReactionAdd", async (reaction, user) => {
 
 client.on("interactionCreate", interaction => {
     handleInteraction(interaction).catch(error => {
-        console.error("Error handling interaction:", error);
-        const payload = {
-            content: "An error occurred while processing this interaction.",
-            flags: MessageFlags.Ephemeral
-        };
-        if (interaction.deferred || interaction.replied) {
-            interaction.followUp(payload).catch(() => {});
-        } else {
-            interaction.reply(payload).catch(() => {});
-        }
+        logInteractionError(interaction, error, "unhandled");
+        const payload = { content: "An error occurred while processing this interaction.", flags: MessageFlags.Ephemeral };
+        const response = interaction.deferred || interaction.replied
+            ? interaction.followUp(payload)
+            : interaction.reply(payload);
+        response.catch(replyError => console.error("Failed to send unhandled interaction error reply:", replyError));
     });
 });
 

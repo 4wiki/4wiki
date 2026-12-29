@@ -385,7 +385,17 @@ async function handleSpeedrunRequest(interaction, gameKey, categoryId, levelId =
         });
 
     } catch (err) {
-        console.error("Error fetching speedrun leaderboard:", err);
+        console.error("Error fetching speedrun leaderboard.", {
+            context: {
+                operation: "fetching Speedrun.com leaderboard",
+                gameKey,
+                gameId: game?.id,
+                categoryId,
+                levelId,
+                variables
+            },
+            error: err
+        });
         const errorMessage = err.status === 400 ? `Speedrun.com: ${err.message}` : "An error occurred while fetching the leaderboard.";
         const errorMsg = { content: errorMessage, flags: MessageFlags.Ephemeral };
         if (interaction.deferred || interaction.replied) {

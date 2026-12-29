@@ -187,16 +187,44 @@ function trackCardOwner(response, userId) {
 }
 
 function replyWithError(target, payload) {
-    if (target.replied) return target.followUp(payload).catch(() => {});
+    const reportReplyFailure = error => {
+        console.error(`Failed to send interaction error reply ("${payload.content}"):`, error);
+    };
+    if (target.replied) return target.followUp(payload).catch(reportReplyFailure);
     if (target.deferred) {
-        if (target.isMessageComponent?.()) return target.followUp(payload).catch(() => {});
-        return target.editReply({ content: payload.content }).catch(() => {});
+        if (target.isMessageComponent?.()) return target.followUp(payload).catch(reportReplyFailure);
+        return target.editReply({ content: payload.content }).catch(reportReplyFailure);
     }
-    return target.reply(payload).catch(() => {});
+    return target.reply(payload).catch(reportReplyFailure);
 }
 
-function sendInteractionError(interaction, error, tag) {
-    console.error(`Error handling ${tag} interaction:`, error);
+function getInteractionErrorContext(interaction, additionalContext = {}) {
+    const context = {};
+    if (interaction?.commandName) context.command = `/${interaction.commandName}`;
+    if (interaction?.customId) context.component = interaction.customId;
+
+    try {
+        const subcommand = interaction?.options?.getSubcommand();
+        if (subcommand) context.subcommand = subcommand;
+    } catch {
+        // Commands without a subcommand are expected.
+    }
+
+    for (const option of ["wiki", "url", "page", "section", "file", "username", "category", "game", "place", "query"]) {
+        const value = getStringOption(interaction, option);
+        if (value) context[option] = value;
+    }
+
+    return { ...context, ...additionalContext };
+}
+
+function logInteractionError(interaction, error, tag, additionalContext) {
+    const context = getInteractionErrorContext(interaction, additionalContext);
+    console.error(`Error handling ${tag} interaction. Context: ${JSON.stringify(context)}`, error);
+}
+
+function sendInteractionError(interaction, error, tag, context) {
+    logInteractionError(interaction, error, tag, context);
     if (error?.code === 10062) {
         console.error(`Failed to respond to ${tag}: interaction expired or was already acknowledged.`);
         return;
@@ -618,6 +646,7 @@ async function handleMultiplePageRequests(pageRequests, messageOrInteraction, bo
 }
 
 async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, botMessageToEdit = null, buttonEmoji = null) {
+    const requestedPageName = String(rawPageName || "");
     // only intercept the special page while contribution scores are enabled;
     // otherwise it's handled like any other page.
     const contribScoreEnabled = isContribScoreEnabled(messageOrInteraction.guildId);
@@ -879,7 +908,13 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
         }
 
     } catch (err) {
-        return sendInteractionError(messageOrInteraction, err, "request");
+        return sendInteractionError(messageOrInteraction, err, "request", {
+            operation: "fetching wiki page",
+            wiki: wikiConfig.name,
+            apiEndpoint: wikiConfig.apiEndpoint,
+            requestedPage: requestedPageName,
+            attemptedPage: String(rawPageName || "")
+        });
     } finally {
         if (typingInterval) clearInterval(typingInterval);
         if (typingTimeout) clearTimeout(typingTimeout);
@@ -923,7 +958,11 @@ async function handleInteraction(interaction) {
             }
             return await interaction.editReply(buildPlaceDetailsMessage({ universeId, placeId, place, places, iconUrl, guildId: interaction.guildId }));
         } catch (err) {
-            return sendInteractionError(interaction, err, 'game select');
+            return sendInteractionError(interaction, err, 'game select', {
+                operation: "fetching Roblox place details",
+                universeId,
+                placeId: selectedPlaceId
+            });
         }
     }
 
@@ -941,7 +980,10 @@ async function handleInteraction(interaction) {
             }
             return await interaction.editReply(buildGameMessage(game, interaction.guildId));
         } catch (err) {
-            return sendInteractionError(interaction, err, 'game button');
+            return sendInteractionError(interaction, err, 'game button', {
+                operation: "fetching Roblox game details",
+                placeId
+            });
         }
     }
 
@@ -1304,7 +1346,11 @@ async function handleInteraction(interaction) {
 
             trackCardOwner(response, interaction.user.id);
         } catch (err) {
-            console.error(`Error executing wiki command:`, err);
+            logInteractionError(interaction, err, "wiki", {
+                operation: "sending wiki link",
+                wiki: wikiConfig.name,
+                baseUrl: wikiConfig.baseUrl
+            });
             return replyWithError(interaction, { content: "An error occurred while executing the command.", flags: MessageFlags.Ephemeral });
         }
     } else if (interaction.commandName === 'user' || interaction.commandName === 'random') {
@@ -1350,7 +1396,11 @@ async function handleInteraction(interaction) {
 
             trackCardOwner(response, interaction.user.id);
         } catch (err) {
-            console.error(`Error executing parse command:`, err);
+            logInteractionError(interaction, err, "parse", {
+                operation: `executing /parse ${subCommand}`,
+                wiki: wikiConfig.name,
+                apiEndpoint: wikiConfig.apiEndpoint
+            });
             return replyWithError(interaction, { content: "An error occurred while executing the command.", flags: MessageFlags.Ephemeral });
         }
     }
@@ -1360,6 +1410,8 @@ module.exports = {
     handleInteraction,
     handleUserRequest,
     handleMultiplePageRequests,
+    getInteractionErrorContext,
+    logInteractionError,
     responseMap,
     botToAuthorMap,
     pruneMap,

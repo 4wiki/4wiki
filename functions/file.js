@@ -317,9 +317,17 @@ async function handleFileRequest(wikiConfig, fileName, interaction) {
         });
 
     } catch (err) {
-        console.error("Error in handleFileRequest:", err);
+        console.error("Error in handleFileRequest.", {
+            context: {
+                operation: "fetching file information",
+                wiki: wikiConfig.name,
+                apiEndpoint: wikiConfig.apiEndpoint,
+                file: searchTitle
+            },
+            error: err
+        });
         await respondToInteraction(interaction, { content: "An error occurred while fetching the file information.", flags: MessageFlags.Ephemeral, allowedMentions: NO_MENTIONS })
-            .catch(secondaryErr => console.error("Failed to send error reply:", secondaryErr));
+            .catch(secondaryErr => console.error(`Failed to send the file information error reply for "${searchTitle}" on ${wikiConfig.apiEndpoint}:`, secondaryErr));
     }
 }
 
