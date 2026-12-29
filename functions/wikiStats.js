@@ -2,6 +2,7 @@ const { SectionBuilder, TextDisplayBuilder } = require("discord.js");
 const { fetch, assertJsonResponse } = require("./utils/index.js");
 const { getBotUserAgent } = require("../bot/name.js");
 const { newContainer } = require("./container.js");
+const sharp = require("sharp");
 
 const LOGO_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const MAX_LOGO_CACHE_ENTRIES = 100;
@@ -80,7 +81,8 @@ async function getWikiLogoImage(wikiConfig) {
         throw new Error(`Wiki logo returned HTTP ${response.status}.`);
     }
     const contentType = response.headers.get("content-type") || "";
-    if (!/^image\/(?:png|jpeg|webp|gif)(?:\s*;|$)/i.test(contentType)) {
+    const isSvg = /^image\/svg\+xml(?:\s*;|$)/i.test(contentType) || /\.svg(?:$|[?#])/i.test(logoUrl);
+    if (!isSvg && !/^image\/(?:png|jpeg|webp|gif)(?:\s*;|$)/i.test(contentType)) {
         response.body?.destroy?.();
         return null;
     }
@@ -114,7 +116,20 @@ async function getWikiLogoImage(wikiConfig) {
         chunks.push(buffer);
     }
 
-    const image = Buffer.concat(chunks, size);
+    let image = Buffer.concat(chunks, size);
+    if (isSvg) {
+        const { data, info } = await sharp(image, { limitInputPixels: 16_000_000 })
+            .toColourspace("srgb")
+            .ensureAlpha()
+            .raw()
+            .toBuffer({ resolveWithObject: true });
+        for (let index = 0; index < data.length; index += info.channels) {
+            data[index] = 255;
+            data[index + 1] = 255;
+            data[index + 2] = 255;
+        }
+        image = await sharp(data, { raw: info }).png().toBuffer();
+    }
     cacheLogo(logoImageCache, logoUrl, image, MAX_LOGO_IMAGE_CACHE_ENTRIES);
     return image;
 }

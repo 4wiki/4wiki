@@ -1421,6 +1421,43 @@ test("wiki logo requests preserve existing API endpoint query parameters", async
     }
 });
 
+test("SVG wiki logos are converted to white transparent PNGs", async () => {
+    const previousApiHandler = apiHandler;
+    const previousResponseOverride = responseOverride;
+    const logoUrl = "https://cdn.example/logo-white-conversion.svg?heatmap-test=1";
+    const svg = Buffer.from(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="2" height="1"><rect width="1" height="1" fill="#ff0000"/><rect x="1" width="1" height="1" fill="#0000ff" fill-opacity="0.5"/></svg>'
+    );
+    apiHandler = () => ({ query: { general: { logo: logoUrl } } });
+    responseOverride = url => ({
+        ok: true,
+        status: 200,
+        headers: {
+            get: name => name.toLowerCase() === "content-type"
+                ? url.href === logoUrl ? "image/svg+xml" : "application/json"
+                : null
+        },
+        arrayBuffer: async () => url.href === logoUrl ? svg : Buffer.alloc(0),
+        json: async () => apiHandler(url)
+    });
+
+    try {
+        const png = await getWikiLogoImage(wiki("https://logo-svg-test.example/w/api.php"));
+        assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+        const image = await loadImage(png);
+        const canvas = createCanvas(image.width, image.height);
+        const context = canvas.getContext("2d");
+        context.drawImage(image, 0, 0);
+        assert.deepEqual([...context.getImageData(0, 0, 1, 1).data], [255, 255, 255, 255]);
+        const transparentPixel = [...context.getImageData(1, 0, 1, 1).data];
+        assert.deepEqual(transparentPixel.slice(0, 3), [255, 255, 255]);
+        assert.ok(transparentPixel[3] >= 126 && transparentPixel[3] <= 129);
+    } finally {
+        apiHandler = previousApiHandler;
+        responseOverride = previousResponseOverride;
+    }
+});
+
 test("wiki logo loading accepts a 1 MiB image within its bounded download size", async () => {
     const previousApiHandler = apiHandler;
     const previousResponseOverride = responseOverride;
