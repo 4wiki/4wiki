@@ -541,6 +541,40 @@ function scheduleNotFoundDeletion(response, target) {
     deleteTimeout.unref?.();
 }
 
+function isUnknownMessageError(error) {
+    return Number(error?.code) === 10008 || String(error?.message || "").trim() === "Unknown Message";
+}
+
+function watchMessageDeletion(client, message) {
+    const controller = new AbortController();
+    const abort = () => {
+        const error = new Error("Page message was deleted.");
+        error.name = "AbortError";
+        controller.abort(error);
+    };
+    const onDelete = deleted => {
+        if (deleted?.id === message?.id) abort();
+    };
+    const onBulkDelete = deleted => {
+        if (deleted?.has?.(message?.id)) abort();
+    };
+
+    if (message?.deleted) abort();
+    if (!controller.signal.aborted && message?.id && client?.on) {
+        client.on("messageDelete", onDelete);
+        client.on("messageDeleteBulk", onBulkDelete);
+    }
+
+    return {
+        signal: controller.signal,
+        dispose() {
+            const removeListener = client?.off || client?.removeListener;
+            removeListener?.call(client, "messageDelete", onDelete);
+            removeListener?.call(client, "messageDeleteBulk", onBulkDelete);
+        }
+    };
+}
+
 async function handleMultiplePageRequests(pageRequests, messageOrInteraction, botMessageToEdit = null) {
     // confirm each page exists and keep its canonical title so button labels
     // use the page's real capitalisation instead of the text the user typed.
@@ -903,35 +937,66 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
                 allowedMentions: { repliedUser: false },
             });
             if (isVideoUrl(imageUrl)) {
-                void convertVideoToAnimatedWebp(imageUrl).then(async animatedWebp => {
-                    if (!animatedWebp) return;
-                    const filename = `page-video-${Date.now()}.webp`;
-                    const animatedContainer = buildPageEmbed(
-                        displayTitle,
-                        embedContent,
-                        `attachment://${filename}`,
-                        wikiConfig,
-                        gallery,
-                        buttonEmoji,
-                        messageOrInteraction.guildId
-                    );
-                    const editPayload = {
-                        components: [animatedContainer],
-                        files: [new AttachmentBuilder(animatedWebp, { name: filename })],
-                        attachments: []
-                    };
-                    const sentMessage = response?.resource?.message || response;
-                    if (botMessageToEdit?.edit) {
-                        await botMessageToEdit.edit(editPayload);
-                    } else if (sentMessage?.edit) {
-                        await sentMessage.edit(editPayload);
-                    } else if (isInteractionTarget(messageOrInteraction) && messageOrInteraction.editReply) {
-                        await messageOrInteraction.editReply(editPayload);
-                    } else {
-                        console.warn("Could not update the page message with its animated video thumbnail.");
+                void (async () => {
+                    let sentMessage = botMessageToEdit || response?.resource?.message || response;
+                    if (!sentMessage?.id && isInteractionTarget(messageOrInteraction) && messageOrInteraction.fetchReply) {
+                        try {
+                            sentMessage = await messageOrInteraction.fetchReply();
+                        } catch (error) {
+                            if (isUnknownMessageError(error)) return;
+                            throw error;
+                        }
                     }
-                }).catch(error => {
-                    console.warn("Could not convert the page video thumbnail:", error.message);
+
+                    const deletionWatch = watchMessageDeletion(messageOrInteraction.client || sentMessage?.client, sentMessage);
+                    try {
+                        let animatedWebp;
+                        try {
+                            animatedWebp = await convertVideoToAnimatedWebp(imageUrl, { signal: deletionWatch.signal });
+                        } catch (error) {
+                            if (deletionWatch.signal.aborted || isUnknownMessageError(error)) return;
+                            console.warn("Could not convert the page video thumbnail:", error.message);
+                            return;
+                        }
+                        if (!animatedWebp || deletionWatch.signal.aborted) return;
+
+                        const filename = `page-video-${Date.now()}.webp`;
+                        const animatedContainer = buildPageEmbed(
+                            displayTitle,
+                            embedContent,
+                            `attachment://${filename}`,
+                            wikiConfig,
+                            gallery,
+                            buttonEmoji,
+                            messageOrInteraction.guildId
+                        );
+                        const editPayload = {
+                            components: [animatedContainer],
+                            files: [new AttachmentBuilder(animatedWebp, { name: filename })],
+                            attachments: []
+                        };
+
+                        try {
+                            if (botMessageToEdit?.edit) {
+                                await botMessageToEdit.edit(editPayload);
+                            } else if (sentMessage?.edit) {
+                                await sentMessage.edit(editPayload);
+                            } else if (isInteractionTarget(messageOrInteraction) && messageOrInteraction.editReply) {
+                                await messageOrInteraction.editReply(editPayload);
+                            } else {
+                                console.warn("Could not update the page message with its animated video thumbnail.");
+                            }
+                        } catch (error) {
+                            if (deletionWatch.signal.aborted || isUnknownMessageError(error)) return;
+                            console.warn("Could not attach the animated page video thumbnail:", error.message);
+                        }
+                    } finally {
+                        deletionWatch.dispose();
+                    }
+                })().catch(error => {
+                    if (!isUnknownMessageError(error)) {
+                        console.warn("Could not prepare the page video thumbnail update:", error.message);
+                    }
                 });
             }
             return response;

@@ -14,24 +14,46 @@ function isVideoUrl(rawUrl) {
     }
 }
 
-function runMediaTool(binary, args, input, maxOutputBytes) {
+function abortError(signal) {
+    return signal?.reason instanceof Error
+        ? signal.reason
+        : Object.assign(new Error("Video thumbnail conversion was cancelled."), { name: "AbortError" });
+}
+
+function runMediaTool(binary, args, input, maxOutputBytes, signal) {
     return new Promise((resolve, reject) => {
+        if (signal?.aborted) {
+            reject(abortError(signal));
+            return;
+        }
+
         const child = spawn(binary, args, { stdio: ["pipe", "pipe", "pipe"] });
         const stdout = [];
         const stderr = [];
         let stdoutBytes = 0;
         let stderrBytes = 0;
         let outputTooLarge = false;
+        let timedOut = false;
         let settled = false;
-        const timeout = setTimeout(() => child.kill(), 20_000);
+        const timeout = setTimeout(() => {
+            timedOut = true;
+            child.kill();
+        }, 20_000);
         timeout.unref?.();
 
+        const abort = () => child.kill();
+        const cleanup = () => {
+            clearTimeout(timeout);
+            signal?.removeEventListener("abort", abort);
+        };
         const fail = error => {
             if (settled) return;
             settled = true;
-            clearTimeout(timeout);
+            cleanup();
             reject(error);
         };
+
+        signal?.addEventListener("abort", abort, { once: true });
 
         child.on("error", fail);
         child.stdout.on("data", chunk => {
@@ -53,13 +75,20 @@ function runMediaTool(binary, args, input, maxOutputBytes) {
             if (error.code !== "EPIPE") fail(error);
         });
         child.on("close", code => {
+            cleanup();
             if (settled) return;
             settled = true;
-            clearTimeout(timeout);
+            if (signal?.aborted) {
+                reject(abortError(signal));
+                return;
+            }
             if (outputTooLarge) {
                 reject(new Error(`${binary} output exceeded the size limit.`));
+            } else if (timedOut) {
+                reject(new Error(`${binary} timed out after 20 seconds.`));
             } else if (code !== 0) {
-                reject(new Error(`${binary} exited with code ${code}: ${Buffer.concat(stderr).toString("utf8").trim()}`));
+                const diagnostic = Buffer.concat(stderr).toString("utf8").trim();
+                reject(new Error(`${binary} exited with code ${code}${diagnostic ? `: ${diagnostic}` : " without diagnostic output."}`));
             } else {
                 resolve({ stdout: Buffer.concat(stdout, stdoutBytes), stderr: Buffer.concat(stderr).toString("utf8") });
             }
@@ -69,10 +98,13 @@ function runMediaTool(binary, args, input, maxOutputBytes) {
     });
 }
 
-async function downloadVideo(url) {
+async function downloadVideo(url, signal) {
+    const requestSignal = signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(20_000)])
+        : AbortSignal.timeout(20_000);
     const response = await fetch(url, {
         headers: { "User-Agent": "4wiki video thumbnail converter" },
-        signal: AbortSignal.timeout(20_000),
+        signal: requestSignal,
         validateDestination: true,
         redactUrl: true,
         logLabel: "page video thumbnail"
@@ -99,15 +131,17 @@ async function downloadVideo(url) {
     return Buffer.concat(chunks, size);
 }
 
-async function convertVideoToAnimatedWebp(url) {
+async function convertVideoToAnimatedWebp(url, { signal } = {}) {
     if (!isVideoUrl(url)) return null;
+    if (signal?.aborted) throw abortError(signal);
 
-    const video = await downloadVideo(url);
+    const video = await downloadVideo(url, signal);
     const probe = await runMediaTool(
         process.env.FFPROBE_PATH || "ffprobe",
         ["-v", "error", "-protocol_whitelist", "pipe", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", "pipe:0"],
         video,
-        4096
+        4096,
+        signal
     );
     const duration = Number(probe.stdout.toString("utf8").trim());
     if (!Number.isFinite(duration) || duration <= 0 || duration >= MAX_VIDEO_SECONDS) return null;
@@ -125,7 +159,8 @@ async function convertVideoToAnimatedWebp(url) {
             "-f", "webp", "pipe:1"
         ],
         video,
-        MAX_WEBP_BYTES
+        MAX_WEBP_BYTES,
+        signal
     );
     if (converted.stdout.length === 0) throw new Error("FFmpeg produced an empty animated WebP.");
     return converted.stdout;
