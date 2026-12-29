@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 
-const { sanitizeConfig } = require("../functions/configTransfer.js");
+const { sanitizeConfig, mergeImportedWikiConfig } = require("../functions/configTransfer.js");
 
 test("configuration sanitizing preserves explicit appearance and feature resets", () => {
     assert.deepEqual(sanitizeConfig({
@@ -46,4 +46,31 @@ test("watcher config accepts timer bounds and ignores out of range intervals", (
         talkWikis: ["doors"]
     });
     assert.deepEqual(sanitizeConfig({ deletionCheckIntervalMs: 59999, talkCheckIntervalMs: maxTimerMs + 1 }), {});
+});
+
+test("imported custom wikis are added to an existing enabled wiki list", () => {
+    const merged = mergeImportedWikiConfig(
+        { wikis: ["untitled-tag-game"] },
+        {
+            customWikis: { "math-wiki": { name: "Math Wiki" } },
+            defaultWiki: "math-wiki"
+        }
+    );
+
+    assert.deepEqual(merged.wikis, ["untitled-tag-game", "math-wiki"]);
+    assert.equal(merged.defaultWiki, "math-wiki");
+});
+
+test("imported wiki selections merge with existing selections", () => {
+    const merged = mergeImportedWikiConfig(
+        { wikis: ["untitled-tag-game"] },
+        { wikis: ["math-wiki"], defaultWiki: "math-wiki" }
+    );
+
+    assert.deepEqual(merged.wikis, ["untitled-tag-game", "math-wiki"]);
+});
+
+test("wiki imports keep implicit all-wikis behavior when no list is saved", () => {
+    const imported = { customWikis: { "math-wiki": { name: "Math Wiki" } } };
+    assert.equal(mergeImportedWikiConfig({}, imported), imported);
 });
