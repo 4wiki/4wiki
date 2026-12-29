@@ -4,7 +4,7 @@ let fetchInstance;
 
 // runs an operation up to `attempts` times, logging a warning only when an
 // attempt fails (a successful first try stays quiet).
-async function retry(operation, label, attempts = 3, formatError = error => error?.message || error) {
+async function retry(operation, label, attempts = 3, formatError = error => error?.message || error, shouldRetry = () => true) {
     let lastError;
 
     for (let attempt = 1; attempt <= attempts; attempt++) {
@@ -13,6 +13,7 @@ async function retry(operation, label, attempts = 3, formatError = error => erro
         } catch (err) {
             lastError = err;
             if (attempt === attempts) break;
+            if (!shouldRetry(err)) throw err;
 
             console.warn(`${label} failed on attempt ${attempt}/${attempts}: ${formatError(err)}`);
         }
@@ -53,7 +54,8 @@ const fetch = async (urlOrRequest, options = {}) => {
         }
 
         return response;
-    }, `fetch ${label}`, 3, formatError);
+    }, `fetch ${label}`, 3, formatError, error =>
+        !requestOptionsBase.signal?.aborted && error?.name !== "AbortError");
 };
 
 /**

@@ -390,7 +390,8 @@ async function fetchContributions(wikiConfig, username, {
     let truncationReason = null;
     const markTruncated = reason => {
         truncated = true;
-        truncationReason ||= reason;
+        if (reason === "time_limit") truncationReason = reason;
+        else truncationReason ||= reason;
         if (reason === "time_limit" || reason === "response_limit") budget.stopReason = reason;
     };
     const contributions = [];
@@ -441,7 +442,9 @@ async function fetchContributions(wikiConfig, username, {
         });
         if (contributionProbe) {
             namespaces = contributionProbe.namespaces;
-            contributions.push(...contributionProbe.contributions);
+            contributions.push(...contributionProbe.contributions.filter(contribution =>
+                !selectedNamespaceIds || selectedNamespaceIds.includes(contribution.ns)
+            ));
             if (contributionProbe.hasMore) {
                 contributionWindows = !budget.stopReason && oldestTimestamps.contributions
                     ? getTimeWindows(range, oldestTimestamps.contributions)

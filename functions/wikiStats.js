@@ -1,5 +1,5 @@
 const { SectionBuilder, TextDisplayBuilder } = require("discord.js");
-const { fetch, assertJsonResponse } = require("./utils/index.js");
+const { fetch } = require("./utils/index.js");
 const { getBotUserAgent } = require("../bot/name.js");
 const { newContainer } = require("./container.js");
 const sharp = require("sharp");
@@ -8,8 +8,41 @@ const LOGO_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const MAX_LOGO_CACHE_ENTRIES = 100;
 const MAX_LOGO_IMAGE_CACHE_ENTRIES = 12;
 const MAX_LOGO_IMAGE_BYTES = 4 * 1024 * 1024;
+const MAX_WIKI_API_RESPONSE_BYTES = 4 * 1024 * 1024;
 const logoUrlCache = new Map();
 const logoImageCache = new Map();
+
+async function readBoundedApiResponse(response) {
+    const contentLength = Number(response.headers.get("content-length"));
+    if (Number.isFinite(contentLength) && contentLength > MAX_WIKI_API_RESPONSE_BYTES) {
+        response.body?.destroy?.();
+        response.body?.cancel?.()?.catch?.(() => {});
+        throw new Error("Wiki API response exceeded its size limit.");
+    }
+
+    if (response.body && typeof response.body[Symbol.asyncIterator] === "function") {
+        const chunks = [];
+        let size = 0;
+        for await (const chunk of response.body) {
+            const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+            size += buffer.length;
+            if (size > MAX_WIKI_API_RESPONSE_BYTES) {
+                response.body.destroy?.();
+                throw new Error("Wiki API response exceeded its size limit.");
+            }
+            chunks.push(buffer);
+        }
+        return Buffer.concat(chunks, size);
+    }
+
+    const body = typeof response.json === "function"
+        ? Buffer.from(JSON.stringify(await response.json()))
+        : Buffer.from(await response.arrayBuffer());
+    if (body.length > MAX_WIKI_API_RESPONSE_BYTES) {
+        throw new Error("Wiki API response exceeded its size limit.");
+    }
+    return body;
+}
 
 async function requestWikiApi(wikiConfig, params, label) {
     const apiUrl = new URL(wikiConfig.apiEndpoint);
@@ -20,9 +53,22 @@ async function requestWikiApi(wikiConfig, params, label) {
         validateDestination: true,
         logLabel: label
     });
-    if (!response.ok) throw new Error(`Wiki API returned HTTP ${response.status}.`);
-    await assertJsonResponse(response);
-    const json = await response.json();
+    if (!response.ok) {
+        response.body?.destroy?.();
+        response.body?.cancel?.()?.catch?.(() => {});
+        throw new Error(`Wiki API returned HTTP ${response.status}.`);
+    }
+    const contentType = response.headers.get("content-type") || "";
+    const body = await readBoundedApiResponse(response);
+    if (!/json/i.test(contentType)) {
+        throw new Error(`Wiki API returned a non-JSON response (${contentType || "(no content type)"}).`);
+    }
+    let json;
+    try {
+        json = JSON.parse(body.toString("utf8"));
+    } catch (error) {
+        throw new Error(`Wiki API returned invalid JSON: ${error.message}`);
+    }
     if (json.error) {
         throw new Error(json.error.info || json.error.code || "The wiki API rejected the request.");
     }

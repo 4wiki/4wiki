@@ -478,6 +478,60 @@ test("retrieval time budget marks partial contribution results truncated", async
     }
 });
 
+test("a later time limit takes precedence over an earlier history truncation", async () => {
+    responseOverride = url => {
+        if (url.searchParams.get("list") === "users") {
+            return {
+                ok: true,
+                status: 200,
+                headers: { get: name => name.toLowerCase() === "content-type" ? "application/json" : null },
+                json: async () => ({ query: { users: [{ name: "RacingUser" }] } })
+            };
+        }
+        if (url.searchParams.get("ucnamespace") === "0") {
+            return {
+                ok: true,
+                status: 200,
+                headers: { get: name => name.toLowerCase() === "content-type" ? "application/json" : null },
+                json: async () => ({
+                    query: {
+                        namespaces: [{ id: 0, name: "Main" }],
+                        usercontribs: [{
+                            revid: 1,
+                            title: "Main page",
+                            timestamp: "2025-01-02T00:00:00Z",
+                            ns: 0
+                        }]
+                    },
+                    continue: { continue: "-||", uccontinue: "next" }
+                })
+            };
+        }
+        return {
+            ok: true,
+            status: 200,
+            headers: { get: name => name.toLowerCase() === "content-type" ? "application/json" : null },
+            body: Readable.from((async function* () {
+                await new Promise(resolve => setTimeout(resolve, 250));
+                throw new DOMException("The operation was aborted.", "AbortError");
+            })())
+        };
+    };
+    try {
+        const result = await fetchContributions(wiki(), "RacingUser", {
+            namespaceIds: [0, 2],
+            maxHistory: 1,
+            maxDurationMs: 180,
+            now: new Date("2025-01-02T12:00:00Z")
+        });
+        assert.deepEqual(result.contributions.map(item => item.title), ["Main page"]);
+        assert.equal(result.truncated, true);
+        assert.equal(result.truncationReason, "time_limit");
+    } finally {
+        responseOverride = null;
+    }
+});
+
 test("response-data cap stops retrieval and marks completed results truncated", async () => {
     requests.length = 0;
     apiHandler = url => url.searchParams.get("list") === "users"
@@ -935,6 +989,30 @@ test("small all-time histories finish from the probe batches without extra windo
     } finally {
         uploadEventHandler = async () => ({ query: { logevents: [] } });
     }
+});
+
+test("all-time probe contributions are filtered by selected namespaces", async () => {
+    apiHandler = url => url.searchParams.get("list") === "users"
+        ? { query: { users: [{ name: "FilteredProbeUser" }] } }
+        : {
+            query: {
+                namespaces: [
+                    { id: 0, name: "Main" },
+                    { id: 2, name: "User" }
+                ],
+                usercontribs: [
+                    { revid: 1, title: "Main page", timestamp: "2025-01-02T00:00:00Z", ns: 0 },
+                    { revid: 2, title: "User:Example", timestamp: "2025-01-01T00:00:00Z", ns: 2 }
+                ]
+            }
+        };
+
+    const result = await fetchContributions(wiki(), "FilteredProbeUser", {
+        period: "all",
+        namespaceIds: [0],
+        now: new Date("2025-01-02T12:00:00Z")
+    });
+    assert.deepEqual(result.contributions.map(item => item.ns), [0]);
 });
 
 test("heatmap cache separates guilds, wikis, users and namespace filters", async () => {
@@ -1417,6 +1495,32 @@ test("wiki logo requests preserve existing API endpoint query parameters", async
         assert.equal(apiRequest.searchParams.get("action"), "query");
     } finally {
         apiHandler = previousApiHandler;
+        responseOverride = previousResponseOverride;
+    }
+});
+
+test("wiki logo metadata response bodies are bounded", async () => {
+    const previousResponseOverride = responseOverride;
+    let consumedChunks = 0;
+    responseOverride = () => ({
+        ok: true,
+        status: 200,
+        headers: { get: name => name.toLowerCase() === "content-type" ? "application/json" : null },
+        body: Readable.from((async function* () {
+            for (let index = 0; index < 80; index++) {
+                consumedChunks++;
+                yield Buffer.alloc(64 * 1024, 65);
+            }
+        })())
+    });
+
+    try {
+        await assert.rejects(
+            getWikiLogoImage(wiki("https://logo-limit.example/w/api.php")),
+            /response exceeded its size limit/
+        );
+        assert.ok(consumedChunks < 80);
+    } finally {
         responseOverride = previousResponseOverride;
     }
 });

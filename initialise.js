@@ -2,7 +2,7 @@ require("dotenv").config();
 
 const { startStatusRotation } = require("./bot/presence.js");
 const { buildDmCommands, syncGuildCommands } = require("./bot/commands.js");
-const { handleInteraction, handleUserRequest, handleMultiplePageRequests, responseMap, botToAuthorMap, pruneMap, trackCardOwner } = require("./bot/interactions.js");
+const { handleInteraction, handleUserRequest, handleMultiplePageRequests, logInteractionError, responseMap, botToAuthorMap, pruneMap, trackCardOwner, getMessageOwnerId } = require("./bot/interactions.js");
 const {
     beginInlineCardPublication,
     cancelInlineCardPublication,
@@ -420,10 +420,20 @@ client.on("messageReactionAdd", async (reaction, user) => {
     const emoji = reaction.emoji.name?.toLowerCase();
     if (emoji === "🗑️" || emoji === "wastebucket") {
         const message = reaction.message;
+        if (message.partial) {
+            try {
+                await message.fetch();
+            } catch (error) {
+                if (!isUnknownMessageError(error)) {
+                    console.error("Something went wrong when fetching the reacted-to message:", error);
+                }
+                return;
+            }
+        }
         // don't let an incomplete partial payload bypass the bot-message check.
         if (!message.author?.id || message.author.id !== client.user.id) return;
 
-        let originalAuthorId = botToAuthorMap.get(message.id);
+        let originalAuthorId = botToAuthorMap.get(message.id) || getMessageOwnerId(message);
 
         if (!originalAuthorId && message.reference?.messageId) {
             try {
@@ -449,16 +459,12 @@ client.on("messageReactionAdd", async (reaction, user) => {
 
 client.on("interactionCreate", interaction => {
     handleInteraction(interaction).catch(error => {
-        console.error("Error handling interaction:", error);
-        const payload = {
-            content: "An error occurred while processing this interaction.",
-            flags: MessageFlags.Ephemeral
-        };
-        if (interaction.deferred || interaction.replied) {
-            interaction.followUp(payload).catch(() => {});
-        } else {
-            interaction.reply(payload).catch(() => {});
-        }
+        logInteractionError(interaction, error, "unhandled");
+        const payload = { content: "An error occurred while processing this interaction.", flags: MessageFlags.Ephemeral };
+        const response = interaction.deferred || interaction.replied
+            ? interaction.followUp(payload)
+            : interaction.reply(payload);
+        response.catch(replyError => console.error("Failed to send unhandled interaction error reply:", replyError));
     });
 });
 

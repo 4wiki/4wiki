@@ -1,7 +1,7 @@
 // Panel rendering: the panel view, its utility rows and the refresh helper.
 const { getAvailableCommands, getAvailableFeatures } = require("./shared.js");
 const { EDIT_PREFIX, RESET_ID, EXPORT_ID, BACK_ID, CONFIG_SELECT, MISC_SELECT } = require("./ids.js");
-const { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, SectionBuilder, StringSelectMenuBuilder, TextDisplayBuilder } = require("discord.js");
+const { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, StringSelectMenuBuilder, TextDisplayBuilder } = require("discord.js");
 
 const { ADMIN_PANEL_NOTICE } = require("../../config.js");
 const { getServerCommandEnabled, getServerFeature, getEnabledWikiKeys, getDefaultWikiKey, getServerProfile, getServerWikis, getServerWikiMap, isServerConfigured } = require("../../functions/serverConfig.js");
@@ -25,14 +25,12 @@ function buildPanel(guild, note = null) {
     const wikiMap = getServerWikiMap(guild.id);
     const wikiMapCount = Object.keys(wikiMap).length;
 
-    const commandLines = getAvailableCommands(guild.id)
+    const enabledCommandCount = getAvailableCommands(guild.id)
         .filter(name => getServerCommandEnabled(guild.id, name))
-        .map(name => `- \`/${name}\``)
-        .join("\n");
-    const featureLines = getAvailableFeatures(guild.id)
+        .length;
+    const enabledFeatureCount = getAvailableFeatures(guild.id)
         .filter(name => getServerFeature(guild.id, name))
-        .map(name => `- ${name}`)
-        .join("\n");
+        .length;
 
     const container = newContainer(guild.id);
     container.addTextDisplayComponents(
@@ -53,42 +51,37 @@ function buildPanel(guild, note = null) {
         ));
     }
 
-    // sections are components v2 section components ("type": 9), each with a
-    // text display and one button accessory.
-    const section = (text, button) => new SectionBuilder()
-        .addTextDisplayComponents(new TextDisplayBuilder().setContent(text))
-        .setButtonAccessory(builder => builder
-            .setCustomId(`${EDIT_PREFIX}${button.id}`)
-            .setLabel(button.label)
-            .setStyle(button.style)
-            .setEmoji(typeof button.emoji === "string" ? { name: button.emoji } : button.emoji));
-
-    container.addSectionComponents(section(
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(
         [
-            `**Nickname:** ${profile.name || "*not set*"}`,
-            profile.bio ? `-# ${profile.bio}` : null
-        ].filter(Boolean).join("\n"),
-        { id: "profile", label: "Profile", emoji: "👤", style: ButtonStyle.Secondary }
+            `- **Nickname:** ${profile.name || "*not set*"}`,
+            `- **Bio:** ${profile.bio || "*not set*"}`
+        ].join("\n")
     ));
 
-    container.addSectionComponents(section(
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(
         [
             `- **Default wiki:** ${defaultWiki ? catalogue[defaultWiki]?.name : "*channel mapping / global default*"}`,
             `- **Enabled wikis:** ${enabledWikis.map(key => catalogue[key]?.name).join(", ") || "*none*"}`,
             `- **Wiki map:** ${wikiMapCount} ${wikiMapCount === 1 ? "channel" : "channels"}`
-        ].join("\n"),
-        { id: "wikiconfig", label: "Wiki configuration", emoji: "🗺️", style: ButtonStyle.Secondary }
+        ].join("\n")
     ));
 
-    container.addSectionComponents(section(
-        `**Features:**\n${featureLines || "*none*"}`,
-        { id: "features", label: "Customise features", emoji: "🧩", style: ButtonStyle.Secondary }
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(
+        `**Features:** ${enabledFeatureCount} enabled`
     ));
 
-    container.addSectionComponents(section(
-        `**Commands:**\n${commandLines || "*none*"}`,
-        { id: "commands", label: "Commands", emoji: "⌨️", style: ButtonStyle.Secondary }
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(
+        `**Commands:** ${enabledCommandCount} enabled`
     ));
+
+    container.addActionRowComponents(
+        new ActionRowBuilder().addComponents(
+            new ButtonBuilder().setCustomId(`${EDIT_PREFIX}profile`).setLabel("Profile").setEmoji("👤").setStyle(ButtonStyle.Secondary),
+            new ButtonBuilder().setCustomId(`${EDIT_PREFIX}wikiconfig`).setLabel("Wiki configuration").setEmoji("🗺️").setStyle(ButtonStyle.Secondary),
+            new ButtonBuilder().setCustomId(`${EDIT_PREFIX}features`).setLabel("Customise features").setEmoji("🧩").setStyle(ButtonStyle.Secondary),
+            new ButtonBuilder().setCustomId(`${EDIT_PREFIX}commands`).setLabel("Commands").setEmoji("⌨️").setStyle(ButtonStyle.Secondary)
+        )
+    );
 
     // one select for every configurable feature; picking an option opens its
     // modal. entries only appear when the feature/command is enabled here.
@@ -193,7 +186,8 @@ function buildUtilityRow() {
     return new ActionRowBuilder().addComponents(
         new ButtonBuilder().setCustomId(RESET_ID).setLabel("Reset to config.js").setEmoji("↩️").setStyle(ButtonStyle.Danger),
         new ButtonBuilder().setCustomId(`${EDIT_PREFIX}import`).setLabel("Import config").setEmoji("📥").setStyle(ButtonStyle.Secondary),
-        new ButtonBuilder().setCustomId(EXPORT_ID).setLabel("Export config").setEmoji("📤").setStyle(ButtonStyle.Secondary)
+    new ButtonBuilder().setCustomId(EXPORT_ID).setLabel("Export config").setEmoji("📤").setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setLabel("Need help?").setStyle(ButtonStyle.Link).setURL("https://4wiki.github.io/docs").setEmoji("📰")
     );
 }
 

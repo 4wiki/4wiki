@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 
 const { isPrivateAddress, assertPublicDestination, fetchChecked } = require("../functions/utils/net.js");
+const { retry } = require("../functions/utils/index.js");
 
 function fakeResponse(status, headers = {}, body = null) {
     return {
@@ -10,6 +11,21 @@ function fakeResponse(status, headers = {}, body = null) {
         body
     };
 }
+
+test("retry abandons operations when their cancellation signal is aborted", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    let attempts = 0;
+
+    await assert.rejects(
+        retry(async () => {
+            attempts++;
+            throw new Error("cancelled");
+        }, "cancelled operation", 3, undefined, () => !controller.signal.aborted),
+        /cancelled/
+    );
+    assert.equal(attempts, 1);
+});
 
 test("isPrivateAddress blocks loopback, link-local, private and reserved ranges", () => {
     for (const ip of [

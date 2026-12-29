@@ -115,7 +115,15 @@ async function getContributionScores(wikiConfig, days = "7", emojiId = null) {
             result: dataSummary
         };
     } catch (err) {
-        console.error("Error fetching leaderboard:", err);
+        console.error("Error fetching contribution scores.", {
+            context: {
+                operation: "fetching Special:ContributionScores",
+                wiki: wikiConfig.name,
+                apiEndpoint: wikiConfig.apiEndpoint,
+                periodDays: days
+            },
+            error: err
+        });
         return { error: "Failed to fetch leaderboard data." };
     }
 }
@@ -184,7 +192,15 @@ async function handleContribScoresRequest(request, { toggleContribScore, WIKIS, 
             return response;
         }
     } catch (err) {
-        console.error("Error in handleContribScoresRequest:", err);
+        console.error("Error in handleContribScoresRequest.", {
+            context: {
+                operation: "fetching contribution scores",
+                wiki: wikiConfig.name,
+                apiEndpoint: wikiConfig.apiEndpoint,
+                periodDays: category
+            },
+            error: err
+        });
         if (err?.code === 10062) {
             console.error("Failed to respond to contribution scores: interaction expired or was already acknowledged.");
             return;

@@ -36,6 +36,18 @@ test("parsing restores https:// by default, and can leave the scheme to the call
     assert.equal(parseJsonFragment("baseUrl: http://example.com", { restoreSchemes: false }).value.baseUrl, "http://example.com");
 });
 
+test("wiki names containing spaces are quoted automatically when parsing the wiki JSON", () => {
+    const parsed = parseJsonFragment(`My Custom Wiki: {
+        name: Example Wiki,
+        baseUrl: example.com,
+        prefix: custom
+    }`, { restoreSchemes: false });
+
+    assert.equal(parsed.error, undefined);
+    assert.equal(parsed.value["My Custom Wiki"].name, "Example Wiki");
+    assert.equal(parsed.value["My Custom Wiki"].baseUrl, "example.com");
+});
+
 test("a missing scheme defaults to https but keeps an existing wiki's scheme", () => {
     assert.equal(resolveUrlInput("example.com"), "https://example.com");
     assert.equal(resolveUrlInput("example.com", "http://old.example"), "http://example.com");

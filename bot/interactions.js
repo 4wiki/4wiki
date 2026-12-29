@@ -21,7 +21,7 @@ const { resolveGameInput, searchRobloxGames, fetchRobloxGame, buildGameMessage, 
 const { handleAdminInteraction, buildModal } = require("./adminPanel.js");
 const { handleUploadInteraction } = require("../exclusive/doorswiki/uploadfile.js");
 const { getWikiChoicesFor } = require("./commands.js");
-const { getServerCommandEnabled, isSpeedrunGameEnabled, getEnabledWikiKeys, getDefaultWikiKey, getServerWiki, getServerWikis, getServerConfig, getSavedConfig, getContribsEmoji, getGameShortcuts, getUserLookupConfig, getInterwikiRoles, getServerFeature, isWikiEnabled } = require("../functions/serverConfig.js");
+const { getServerCommandEnabled, isSpeedrunGameEnabled, getEnabledWikiKeys, getDefaultWikiKey, getServerWiki, getServerWikis, getServerWikiMap, getServerConfig, getSavedConfig, getContribsEmoji, getGameShortcuts, getUserLookupConfig, getInterwikiRoles, getServerFeature, isWikiEnabled } = require("../functions/serverConfig.js");
 const { WIKIS, NOT_FOUND_DELETE_MS, COSMETIC } = require("../config.js");
 const { getBotUserAgent } = require("./name.js");
 const { fetch, truncateToParagraphs: truncateContentToParagraphs, markEmojiInvalid } = require("../functions/utils/index.js");
@@ -31,6 +31,7 @@ const {
     deleteInlineCard,
     getInlineCardPublication
 } = require("../functions/inlineCardPublication.js");
+const { prepareVideoThumbnail, convertVideoBufferToAnimatedWebp, convertVideoToAnimatedWebp } = require("../functions/videoThumbnail.js");
 
 const { ButtonBuilder, ButtonStyle, ActionRowBuilder, AttachmentBuilder, MessageFlags } = require("discord.js");
 
@@ -58,6 +59,12 @@ function getStringOption(interaction, name) {
 function getInteractionWikiKey(interaction, allowRandom = false) {
     const requested = getStringOption(interaction, 'wiki');
     if (requested && String(requested).trim()) return String(requested).trim();
+
+    const wikiMap = getServerWikiMap(interaction.guildId);
+    for (const channelId of [interaction.channelId, interaction.channel?.parentId]) {
+        const mappedWikiKey = channelId && wikiMap[channelId];
+        if (mappedWikiKey && isWikiEnabled(interaction.guildId, mappedWikiKey)) return mappedWikiKey;
+    }
     const serverDefault = getDefaultWikiKey(interaction.guildId);
     if (serverDefault) return serverDefault;
     return SINGLE_WIKI_KEY || (allowRandom ? nextRandomWikiKey(interaction.guildId) : null);
@@ -246,17 +253,55 @@ function trackCardOwner(response, userId) {
     return response;
 }
 
-function replyWithError(target, payload) {
-    if (target.replied) return target.followUp(payload).catch(() => {});
-    if (target.deferred) {
-        if (target.isMessageComponent?.()) return target.followUp(payload).catch(() => {});
-        return target.editReply({ content: payload.content }).catch(() => {});
-    }
-    return target.reply(payload).catch(() => {});
+function getMessageOwnerId(message) {
+    return message?.interactionMetadata?.user?.id
+        || message?.interaction?.user?.id
+        || null;
 }
 
-function sendInteractionError(interaction, error, tag) {
-    console.error(`Error handling ${tag} interaction:`, error);
+function getPageReplyAllowedMentions(isEdit = false) {
+    return { parse: [], repliedUser: Boolean(isEdit) };
+}
+
+function replyWithError(target, payload) {
+    const reportReplyFailure = error => {
+        console.error(`Failed to send interaction error reply ("${payload.content}"):`, error);
+    };
+    if (target.replied) return target.followUp(payload).catch(reportReplyFailure);
+    if (target.deferred) {
+        if (target.isMessageComponent?.()) return target.followUp(payload).catch(reportReplyFailure);
+        return target.editReply({ content: payload.content }).catch(reportReplyFailure);
+    }
+    return target.reply(payload).catch(reportReplyFailure);
+}
+
+function getInteractionErrorContext(interaction, additionalContext = {}) {
+    const context = {};
+    if (interaction?.commandName) context.command = `/${interaction.commandName}`;
+    if (interaction?.customId) context.component = interaction.customId;
+
+    try {
+        const subcommand = interaction?.options?.getSubcommand();
+        if (subcommand) context.subcommand = subcommand;
+    } catch {
+        // Commands without a subcommand are expected.
+    }
+
+    for (const option of ["wiki", "url", "page", "section", "file", "username", "category", "game", "place", "query"]) {
+        const value = getStringOption(interaction, option);
+        if (value) context[option] = value;
+    }
+
+    return { ...context, ...additionalContext };
+}
+
+function logInteractionError(interaction, error, tag, additionalContext) {
+    const context = getInteractionErrorContext(interaction, additionalContext);
+    console.error(`Error handling ${tag} interaction. Context: ${JSON.stringify(context)}`, error);
+}
+
+function sendInteractionError(interaction, error, tag, context) {
+    logInteractionError(interaction, error, tag, context);
     if (error?.code === 10062) {
         console.error(`Failed to respond to ${tag}: interaction expired or was already acknowledged.`);
         return;
@@ -587,6 +632,40 @@ function scheduleNotFoundDeletion(response, target, publication = null) {
     deleteTimeout.unref?.();
 }
 
+function isUnknownMessageError(error) {
+    return Number(error?.code) === 10008 || String(error?.message || "").trim() === "Unknown Message";
+}
+
+function watchMessageDeletion(client, message) {
+    const controller = new AbortController();
+    const abort = () => {
+        const error = new Error("Page message was deleted.");
+        error.name = "AbortError";
+        controller.abort(error);
+    };
+    const onDelete = deleted => {
+        if (deleted?.id === message?.id) abort();
+    };
+    const onBulkDelete = deleted => {
+        if (deleted?.has?.(message?.id)) abort();
+    };
+
+    if (message?.deleted) abort();
+    if (!controller.signal.aborted && message?.id && client?.on) {
+        client.on("messageDelete", onDelete);
+        client.on("messageDeleteBulk", onBulkDelete);
+    }
+
+    return {
+        signal: controller.signal,
+        dispose() {
+            const removeListener = client?.off || client?.removeListener;
+            removeListener?.call(client, "messageDelete", onDelete);
+            removeListener?.call(client, "messageDeleteBulk", onBulkDelete);
+        }
+    };
+}
+
 async function handleMultiplePageRequests(pageRequests, messageOrInteraction, botMessageToEdit = null, publication = null, onDeleted = null) {
     // confirm each page exists and keep its canonical title so button labels
     // use the page's real capitalisation instead of the text the user typed.
@@ -642,7 +721,7 @@ async function handleMultiplePageRequests(pageRequests, messageOrInteraction, bo
             content: "",
             components: buildPageButtons(validRequests),
             flags: MessageFlags.IsComponentsV2,
-            allowedMentions: { parse: [], repliedUser: false }
+            allowedMentions: getPageReplyAllowedMentions(Boolean(botMessageToEdit))
         };
 
         if (botMessageToEdit) {
@@ -688,13 +767,14 @@ async function handleMultiplePageRequests(pageRequests, messageOrInteraction, bo
         } else {
             noticeResponse = await messageOrInteraction.channel?.send(notice);
         }
-        scheduleNotFoundDeletion(noticeResponse, messageOrInteraction, publication);
+        scheduleNotFoundDeletion(noticeResponse, messageOrInteraction);
     }
 
     return buttonsResponse;
 }
 
 async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, botMessageToEdit = null, buttonEmoji = null, publication = null) {
+    const requestedPageName = String(rawPageName || "");
     // only intercept the special page while contribution scores are enabled;
     // otherwise it's handled like any other page.
     const contribScoreEnabled = isContribScoreEnabled(messageOrInteraction.guildId);
@@ -1001,6 +1081,7 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
         let gallery = null;
         let imageUrl = null;
         let imageSvgUrl = null;
+        let videoUrl = null;
         let canonical = null;
 
         if (sectionName) {
@@ -1019,6 +1100,7 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
                 const pageData = await getPageData(canonical, wikiConfig);
                 imageUrl = pageData?.imageUrl;
                 imageSvgUrl = pageData?.imageSvgUrl;
+                videoUrl = pageData?.videoUrl;
             }
         } else {
             const pageData = await getPageData(rawPageName, wikiConfig);
@@ -1027,6 +1109,7 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
                 content = linkIntroductionPageName(pageData.extract, pageData.canonical, wikiConfig);
                 imageUrl = pageData.imageUrl;
                 imageSvgUrl = pageData.imageSvgUrl;
+                videoUrl = pageData.videoUrl;
                 displayTitle = linkTitleOverride || canonical;
 
                 if (pageData.redirectFragment) {
@@ -1050,17 +1133,100 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
                 content = "No content available.";
             }
 
+            let preparedVideo = null;
+            if (videoUrl) {
+                try {
+                    preparedVideo = await prepareVideoThumbnail(videoUrl);
+                } catch (error) {
+                    console.warn("Could not extract the first frame of the page video:", error.message);
+                }
+            }
+
             const image = await resolvePageImage(imageUrl, imageSvgUrl);
             const embedContent = truncateContentToParagraphs(content).replace(/\\n/g, "\n");
-            const container = buildPageEmbed(displayTitle, embedContent, image.url, wikiConfig, gallery, buttonEmoji, messageOrInteraction.guildId);
+            const posterFilename = preparedVideo ? `page-video-poster-${Date.now()}.png` : null;
+            const posterUrl = posterFilename ? `attachment://${posterFilename}` : image.url;
+            const container = buildPageEmbed(displayTitle, embedContent, posterUrl, wikiConfig, gallery, buttonEmoji, messageOrInteraction.guildId);
 
-            return await smartReply({
+            const response = await smartReply({
                 content: "",
                 components: [container],
-                ...(image.files.length > 0 ? { files: image.files } : {}),
+                ...(image.files.length > 0 || preparedVideo ? {
+                    files: [
+                        ...image.files,
+                        ...(preparedVideo ? [new AttachmentBuilder(preparedVideo.posterPng, { name: posterFilename })] : [])
+                    ]
+                } : {}),
                 flags: MessageFlags.IsComponentsV2,
-                allowedMentions: { repliedUser: false },
+                allowedMentions: getPageReplyAllowedMentions(Boolean(botMessageToEdit)),
             });
+            if (videoUrl) {
+                void (async () => {
+                    let sentMessage = botMessageToEdit || response?.resource?.message || response;
+                    if (!sentMessage?.id && isInteractionTarget(messageOrInteraction) && messageOrInteraction.fetchReply) {
+                        try {
+                            sentMessage = await messageOrInteraction.fetchReply();
+                        } catch (error) {
+                            if (isUnknownMessageError(error)) return;
+                            throw error;
+                        }
+                    }
+
+                    const deletionWatch = watchMessageDeletion(messageOrInteraction.client || sentMessage?.client, sentMessage);
+                    try {
+                        let animatedWebp;
+                        try {
+                            animatedWebp = preparedVideo
+                                ? await convertVideoBufferToAnimatedWebp(preparedVideo.video, { signal: deletionWatch.signal })
+                                : await convertVideoToAnimatedWebp(videoUrl, { signal: deletionWatch.signal });
+                        } catch (error) {
+                            if (deletionWatch.signal.aborted || isUnknownMessageError(error)) return;
+                            console.warn("Could not convert the page video thumbnail:", error.message);
+                            return;
+                        }
+                        if (!animatedWebp || deletionWatch.signal.aborted) return;
+
+                        const filename = `page-video-${Date.now()}.webp`;
+                        const animatedContainer = buildPageEmbed(
+                            displayTitle,
+                            embedContent,
+                            `attachment://${filename}`,
+                            wikiConfig,
+                            gallery,
+                            buttonEmoji,
+                            messageOrInteraction.guildId
+                        );
+                        const editPayload = {
+                            components: [animatedContainer],
+                            files: [new AttachmentBuilder(animatedWebp, { name: filename })],
+                            attachments: [],
+                            allowedMentions: getPageReplyAllowedMentions(true)
+                        };
+
+                        try {
+                            if (botMessageToEdit?.edit) {
+                                await botMessageToEdit.edit(editPayload);
+                            } else if (sentMessage?.edit) {
+                                await sentMessage.edit(editPayload);
+                            } else if (isInteractionTarget(messageOrInteraction) && messageOrInteraction.editReply) {
+                                await messageOrInteraction.editReply(editPayload);
+                            } else {
+                                console.warn("Could not update the page message with its animated video thumbnail.");
+                            }
+                        } catch (error) {
+                            if (deletionWatch.signal.aborted || isUnknownMessageError(error)) return;
+                            console.warn("Could not attach the animated page video thumbnail:", error.message);
+                        }
+                    } finally {
+                        deletionWatch.dispose();
+                    }
+                })().catch(error => {
+                    if (!isUnknownMessageError(error)) {
+                        console.warn("Could not prepare the page video thumbnail update:", error.message);
+                    }
+                });
+            }
+            return response;
         } else {
             const response = await smartReply({ content: `Page "${rawPageName}" not found on [${getWikiDisplayName(wikiConfig)}](<${wikiConfig.baseUrl}>).`, components: [], flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] }});
             scheduleNotFoundDeletion(response, messageOrInteraction, publication);
@@ -1068,7 +1234,13 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
         }
 
     } catch (err) {
-        return sendInteractionError(messageOrInteraction, err, "request");
+        return sendInteractionError(messageOrInteraction, err, "request", {
+            operation: "fetching wiki page",
+            wiki: wikiConfig.name,
+            apiEndpoint: wikiConfig.apiEndpoint,
+            requestedPage: requestedPageName,
+            attemptedPage: String(rawPageName || "")
+        });
     } finally {
         if (typingInterval) clearInterval(typingInterval);
         if (typingTimeout) clearTimeout(typingTimeout);
@@ -1121,7 +1293,11 @@ async function handleInteraction(interaction) {
                 buildPlaceDetailsMessage({ universeId, placeId, place, places, iconUrl, guildId: interaction.guildId })
             );
         } catch (err) {
-            return sendInteractionError(interaction, err, 'game select');
+            return sendInteractionError(interaction, err, 'game select', {
+                operation: "fetching Roblox place details",
+                universeId,
+                placeId: selectedPlaceId
+            });
         }
     }
 
@@ -1140,7 +1316,10 @@ async function handleInteraction(interaction) {
             }
             return await updateOwnedCard(interaction, publication, buildGameMessage(game, interaction.guildId));
         } catch (err) {
-            return sendInteractionError(interaction, err, 'game button');
+            return sendInteractionError(interaction, err, 'game button', {
+                operation: "fetching Roblox game details",
+                placeId
+            });
         }
     }
 
@@ -1578,7 +1757,11 @@ async function handleInteraction(interaction) {
 
             trackCardOwner(response, interaction.user.id);
         } catch (err) {
-            console.error(`Error executing wiki command:`, err);
+            logInteractionError(interaction, err, "wiki", {
+                operation: "sending wiki link",
+                wiki: wikiConfig.name,
+                baseUrl: wikiConfig.baseUrl
+            });
             return replyWithError(interaction, { content: "An error occurred while executing the command.", flags: MessageFlags.Ephemeral });
         }
     } else if (interaction.commandName === 'user' || interaction.commandName === 'random') {
@@ -1624,7 +1807,11 @@ async function handleInteraction(interaction) {
 
             trackCardOwner(response, interaction.user.id);
         } catch (err) {
-            console.error(`Error executing parse command:`, err);
+            logInteractionError(interaction, err, "parse", {
+                operation: `executing /parse ${subCommand}`,
+                wiki: wikiConfig.name,
+                apiEndpoint: wikiConfig.apiEndpoint
+            });
             return replyWithError(interaction, { content: "An error occurred while executing the command.", flags: MessageFlags.Ephemeral });
         }
     }
@@ -1634,6 +1821,11 @@ module.exports = {
     handleInteraction,
     handleUserRequest,
     handleMultiplePageRequests,
+    getInteractionErrorContext,
+    logInteractionError,
+    getInteractionWikiKey,
+    getMessageOwnerId,
+    getPageReplyAllowedMentions,
     responseMap,
     botToAuthorMap,
     pruneMap,

@@ -366,9 +366,16 @@ async function handleUploadModal(interaction) {
     loadingMessages.delete(requestId);
     const loadingMessage = await loadingEntry;
 
+    let errorContext = { operation: "preparing upload request", requestId };
     try {
         const wikiKey = interaction.fields.getStringSelectValues("upload:wiki")[0];
         const wikiConfig = getServerWiki(UPLOAD?.guildId, wikiKey);
+        errorContext = {
+            ...errorContext,
+            wikiKey,
+            wiki: wikiConfig?.name,
+            apiEndpoint: wikiConfig?.apiEndpoint
+        };
         if (!wikiConfig) throw new UploadError("Please choose a valid wiki.");
         // membership isn't enough: the wiki must still be enabled.
         if (!getEnabledWikiKeys(UPLOAD?.guildId).includes(wikiKey)) {
@@ -416,6 +423,7 @@ async function handleUploadModal(interaction) {
         }
 
         files = dedupeFilenames(files);
+        errorContext = { ...errorContext, files: files.map(file => file.filename) };
 
         // now that the file names are known, show them on the public message.
         await loadingMessage?.edit({
@@ -465,7 +473,7 @@ async function handleUploadModal(interaction) {
         await interaction.editReply(await buildApprovalPayload(pending, extra, interaction.guildId));
         capturePreview(pending);
     } catch (err) {
-        console.error("Error preparing /upload:", err);
+        console.error("Error preparing /upload.", { context: errorContext, error: err });
         const message = err instanceof UploadError
             ? err.message
             : "An error occurred while preparing the upload.";
@@ -905,7 +913,15 @@ async function handleUploadButton(interaction) {
             const results = await processAndUpload(approved);
             await sendUploadResults(interaction, approved, results);
         } catch (err) {
-            console.error("Unexpected error while uploading:", err);
+            console.error("Unexpected error while uploading.", {
+                context: {
+                    operation: "uploading files to wikis",
+                    wikis: approved.targetWikiKeys.map(key => getServerWiki(UPLOAD?.guildId, key)?.name || key),
+                    apiEndpoints: approved.targetEndpoints,
+                    files: approved.files.map(file => file.filename)
+                },
+                error: err
+            });
             await pending.loadingMessage?.edit({
                 content: "upload failed. check the bot logs.",
                 allowedMentions: { parse: [], repliedUser: false }

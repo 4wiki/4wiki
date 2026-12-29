@@ -331,6 +331,13 @@ function expandForEditing(text) {
     return out;
 }
 
+function quoteBareObjectKeys(text) {
+    return String(text).replace(/^(\s*)([^"{}\[\]:,]+?)\s*:(\s*\{)/gm, (match, indent, rawKey, opening) => {
+        const key = rawKey.trim();
+        return /\s/.test(key) ? `${indent}${JSON.stringify(key)}:${opening}` : match;
+    });
+}
+
 // accepts a full json object or a bare fragment like
 //   "en": { ... },
 //   "zh": { ... }
@@ -341,7 +348,8 @@ function parseJsonFragment(raw, { restoreSchemes = true } = {}) {
     const text = String(raw || "").trim();
 
     const prepare = source => {
-        const normalized = normalizeLooseJson(quoteBareValues(expandForEditing(source))).replace(/,\s*$/, "");
+        const expanded = quoteBareObjectKeys(expandForEditing(source));
+        const normalized = normalizeLooseJson(quoteBareValues(expanded)).replace(/,\s*$/, "");
         const closed = closeOpenBraces(normalized);
         const wrapped = closed.startsWith("{") ? closed : `{${closed}}`;
         // normalize again after wrapping so a trailing comma before the closing

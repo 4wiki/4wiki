@@ -6,7 +6,7 @@ const { MODAL_PREFIX, RESET_ID, issuedModals } = require("./ids.js");
 const { ADD_WIKI_TEMPLATE, ADD_WIKI_PREFILL, parseKeyValueLayout, formatWikiMap, formatWikiCatalogue, parseJsonFragment, resolveWikiUrls, parseGameShortcuts, parseWikiMap, getTrackerDisplayDistribution, trackerUnionEntries, parseTrackerEntries } = require("./parsers.js");
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, PermissionFlagsBits, TextDisplayBuilder } = require("discord.js");
 
-const { setServerOverrides, getServerFeature, getDefaultWikiKey, getServerProfile, getServerWikis, resolveWikiKey, getServerWikiMap, getWatcherChannel, getTrackerConfig, getEventTrackerConfig, normalizeCategoryTitle, getUserLookupConfig, getGameShortcuts, removeWiki, getRemovedWikiKeys, setWikiMap, getServerConfig, getSavedConfig, isServerConfigured, applyServerProfile } = require("../../functions/serverConfig.js");
+const { setServerOverrides, getServerFeature, getServerCommandEnabled, getDefaultWikiKey, getServerProfile, getServerWikis, resolveWikiKey, getServerWikiMap, getWatcherChannel, getTrackerConfig, getEventTrackerConfig, normalizeCategoryTitle, getUserLookupConfig, getGameShortcuts, removeWiki, getRemovedWikiKeys, setWikiMap, getServerConfig, getSavedConfig, isServerConfigured, applyServerProfile } = require("../../functions/serverConfig.js");
 const { newContainer } = require("../../functions/container.js");
 const { exportConfig, importConfig, mergeImportedWikiConfig, UPLOAD_LIMITS } = require("../../functions/configTransfer.js");
 const { syncGuildCommands } = require("../commands.js");
@@ -491,6 +491,36 @@ function buildResetConfirm(guildId = null) {
     return container;
 }
 
+function defaultSaveNote(type, guildId) {
+    if (type === "commands") {
+        const count = getModalCommands(guildId).filter(name => getServerCommandEnabled(guildId, name)).length;
+        return `Enabled ${count} command${count === 1 ? "" : "s"}.`;
+    }
+    if (type === "features") {
+        const count = getAvailableFeatures(guildId).filter(name => getServerFeature(guildId, name)).length;
+        return `Enabled ${count} feature${count === 1 ? "" : "s"}.`;
+    }
+    const labels = {
+        profile: "Profile",
+        speedrun: "Speedrun",
+        talkwatcher: "Talk watcher",
+        deletionwatcher: "Deletion watcher",
+        twitterwatcher: "Twitter watcher",
+        upload: "Upload",
+        tracker: "Visit tracker",
+        updatetracker: "Update tracker",
+        eventtracker: "Event tracker",
+        contribs: "Contribution scores",
+        cosmetic: "Cosmetic wiki",
+        gameshortcuts: "Game shortcuts",
+        userlookup: "User lookup",
+        wikiconfig: "Wiki configuration",
+        permissions: "Permissions",
+        import: "Configuration"
+    };
+    return `${labels[type] || "Settings"} saved.`;
+}
+
 async function handleAdminModal(interaction) {
     const rawId = interaction.customId.slice(MODAL_PREFIX.length);
     const separator = rawId.lastIndexOf(":");
@@ -527,7 +557,9 @@ async function handleAdminModal(interaction) {
     if (type === "profile") {
         const pfpFile = firstUploadedFile(interaction.fields, "pfp_file");
         const bannerFile = firstUploadedFile(interaction.fields, "banner_file");
-        const removePfp = interaction.fields.getCheckbox("removePfp");
+        const removeAssets = interaction.fields.getCheckboxGroup("removeAssets");
+        const removePfp = removeAssets.includes("pfp");
+        const removeBanner = removeAssets.includes("banner");
         const patch = {
             name: interaction.fields.getTextInputValue("name").trim(),
             bio: interaction.fields.getTextInputValue("bio").trim()
@@ -535,6 +567,7 @@ async function handleAdminModal(interaction) {
         if (pfpFile) patch.pfp = pfpFile.url;
         else if (removePfp) patch.pfp = "";
         if (bannerFile) patch.banner = bannerFile.url;
+        else if (removeBanner) patch.banner = "";
 
         const previousProfile = getServerProfile(guildId);
         if (patch.name !== (previousProfile.name || "")) {
@@ -557,7 +590,7 @@ async function handleAdminModal(interaction) {
         if (patch.name !== (previousProfile.name || "")) changed.push("name");
         if (patch.bio !== (previousProfile.bio || "")) changed.push("bio");
         if (removePfp || pfpFile) changed.push("pfp");
-        if (bannerFile) changed.push("banner");
+        if (removeBanner || bannerFile) changed.push("banner");
     } else if (type === "commands") {
         const selected = interaction.fields.getCheckboxGroup("commands");
         const commands = {};
@@ -1111,7 +1144,7 @@ async function handleAdminModal(interaction) {
             }
             if (nextDefaultWiki && errors.length === 0) {
                 if (setServerOverrides(guildId, { defaultWiki: nextDefaultWiki })) {
-                    notes.push(`Default wiki set to \`${nextDefaultWiki}\`.`);
+                    notes.push(`Default wiki set to \`${proposedCatalogue[nextDefaultWiki]?.name || nextDefaultWiki}\`.`);
                 } else {
                     errors.push("Could not save the default wiki.");
                 }
@@ -1246,6 +1279,8 @@ async function handleAdminModal(interaction) {
         return replySaveError(interaction);
     }
 
+    if (!successNote) successNote = defaultSaveNote(type, guildId);
+
     if (registrationChanged || !wasConfigured) {
         const syncWarning = await syncGuildCommandsOrReport(interaction.guild);
         if (syncWarning) successNote = [successNote, syncWarning].filter(Boolean).join(" ");
@@ -1309,5 +1344,6 @@ module.exports = {
     syncGuildCommandsOrReport,
     buildNoticePayload,
     buildResetConfirm,
+    defaultSaveNote,
     handleAdminModal
 };
