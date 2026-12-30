@@ -1,6 +1,12 @@
 # User embedding
 
-4wiki has its own way of showcasing user profiles on wikis. To output a user page, use the syntax `[[User:Name]]` . User subpages like `[[User:Name/subpage]]` will embed like a proper [page embed](page-embedding.md#embed-a-subpage).
+4wiki has its own way of showcasing user profiles on wikis.&#x20;
+
+To use this feature, there are multiple ways:
+
+* Use the slash command `/user wiki:<wiki> username:<user>` with the required `wiki` (if there are multiple wikis) and `username` parameters
+* Use inline `[[User:Name]]` syntax
+  * User subpages like `[[User:Name/subpage]]` will embed like a proper [page embed](page-embedding.md#embed-a-subpage).
 
 When the wiki API provides a registration timestamp, the profile also shows the registration date and the user's account age using Discord timestamps.
 
@@ -22,11 +28,22 @@ Typically, users without linking their Discord profile in their wiki page will s
 
 ## Edit counts
 
-The [EditCountNeue extension](https://www.mediawiki.org/wiki/Extension:EditCountNeue/en) provides per-namespace edit counts. Enable **EditCountNeue** under `/panel` → **Features`.
+The [EditCountNeue extension](https://www.mediawiki.org/wiki/Extension:EditCountNeue/en) provides per-namespace edit counts. This command requires EditCountNeue to be enabled in the server and installed on the selected wiki.
 
-Use `[[Special:EditCount/Username]]` to show a count table with each namespace's edits and percentage of the total, plus a **View page** button. If heatmaps are enabled, this embed shows a heatmap directly unless EditCountNeue is enabled for the server and available on the selected wiki; otherwise, it shows the EditCount result with a heatmap button. When heatmaps are disabled, the existing EditCountNeue behavior is unchanged. `[[Special:EditCount]]` displays instructions because the special page needs a username.
+To enable this feature, enable **EditCountNeue** under `/panel` → \*\*Features\`.&#x20;
 
-The `/editcount` command requires EditCountNeue to be enabled in the server and installed on the selected wiki. It accepts a wiki username (with autocomplete) and an optional `ephemeral` setting to make the response visible only to you. When [contribution heatmaps](../contribution-heatmaps.md) are enabled, the result includes a button to open the user's heatmap. Anyone permitted to use `/editcount` can view the username they supply.
+To use this feature, there are multiple ways:
+
+* Use the `/editcount wiki:<wiki> username:<user>` with the required `wiki` (if there are multiple wikis) and `username` parameters
+  * There is also an optional `ephemeral` setting to make the response visible only to you.&#x20;
+* Use inline `[[Special:EditCount/Username]]` syntax
+  * `[[Special:EditCount]]` displays instructions because the special page needs a username.
+
+This shows a count table with each namespace's edits and percentage of the total, plus a **View page** button.&#x20;
+
+<figure><img src="../../.gitbook/assets/image (24).png" alt="" width="541"><figcaption></figcaption></figure>
+
+When [contribution heatmaps](../contribution-heatmaps.md) are enabled, the result includes a button to open the user's heatmap. Anyone permitted to use `/editcount` can view the username they supply.
 
 ## User groups
 

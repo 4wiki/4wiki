@@ -10,7 +10,12 @@ tags:
 
 To find it in the admin panel, open **More features bundled here... → Game shortcuts** (shown while **Roblox games** is enabled).
 
-To use this feature, use the slash command `/game game:<name>` in Discord, or `[[game:name]]` in a message. The name is matched against the shortcut list first, then against Roblox search. Autocomplete shows matching shortcuts and falls back to Roblox search results when nothing matches.
+To use this feature, there are multiple ways:
+
+* Use the slash command `/game game:<name>` with the required `game` parameter
+* Use inline `[[game:name]]` syntax
+
+The name is matched against the shortcut list first, then against Roblox search. Autocomplete shows matching shortcuts and falls back to Roblox search results when nothing matches.
 
 ## Game shortcuts
 

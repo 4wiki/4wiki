@@ -11,6 +11,8 @@ tags:
 This command is only available for the [untitled tag game wiki](https://dsc.gg/utgwiki) server.
 {% endhint %}
 
+{% include "../.gitbook/includes/experimental-feature-callout.md" %}
+
 Chooses which wiki `/cosmetic` reads outfit names from. When someone looks up an outfit, 4wiki searches that wiki's pages, so the wiki must already be enabled for the server.
 
 To use this feature, run `/cosmetic outfit name:<outfit>` to look up an outfit. Add `game` to filter by `Legacy` or `Recode`, and `ephemeral` to keep the reply private.

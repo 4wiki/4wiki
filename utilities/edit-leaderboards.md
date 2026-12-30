@@ -13,12 +13,12 @@ Edit leaderboards showcase two numbers: score numbers and edit numbers:
 
 <figure><img src="../.gitbook/assets/image (11).png" alt="" width="313"><figcaption><p>Edit leaderboard for Fischipedia under the Goggobite<br>Stacked Cousin's persona. In this case, Krophyr<br>has a score of 159 with 220 edits during this period.</p></figcaption></figure>
 
-To use it via inline text, use the syntax `[[Special:ContributionScores]]`. At the moment, it only supports the 7 days category unlike the slash command.
+To use this feature, there are multiple ways:
 
-To use the slash command, use `/contribs wiki:<wiki>`.
-
-* Add `category` for `Last 7 days`, `Last 30 days` or `All time`
-* Add `ephemeral` to keep the reply private.
+* Use `/contribs wiki:<wiki>` with the required `wiki` parameter
+  * Add `category` for `Last 7 days`, `Last 30 days` or `All time`
+  * Add `ephemeral` to keep the reply private.
+* Use inline `[[Special:ContributionScores]]` syntax. At the moment, it only supports the 7 days category unlike the slash command.
 
 ## Configuration
 

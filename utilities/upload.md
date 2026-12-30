@@ -11,9 +11,14 @@ tags:
 This feature is only available for the [Official DOORS Wiki](https://dsc.gg/doorswiki) Discord server.
 {% endhint %}
 
+{% include "../.gitbook/includes/experimental-feature-callout.md" %}
+
 4wiki offers users to upload files directly from Discord and to the MediaWiki site. The file gets uploaded under a bot MediaWiki account.
 
-To use this feature, run `/upload` in the upload server and attach the file in the form that opens. The optional `name` sets the file name: use `-` to generate it automatically, and a `File:` prefix is removed.
+To use this feature:
+
+* Use slash command `/upload` in the upload server and attach the file in the form that opens.&#x20;
+  * The optional `name` parameter sets the file name: use `-` to generate it automatically, and a `File:` prefix is removed.
 
 ## Configuration
 
