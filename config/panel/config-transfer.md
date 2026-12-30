@@ -22,6 +22,7 @@ To find it in the admin panel, use the utility row under the panel: **Export con
 | [Watchers](../../utilities/watchers/)                                                      | Deletion, talk page and Twitter settings             |
 | [Cosmetic](../../utilities/cosmetic.md) & [contribs](../../utilities/edit-leaderboards.md) | Cosmetic wiki and contribs emoji                     |
 | [Appearance](appearance.md)                                                                | Accent color                                         |
+| [Contribution heatmaps](../../utilities/contribution-heatmaps.md)                          | Heatmap display defaults and options                 |
 
 The result looks like:
 

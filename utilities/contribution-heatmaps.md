@@ -9,31 +9,28 @@ tags:
 
 {% include "../.gitbook/includes/experimental-feature-callout.md" %}
 
-Contribution heatmaps show a user's daily editing activity from MediaWiki contribution data. They are enabled by default and can be controlled per server from `/panel` → **Features**.
+Contribution heatmaps show a user's daily editing activity from MediaWiki contribution data. They are enabled by default and can be controlled per server from `/panel` → **Features** → **Enable heatmaps**.
 
-Use `/heatmap` with a wiki and username to open a heatmap. The command also accepts an optional `ephemeral` setting to make the response visible only to you. Inline `[[heatmap:Username]]` syntax opens a heatmap for a user.
+Use `/heatmap` with a wiki and username to open a heatmap. In a server, the command also accepts an optional `ephemeral` setting to make the response visible only to you. Inline `[[heatmap:Username]]` syntax opens a heatmap for a user.
 
-`/editcount` requires EditCountNeue and does not fall back to a heatmap. Heatmaps use MediaWiki's standard `list=usercontribs` API and do not require EditCountNeue or the ContributionScores extension. All activity grouping and period boundaries use UTC.
+`/heatmap` and `[[heatmap:Username]]` do not require EditCountNeue or the ContributionScores extension; they use MediaWiki's standard `list=usercontribs` API. `/editcount` still requires EditCountNeue. When heatmaps are enabled, EditCount results include a heatmap button. The inline `[[Special:EditCount/Username]]` embed shows a heatmap directly unless EditCountNeue is enabled for the server and available on the selected wiki; otherwise, it shows the EditCount result with a heatmap button. Activity grouping and period boundaries use UTC.
 
 ## Display
 
 The heatmap plots daily activity and includes an intensity legend, total edits, active days, average edits per active day, and peak daily edits.
 
-Available periods are **30 days** (default), **90 days**, **6 months**, **1 year** (365 days), and **All time**. Themes are **Light** and **Dark**, with Dark as the default. There is no timezone setting or editing-streak display.
+Available periods are **30 days** (default), **90 days**, **6 months**, **1 year** (365 days), and **All time**. The display uses a dark theme. When the configured history limit is reached, the heatmap notes that earlier activity may be missing; the all-time display is also limited to 100 years.
 
 ## Configuration
 
-Configure heatmaps from `/panel` → **Features** and `/panel` → **Miscellaneous bot settings...** → **Heatmaps**. Heatmap settings include:
+Enable or disable heatmaps from `/panel` → **Features**. Configure display defaults from `/panel` → **Miscellaneous bot settings...** → **Heatmaps**:
 
 | Setting | Default | Description |
 | ------- | ------- | ----------- |
-| **Enable heatmaps** | On | Turns heatmap access on or off. |
 | **Default period** | 30 days | The period initially shown for a heatmap. |
-| **Default theme** | Dark | The initial light or dark appearance. |
-| **Cross-wiki support** | On | Enables heatmap support across wikis. |
-| **Namespace filtering** | Off | Filters contributions by namespace when enabled. |
-| **Maximum history** | 5,000 revisions | Caps the revisions used to build a heatmap. Set a value from 100 to 20,000. |
-| **Sample server profile picture for palette** | Off | Uses the bot's server profile picture to sample an accent color. If the picture is unavailable, the palette falls back to green. |
-| **Background color** | Empty | Sets a custom background color. Leave it empty to use an automatic accent-tinted background. |
+| **Allow namespace filtering** | Off | Adds a selector to filter activity by one or more namespaces. |
+| **Follow bot profile picture accent** | Off | Tints the heatmap cells and automatic background to match the bot's server profile picture. |
+| **Background color** | Empty | Sets a custom background color. Leave it empty to use the automatic background. |
+| **Maximum history** | 8,000 edits | Caps the edits included in a heatmap. Set a value from 100 to 20,000. |
 
-The maximum history can truncate older activity, especially for longer periods. Results can also be limited by MediaWiki API limits or rights, wiki availability, and the configured cap.
+The history limit can omit earlier activity, especially for longer periods. Results can also be limited by MediaWiki API limits or rights, wiki availability, and the configured cap.

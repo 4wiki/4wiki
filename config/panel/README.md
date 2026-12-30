@@ -79,6 +79,7 @@ The **Customise features** modal has one checkbox per background feature. Long l
 | Event tracker                             | Roblox experience events.                                      | off                 |
 | Create Discord events for new game events | Mirrors Roblox events as Discord scheduled events.             | off                 |
 | Contribution score leaderboard            | `/contribs`. Requires the wiki's ContributionScores extension. | off                 |
+| [Heatmaps](../utilities/contribution-heatmaps) | `/heatmap` and `[[heatmap:Username]]` contribution heatmaps. | on                  |
 | Deletion watcher                          | Posts new pages in the deletion category.                      | off                 |
 | Talk page watcher                         | Mirrors new talk page topics.                                  | off                 |
 | Twitter watcher                           | Forwards Twitter/X posts to Discord channels.                  | off                 |
