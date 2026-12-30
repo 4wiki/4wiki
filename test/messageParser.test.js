@@ -26,3 +26,11 @@ test("emoji expansion keeps template prefixes and ignores examples inside code",
     assert.deepEqual(matches[0].slice(1, 3), ["mh", "apple:Infobox"]);
     assert.equal(findSyntaxMatch("`[[mh<apple:123>Hidden]]`"), null);
 });
+
+test("inline heatmap syntax is parsed as a heatmap request", () => {
+    const match = findSyntaxMatch("[[heatmap:User_Name|User heatmap]]");
+
+    assert.ok(match);
+    assert.equal(match[3], "heatmap");
+    assert.equal(match[4], "User_Name");
+});

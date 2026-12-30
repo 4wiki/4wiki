@@ -162,6 +162,17 @@ function getWikiAndPageFromMatch(match, channel) {
         || Object.keys(serverWikis)[0];
     const defaultWikiConfig = serverWikis[defaultWikiKey];
 
+    // heatmap: is a bot command namespace, not a wiki/interwiki prefix.
+    // Reserve it before prefix resolution so inline heatmaps still work even
+    // if a wiki or custom preset happens to use the same prefix.
+    if (!isTemplate && prefix?.toLowerCase() === "heatmap") {
+        return {
+            wikiConfig: defaultWikiConfig,
+            rawPageName: `heatmap:${matchedPageName}`,
+            label: matchedPageName
+        };
+    }
+
     let wikiConfig = null;
     if (prefix) {
         // explicit prefixes override the wiki configured for this channel, but
