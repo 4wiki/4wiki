@@ -204,6 +204,16 @@ function getPageReplyAllowedMentions(isEdit = false) {
     return { parse: [], repliedUser: Boolean(isEdit) };
 }
 
+async function sendMessageReply(message, payload) {
+    try {
+        return await message.reply(payload);
+    } catch (error) {
+        if (error?.code !== 50013 || typeof message.channel?.send !== "function") throw error;
+        console.warn("Could not reply to the source message due to missing permissions; sending the response to the channel instead.");
+        return message.channel.send(payload);
+    }
+}
+
 function replyWithError(target, payload) {
     const reportReplyFailure = error => {
         console.error(`Failed to send interaction error reply ("${payload.content}"):`, error);
@@ -657,7 +667,7 @@ async function handleMultiplePageRequests(pageRequests, messageOrInteraction, bo
             else if (messageOrInteraction.deferred) buttonsResponse = await messageOrInteraction.editReply(payload);
             else buttonsResponse = await messageOrInteraction.reply(payload);
         } else if (typeof messageOrInteraction.reply === "function") {
-            buttonsResponse = await messageOrInteraction.reply(payload);
+            buttonsResponse = await sendMessageReply(messageOrInteraction, payload);
         } else {
             buttonsResponse = await messageOrInteraction.channel?.send(payload);
         }
@@ -687,7 +697,7 @@ async function handleMultiplePageRequests(pageRequests, messageOrInteraction, bo
                 noticeResponse = await messageOrInteraction.reply(notice);
             }
         } else if (typeof messageOrInteraction.reply === "function") {
-            noticeResponse = await messageOrInteraction.reply(notice);
+            noticeResponse = await sendMessageReply(messageOrInteraction, notice);
         } else {
             noticeResponse = await messageOrInteraction.channel?.send(notice);
         }
@@ -771,7 +781,7 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
             }
             return messageOrInteraction.reply(payload);
         } else if (typeof messageOrInteraction.reply === 'function') {
-            return messageOrInteraction.reply(payload);
+            return sendMessageReply(messageOrInteraction, payload);
         } else if (messageOrInteraction.channel && typeof messageOrInteraction.channel.send === 'function') {
             return messageOrInteraction.channel.send(payload);
         }
@@ -1550,6 +1560,7 @@ module.exports = {
     handleMultiplePageRequests,
     getInteractionErrorContext,
     logInteractionError,
+    sendMessageReply,
     getInteractionWikiKey,
     getMessageOwnerId,
     getPageReplyAllowedMentions,
