@@ -55,7 +55,7 @@ function isPrivateAddress(address) {
 
 // resolves the destination before requesting it. (DNS can still change
 // between this check and the connection; this stops the ordinary cases.)
-async function assertPublicDestination(rawUrl) {
+async function assertPublicDestination(rawUrl, signal = undefined) {
     let url;
     try {
         url = new URL(String(rawUrl));
@@ -76,7 +76,27 @@ async function assertPublicDestination(rawUrl) {
         throw new Error("Refusing to fetch a private network address.");
     }
 
-    const addresses = await dns.promises.lookup(host, { all: true });
+    let lookup;
+    try {
+        lookup = dns.promises.lookup(host, signal ? { all: true, signal } : { all: true });
+    } catch (error) {
+        if (signal?.aborted) throw signal.reason || new Error("The destination lookup was aborted.");
+        throw error;
+    }
+    const addresses = signal
+        ? await Promise.race([
+            lookup,
+            new Promise((resolve, reject) => {
+                if (signal.aborted) {
+                    reject(signal.reason || new Error("The destination lookup was aborted."));
+                    return;
+                }
+                const abort = () => reject(signal.reason || new Error("The destination lookup was aborted."));
+                signal.addEventListener("abort", abort, { once: true });
+                lookup.finally(() => signal.removeEventListener("abort", abort)).catch(() => {});
+            })
+        ])
+        : await lookup;
     if (addresses.length === 0 || addresses.some(entry => isPrivateAddress(entry.address))) {
         throw new Error(`Refusing to fetch ${host}: it resolves to a private address.`);
     }
@@ -127,7 +147,7 @@ async function fetchChecked(fetchImpl, rawUrl, options = {}, maxRedirects = 5) {
     let currentOptions = { ...options };
 
     for (let redirects = 0; ; redirects++) {
-        const { url, addresses } = await assertPublicDestination(currentUrl);
+        const { url, addresses } = await assertPublicDestination(currentUrl, currentOptions.signal);
         const agent = createPinnedAgent(url.protocol, addresses);
         const hopOptions = { ...currentOptions, redirect: "manual" };
         if (!hopOptions.agent) hopOptions.agent = agent;

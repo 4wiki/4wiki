@@ -94,6 +94,17 @@ function setInlineCardPublication(messageId, publication) {
     }
 }
 
+function advanceInlineCardPublication(messageId, publication) {
+    if (!publication) return;
+    const sourceId = publication.sourceMessageId;
+    for (const [cardId, cardPublication] of cardPublications) {
+        if (cardPublication?.sourceMessageId === sourceId) {
+            cardPublications.set(cardId, publication);
+        }
+    }
+    setInlineCardPublication(messageId, publication);
+}
+
 function getInlineCardPublication(messageId) {
     return cardPublications.get(String(messageId || "")) || null;
 }
@@ -106,5 +117,6 @@ module.exports = {
     editInlineCard,
     deleteInlineCard,
     setInlineCardPublication,
+    advanceInlineCardPublication,
     getInlineCardPublication
 };

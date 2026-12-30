@@ -7,7 +7,9 @@ const {
     deleteInlineCard,
     finishInlineCardPublication,
     isInlineCardPublicationCurrent,
-    setInlineCardPublication
+    setInlineCardPublication,
+    advanceInlineCardPublication,
+    getInlineCardPublication
 } = require("../functions/inlineCardPublication.js");
 
 test("stale inline card edits are skipped and current edits are serialized", async () => {
@@ -127,6 +129,20 @@ test("cancelling an unpublished revision restores the prior card generation", ()
     assert.equal(cancelInlineCardPublication(replacement), false);
     finishInlineCardPublication(newerReplacement);
     finishInlineCardPublication(replacement);
+});
+
+test("advancing a source publication updates sibling cards", () => {
+    const original = beginInlineCardPublication("sibling-source");
+    setInlineCardPublication("first-sibling", original);
+    setInlineCardPublication("second-sibling", original);
+
+    const updated = beginInlineCardPublication("sibling-source");
+    advanceInlineCardPublication("first-sibling", updated);
+
+    assert.equal(getInlineCardPublication("first-sibling"), updated);
+    assert.equal(getInlineCardPublication("second-sibling"), updated);
+    finishInlineCardPublication(original);
+    finishInlineCardPublication(updated);
 });
 
 test("cancelling a replacement restores a card revision published while it was pending", async () => {

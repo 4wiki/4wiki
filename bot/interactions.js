@@ -626,10 +626,24 @@ function scheduleNotFoundDeletion(response, target, publication = null) {
     // single-link "not found" replies are temporary, and only regular
     // messages (not interactions) can be deleted by the bot.
     if (isInteractionTarget(target) || !response?.delete) return;
-    const deleteTimeout = setTimeout(() => {
-        deleteInlineCard(response.id, publication, () => response.delete()).catch(() => {});
-    }, NOT_FOUND_DELETE_MS);
-    deleteTimeout.unref?.();
+    const schedule = () => {
+        const deleteTimeout = setTimeout(() => {
+            deleteInlineCard(response.id, publication, () => response.delete())
+                .then(result => {
+                    if (!result.published) {
+                        const cardPublication = getInlineCardPublication(response.id);
+                        if (!publication || !cardPublication ||
+                            (cardPublication.sourceMessageId === publication.sourceMessageId &&
+                            cardPublication.revision === publication.revision)) {
+                            schedule();
+                        }
+                    }
+                })
+                .catch(() => schedule());
+        }, NOT_FOUND_DELETE_MS);
+        deleteTimeout.unref?.();
+    };
+    schedule();
 }
 
 function isUnknownMessageError(error) {
@@ -1205,11 +1219,15 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
 
                         try {
                             if (botMessageToEdit?.edit) {
-                                await botMessageToEdit.edit(editPayload);
+                                await editInlineCard(botMessageToEdit.id, publication, () => botMessageToEdit.edit(editPayload));
                             } else if (sentMessage?.edit) {
-                                await sentMessage.edit(editPayload);
+                                await editInlineCard(sentMessage.id, publication, () => sentMessage.edit(editPayload));
                             } else if (isInteractionTarget(messageOrInteraction) && messageOrInteraction.editReply) {
-                                await messageOrInteraction.editReply(editPayload);
+                                await editInlineCard(
+                                    messageOrInteraction.message?.id || sentMessage?.id || "",
+                                    publication,
+                                    () => messageOrInteraction.editReply(editPayload)
+                                );
                             } else {
                                 console.warn("Could not update the page message with its animated video thumbnail.");
                             }

@@ -9,7 +9,8 @@ const {
     editInlineCard,
     finishInlineCardPublication,
     isInlineCardPublicationCurrent,
-    setInlineCardPublication
+    setInlineCardPublication,
+    advanceInlineCardPublication
 } = require("./functions/inlineCardPublication.js");
 const { findSyntaxMatches } = require("./bot/messageParser.js");
 const { resolveGameInput, fetchRobloxGame, buildGameMessage } = require("./functions/robloxGame.js");
@@ -270,6 +271,7 @@ async function handleGameRequest(input, message, botMessageToEdit = null, public
         botToAuthorMap.set(response.id, message.author.id);
         pruneMap(botToAuthorMap);
         setInlineCardPublication(response.id, publication);
+        advanceInlineCardPublication(response.id, publication);
     }
     return response;
 }
