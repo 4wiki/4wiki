@@ -9,7 +9,7 @@ const { textInput, checkboxGroup, MAX_CHECKBOX_OPTIONS } = require("../bot/panel
 // because the settings are embedded in the code itself, changing the exporting
 // server's configuration later never changes an already exported code.
 const CODE_PREFIX = "WGC1";
-const CODE_VERSION = 2;
+const CODE_VERSION = 3;
 const MAX_CODE_LENGTH = 20000;
 
 // shared by the /panel editor and the import sanitizer so both enforce the
@@ -59,7 +59,8 @@ const SHORT_KEYS = {
     interwikiRoles: "ir",
     containerColor: "cc",
     visitPingRoleId: "vp",
-    twitterWatch: "twt"
+    twitterWatch: "twt",
+    heatmap: "hm"
 };
 const LONG_KEYS = Object.fromEntries(Object.entries(SHORT_KEYS).map(([long, short]) => [short, long]));
 
@@ -103,13 +104,16 @@ function expandConfig(compact) {
     const out = {};
     for (const [short, value] of Object.entries(compact || {})) {
         const key = LONG_KEYS[short];
-        if (key) out[key] = value;
+        if (!key) throw new Error("That configuration code contains unsupported settings.");
+        out[key] = value;
     }
     return out;
 }
 
 function exportConfig(config) {
-    const payload = JSON.stringify({ v: CODE_VERSION, c: compactConfig(config) });
+    const compact = compactConfig(config);
+    const version = compact.hm === undefined ? 2 : CODE_VERSION;
+    const payload = JSON.stringify({ v: version, c: compact });
     const body = zlib.brotliCompressSync(Buffer.from(payload, "utf8"), {
         params: {
             [zlib.constants.BROTLI_PARAM_QUALITY]: 11,
@@ -159,7 +163,7 @@ function parseCode(code) {
     if (!json || typeof json !== "object" || Array.isArray(json)) {
         throw new Error("That configuration code uses an unsupported format.");
     }
-    if (json.v !== undefined && ![1, 2].includes(json.v)) {
+    if (json.v !== undefined && ![1, 2, 3].includes(json.v)) {
         throw new Error("That configuration code uses an unsupported format.");
     }
 
@@ -262,9 +266,29 @@ function sanitizeConfig(raw) {
             if (!/^\d+$/.test(id) && !/roblox\.com\/games\/\d+/i.test(id)) continue;
             gameShortcuts[name] = id;
         }
+
         if (Object.keys(gameShortcuts).length > 0 || Object.keys(raw.gameShortcuts).length === 0) {
             out.gameShortcuts = gameShortcuts;
         }
+    }
+
+    if (raw.heatmap && typeof raw.heatmap === "object" && !Array.isArray(raw.heatmap)) {
+        const heatmap = {};
+        for (const key of ["enabled", "namespaceFiltering", "followProfilePictureAccent"]) {
+            if (typeof raw.heatmap[key] === "boolean") heatmap[key] = raw.heatmap[key];
+        }
+        if (raw.heatmap.backgroundColor === null ||
+            (typeof raw.heatmap.backgroundColor === "string" && /^#[0-9a-f]{6}$/i.test(raw.heatmap.backgroundColor))) {
+            heatmap.backgroundColor = raw.heatmap.backgroundColor;
+        }
+        if (["30d", "90d", "6m", "1y", "all"].includes(raw.heatmap.defaultPeriod)) {
+            heatmap.defaultPeriod = raw.heatmap.defaultPeriod;
+        }
+        const maxHistory = Number(raw.heatmap.maxHistory);
+        if (Number.isInteger(maxHistory) && maxHistory >= 100 && maxHistory <= 20000) {
+            heatmap.maxHistory = maxHistory;
+        }
+        if (Object.keys(heatmap).length > 0) out.heatmap = heatmap;
     }
 
     for (const key of ["trackerRoleId", "deletionChannelId", "deletionRoleId", "talkChannelId", "speedrunEmoji", "contribsEmoji", "visitPingRoleId"]) {

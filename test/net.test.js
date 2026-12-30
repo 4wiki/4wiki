@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
+const dns = require("node:dns");
 
 const { isPrivateAddress, assertPublicDestination, fetchChecked } = require("../functions/utils/net.js");
 const { retry } = require("../functions/utils/index.js");
@@ -100,6 +101,21 @@ test("assertPublicDestination accepts a public IP literal without DNS", async ()
     const { url, addresses } = await assertPublicDestination("https://93.184.216.34/wiki");
     assert.equal(url.hostname, "93.184.216.34");
     assert.deepEqual(addresses, [{ address: "93.184.216.34", family: 4 }]);
+});
+
+test("assertPublicDestination honors an abort signal while DNS lookup is slow", async () => {
+    const originalLookup = dns.promises.lookup;
+    dns.promises.lookup = () => new Promise(() => {});
+    try {
+        const controller = new AbortController();
+        setTimeout(() => controller.abort(new Error("lookup deadline")), 10);
+        await assert.rejects(
+            () => assertPublicDestination("https://slow.example/wiki", controller.signal),
+            /lookup deadline|destination lookup was aborted/
+        );
+    } finally {
+        dns.promises.lookup = originalLookup;
+    }
 });
 
 test("fetchChecked refuses a private URL without calling fetch", async () => {

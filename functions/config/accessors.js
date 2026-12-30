@@ -62,8 +62,8 @@ function getServerCommandEnabled(guildId, commandName) {
     if (commandName === "panel" || commandName === "setup") return true;
     const lockedGuild = GUILD_LOCKED_COMMANDS[commandName];
     if (lockedGuild && String(guildId) !== String(lockedGuild)) return false;
-    // /editcount cannot be enabled independently of its feature.
     if (commandName === "editcount" && !getServerFeature(guildId, "editCountNeue")) return false;
+    if (commandName === "heatmap" && !getServerFeature(guildId, "heatmaps")) return false;
     // /game only exists while Roblox game cards are enabled, and an explicit
     // robloxGame feature value takes precedence over the legacy commands.game toggle.
     if (commandName === "game") {
@@ -107,6 +107,11 @@ function getServerFeature(guildId, featureName) {
     if (featureName === "robloxGame" && typeof config.commands?.game === "boolean") {
         return config.commands.game;
     }
+    // Keep existing heatmap installations enabled until the new feature toggle
+    // is explicitly saved in /panel.
+    if (featureName === "heatmaps" &&
+        typeof config.features?.heatmaps !== "boolean" &&
+        config.heatmap?.enabled === true) return true;
     return FEATURES[featureName] === true;
 }
 
@@ -474,8 +479,9 @@ function getTalkWikis(guildId) {
 }
 
 function isWikiEnabled(guildId, wikiKey) {
-    if (!wikiKey) return true;
-    return getEnabledWikiKeys(guildId).includes(wikiKey);
+    const normalizedKey = String(wikiKey || "").trim();
+    if (!normalizedKey) return true;
+    return getEnabledWikiKeys(guildId).some(key => String(key).trim() === normalizedKey);
 }
 
 function getDefaultWikiKey(guildId) {

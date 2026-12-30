@@ -34,6 +34,7 @@ const COMMANDS = {
     stats: true,
     docs: true,
     editcount: true,
+    heatmap: true,
     cosmetic: false,
     panel: true,
     upload: false
@@ -54,7 +55,8 @@ const FEATURES = {
     twitterWatch: false,
     uploads: false,
     contributionScores: false,
-    editCountNeue: false
+    editCountNeue: false,
+    heatmaps: true
 };
 
 // Optional follow-up notice sent ephemerally after an authorized /panel opens.

@@ -47,7 +47,8 @@ const EXPORT_SECTIONS = {
     tracker: { label: "Tracker", description: "Tracker settings and event tracker", keys: ["tracker", "eventTracker", "trackerRoleId", "visitPingRoleId"] },
     watchers: { label: "Watchers", description: "Deletion, talk page, and Twitter channels", keys: ["deletionChannelId", "deletionWiki", "deletionCategory", "deletionRoleId", "talkChannelId", "deletionCheckIntervalMs", "talkCheckIntervalMs", "talkWikis", "twitterWatch"] },
     cosmetic: { label: "Cosmetic & contribs", description: "Cosmetic wiki and contribs score emoji", keys: ["cosmeticWiki", "contribsEmoji"] },
-    appearance: { label: "Appearance", description: "Accent color for the bot's cards", keys: ["containerColor"] }
+    appearance: { label: "Appearance", description: "Accent color for the bot's cards", keys: ["containerColor"] },
+    heatmap: { label: "Contribution heatmaps", description: "Display defaults", keys: ["heatmap"] }
 };
 
 // short explanations for the features checkbox group.
@@ -61,6 +62,7 @@ const FEATURE_LABELS = {
     discordEvents: "Create Discord events for new game events",
     contributionScores: "Contribution score leaderboard",
     editCountNeue: "EditCountNeue",
+    heatmaps: "Enable heatmaps",
     deletionWatch: "Deletion watcher",
     talkWatch: "Talk page watcher",
     twitterWatch: "Twitter watcher",
@@ -77,6 +79,7 @@ const FEATURE_DESCRIPTIONS = {
     discordEvents: "Roblox feature; mirrors Roblox events as Discord scheduled events",
     contributionScores: "View wiki contribution scores. Requires ContributionScores extension.",
     editCountNeue: "Enable [[Special:EditCount/USERNAME]] and /editcount. Requires EditCountNeue on the selected wiki.",
+    heatmaps: "View contributions as a heatmap.",
     deletionWatch: "Post new pages in the deletion category",
     talkWatch: "Mirror new talk page topics",
     twitterWatch: "Forward Twitter/X posts to Discord channels",
@@ -86,7 +89,7 @@ const FEATURE_DESCRIPTIONS = {
 // display order, with updateTracker right after visitTracker.
 const FEATURE_ORDER = [
     "inlineText", "voiceMessages", "robloxGame", "visitTracker", "updateTracker", "eventTracker",
-    "discordEvents", "contributionScores", "editCountNeue", "deletionWatch", "talkWatch", "twitterWatch", "uploads"
+    "discordEvents", "contributionScores", "editCountNeue", "heatmaps", "deletionWatch", "talkWatch", "twitterWatch", "uploads"
 ];
 
 // the panel command itself is always available, so it's not a toggle.
@@ -106,7 +109,8 @@ function getModalCommands(guildId) {
         .filter(name => name !== "game")
         .filter(name => name !== "upload" || getServerFeature(guildId, "uploads"))
         .filter(name => name !== "contribs" || getServerFeature(guildId, "contributionScores"))
-        .filter(name => name !== "editcount" || getServerFeature(guildId, "editCountNeue"));
+        .filter(name => name !== "editcount" || getServerFeature(guildId, "editCountNeue"))
+        .filter(name => name !== "heatmap" || getServerFeature(guildId, "heatmaps"));
 }
 
 function getAvailableFeatures(guildId) {

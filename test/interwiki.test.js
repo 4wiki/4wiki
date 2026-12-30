@@ -17,8 +17,9 @@ wikiUtils.fetch = async url => {
 
 const { resolveInterwikiPage } = require("../functions/page.js");
 const { getInteractionWikiKey } = require("../bot/interactions.js");
-const { getSavedState, setSavedState } = require("../functions/config/store.js");
+const { getSavedState, setSavedState, reloadIfChanged } = require("../functions/config/store.js");
 
+reloadIfChanged();
 const previousState = structuredClone(getSavedState());
 const guildId = "987654321098765432";
 const mappedWiki = key => ({
