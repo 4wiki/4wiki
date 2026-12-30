@@ -34,3 +34,11 @@ test("inline heatmap syntax is parsed as a heatmap request", () => {
     assert.equal(match[3], "heatmap");
     assert.equal(match[4], "User_Name");
 });
+
+test("triple opening brackets are not parsed as an inline wiki link", () => {
+    assert.equal(findSyntaxMatch("[[[this]]"), null);
+    assert.deepEqual(
+        findSyntaxMatches("[[[this]] and [[Valid page]]").map(match => match[0]),
+        ["[[Valid page]]"]
+    );
+});

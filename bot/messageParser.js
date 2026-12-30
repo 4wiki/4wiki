@@ -61,7 +61,8 @@ function findSyntaxMatches(content) {
 
     for (let match; (match = matcher.exec(cleaned)) !== null;) {
         const isInCode = codeRanges.some(([start, end]) => match.index >= start && match.index < end);
-        if (!isInCode) matches.push(match);
+        const hasExtraOpeningBracket = match[0].startsWith('[[') && cleaned[match.index + 2] === '[';
+        if (!isInCode && !hasExtraOpeningBracket) matches.push(match);
     }
 
     return matches;
