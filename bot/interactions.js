@@ -37,6 +37,7 @@ const { ButtonBuilder, ButtonStyle, ActionRowBuilder, AttachmentBuilder, Message
 
 const MAX_WIKI_DISCOVERY_BYTES = 64 * 1024;
 const MAX_AUTOCOMPLETE_RESPONSE_BYTES = 128 * 1024;
+const NOT_FOUND_DELETE_ATTEMPTS = 3;
 
 const responseMap = new Map();
 const botToAuthorMap = new Map();
@@ -626,8 +627,10 @@ function scheduleNotFoundDeletion(response, target, publication = null) {
     // single-link "not found" replies are temporary, and only regular
     // messages (not interactions) can be deleted by the bot.
     if (isInteractionTarget(target) || !response?.delete) return;
+    let attempts = 0;
     const schedule = () => {
         const deleteTimeout = setTimeout(() => {
+            attempts++;
             deleteInlineCard(response.id, publication, () => response.delete())
                 .then(result => {
                     if (!result.published) {
@@ -635,11 +638,15 @@ function scheduleNotFoundDeletion(response, target, publication = null) {
                         if (!publication || !cardPublication ||
                             (cardPublication.sourceMessageId === publication.sourceMessageId &&
                             cardPublication.revision === publication.revision)) {
-                            schedule();
+                            if (attempts < NOT_FOUND_DELETE_ATTEMPTS) schedule();
                         }
                     }
                 })
-                .catch(() => schedule());
+                .catch(error => {
+                    if (!isUnknownMessageError(error) && attempts < NOT_FOUND_DELETE_ATTEMPTS) {
+                        schedule();
+                    }
+                });
         }, NOT_FOUND_DELETE_MS);
         deleteTimeout.unref?.();
     };

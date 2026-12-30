@@ -296,7 +296,7 @@ async function requestApi(wikiConfig, params, label, budget) {
             signal
         });
     } catch (error) {
-        if (remainingTime(budget) <= 0) throw new RetrievalBudgetExceeded("time");
+        if (signal.aborted || remainingTime(budget) <= 0) throw new RetrievalBudgetExceeded("time");
         throw error;
     }
     const body = await readResponseBody(response, budget, signal);
