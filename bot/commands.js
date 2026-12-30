@@ -303,7 +303,18 @@ const commands = [
     },
     {
         name: 'editcount',
-        description: 'View a user’s edits by namespace',
+        description: "View a user's EditCountNeue edits",
+        integrationTypes: [0, 1],
+        contexts: [0, 1, 2],
+        options: [
+            wikiOption(true),
+            { name: 'username', description: 'The wiki username', type: 3, required: true, autocomplete: true },
+            ephemeralOption
+        ]
+    },
+    {
+        name: 'heatmap',
+        description: "View a user's contribution heatmap",
         integrationTypes: [0, 1],
         contexts: [0, 1, 2],
         options: [
@@ -379,8 +390,9 @@ function getWikiChoicesFor(guildId, commandName = null) {
     return getEnabledWikiKeys(guildId)
         // /contribs only offers wikis that have the ContributionScores extension.
         .filter(key => commandName !== "contribs" || contribsSupport.get(catalogue[key]?.apiEndpoint) !== false)
-        // /editcount only offers wikis that have EditCount enabled.
         .filter(key => commandName !== "editcount" || editCountSupport.get(catalogue[key]?.apiEndpoint) !== false)
+        .filter(key => commandName !== "heatmap" ||
+            getServerFeature(guildId, "heatmaps"))
         .map(key => ({ name: catalogue[key].name, value: key }));
 }
 
@@ -465,17 +477,16 @@ function buildGuildCommands(guildId) {
         if (base.name === 'game' && !getServerFeature(guildId, 'robloxGame')) continue;
         // /contribs only exists while contribution scores are enabled.
         if (base.name === 'contribs' && !getServerFeature(guildId, 'contributionScores')) continue;
-        // /editcount is controlled by its per-server feature toggle.
         if (base.name === 'editcount' && !getServerFeature(guildId, 'editCountNeue')) continue;
+        if (base.name === 'heatmap' && !getServerFeature(guildId, 'heatmaps')) continue;
         const command = structuredClone(base);
         const wikiChoices = getWikiChoicesFor(guildId, base.name);
-        if (base.name === 'editcount' && wikiChoices.length === 0) continue;
-        // /contribs can have a single supported wiki that differs from the
-        // server default: keep its picker so the default (unsupported) wiki
-        // isn't used implicitly. everything else keeps the single-wiki shortcut.
-        const keepWhenSingle = ['contribs', 'editcount'].includes(base.name) &&
+        if (['editcount', 'heatmap'].includes(base.name) && wikiChoices.length === 0) continue;
+        // Keep /heatmap's explicit wiki parameter even on single-wiki servers.
+        // /contribs and /editcount also keep it when only a non-default wiki is supported.
+        const keepWhenSingle = ['contribs', 'editcount', 'heatmap'].includes(base.name) &&
             wikiChoices.length === 1 &&
-            wikiChoices[0].value !== getDefaultWikiKey(guildId);
+            (base.name === 'heatmap' || wikiChoices[0].value !== getDefaultWikiKey(guildId));
         command.options = applyWikiChoices(command.options, wikiChoices, command.name !== 'random', keepWhenSingle);
         if (command.name === 'speedrun') {
             command.options = command.options.filter(option => isSpeedrunGameEnabled(guildId, option.name));
@@ -525,9 +536,15 @@ function buildDmCommands() {
         if (base.name === 'game' && !getServerFeature(null, 'robloxGame')) continue;
         if (base.name === 'contribs' && !getServerFeature(null, 'contributionScores')) continue;
         if (base.name === 'editcount' && !getServerFeature(null, 'editCountNeue')) continue;
+        if (base.name === 'heatmap' && !getServerFeature(null, 'heatmaps')) continue;
         const command = structuredClone(base);
         // keep the wiki option even with a single wiki, and drop ephemeral.
-        command.options = stripEphemeral(applyWikiChoices(command.options, wikiChoices, base.name !== 'random', true));
+        command.options = stripEphemeral(applyWikiChoices(
+            command.options,
+            getWikiChoicesFor(null, base.name),
+            base.name !== 'random',
+            true
+        ));
         // dms take the wiki as a URL instead of a preset key.
         command.options = toUrlOptions(command.options);
         if (command.name === 'speedrun') {

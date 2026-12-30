@@ -8,6 +8,7 @@ config.ADMIN_PANEL_NOTICE = ADMIN_PANEL_NOTICE;
 const { buildModal, buildPanel, handleAdminInteraction, resolveDeletionChannelSelection } = require("../bot/adminPanel.js");
 config.ADMIN_PANEL_NOTICE = configuredNotice;
 const { normalizeCategoryTitle } = require("../functions/serverConfig.js");
+const { getSavedState, setSavedState } = require("../functions/config/store.js");
 const { exportConfig, importConfig } = require("../functions/configTransfer.js");
 const { ChannelType, MessageFlags } = require("discord.js");
 const { getRuntimeTrackerChannelIds, getNewTrackerChannelIds } = require("../bot/panel/shared.js");
@@ -84,6 +85,50 @@ test("event tracker modal keeps five components with visibility as a radio group
     assert.equal(visibility.type, 21); // radio group
     assert.deepEqual(visibility.options.map(option => option.value), ["public", "private"]);
     assert.equal(visibility.options.find(option => option.default).value, "public");
+});
+
+test("heatmap settings are separate from feature enablement and include a color picker", () => {
+    const components = labels("heatmap");
+    const flags = components.find(label => label.label === "Heatmap options").component.options;
+    assert.equal(flags.find(option => option.value === "avatarAccent").default, false);
+    assert.equal(flags.some(option => option.value === "crossWiki"), false);
+    assert.ok(flags.every(option => option.description));
+    assert.equal(flags.some(option => option.value === "enabled"), false);
+    assert.equal(components.find(label => label.label === "Default period").component.options
+        .find(option => option.default).value, "30d");
+    assert.equal(components.some(label => label.label === "Default theme"), false);
+    assert.equal(components.find(label => label.label === "Background color").component.type, 28);
+    assert.equal(components.find(label => label.label === "Background color").component.required, false);
+    assert.equal(components.find(label => label.label === "Background color").component.default, undefined);
+
+    const featureOptions = labels("features")
+        .filter(label => label.component.type === 22)
+        .flatMap(label => label.component.options);
+    assert.equal(featureOptions.find(option => option.value === "heatmaps").default, true);
+
+    const miscRow = buildPanel({ ...GUILD, name: "Test server" }).toJSON().components
+        .find(component => component.type === 1 &&
+            component.components.some(child => child.custom_id === "admin:select:misc"));
+    const menu = miscRow.components.find(child => child.custom_id === "admin:select:misc");
+    assert.ok(menu.options.some(option => option.value === "heatmap"));
+});
+
+test("heatmap color picker is prefilled from saved color and remains clearable", () => {
+    const previousState = structuredClone(getSavedState());
+    const serverState = previousState[GUILD.id] || {};
+    setSavedState({
+        ...previousState,
+        [GUILD.id]: { ...serverState, heatmap: { ...serverState.heatmap, backgroundColor: "#123456" } }
+    });
+    try {
+        const colorPicker = labels("heatmap").find(label => label.label === "Background color").component;
+        assert.match(JSON.stringify(colorPicker), /1193046/);
+    } finally {
+        setSavedState(previousState);
+    }
+
+    const clearedColorPicker = labels("heatmap").find(label => label.label === "Background color").component;
+    assert.equal(clearedColorPicker.default, undefined);
 });
 
 test("event tracker modal has a multi-channel select and the interval in Advanced", () => {

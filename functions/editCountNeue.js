@@ -191,7 +191,7 @@ function formatEditCountTable(result, maxRows = 45) {
     return [header, separator, ...rows].join("\n");
 }
 
-function buildEditCountContainer(result, wikiConfig, guildId = null) {
+function buildEditCountContainer(result, wikiConfig, guildId = null, { heatmapCustomId = null } = {}) {
     const container = newContainer(guildId);
     const username = String(result.username);
     const displayUsername = username
@@ -208,9 +208,14 @@ function buildEditCountContainer(result, wikiConfig, guildId = null) {
         .setStyle(ButtonStyle.Link)
         .setURL(pageUrl);
     if (wikiConfig.emoji) button.setEmoji(wikiConfig.emoji);
-    container.addActionRowComponents(
-        new ActionRowBuilder().addComponents(button)
-    );
+    const buttons = [button];
+    if (heatmapCustomId) {
+        buttons.push(new ButtonBuilder()
+            .setCustomId(heatmapCustomId)
+            .setLabel("User's heatmap")
+            .setStyle(ButtonStyle.Secondary));
+    }
+    container.addActionRowComponents(new ActionRowBuilder().addComponents(buttons));
     return container;
 }
 
