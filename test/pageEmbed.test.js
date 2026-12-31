@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 
-const { buildPageEmbed, getPageImageData, getRedirectFragment } = require("../functions/page.js");
+const { buildPageEmbed, getPageImageData, getRedirectFragment, getPageEditUrl } = require("../functions/page.js");
 
 const WIKI = {
     name: "Fischipedia",
@@ -53,6 +53,21 @@ test("section embeds link to the page and its section separately", () => {
     assert.doesNotMatch(pageButton.url, /#Northstar/);
     assert.equal(sectionButton.label, "§ Northstar Borealis Totem");
     assert.match(sectionButton.url, /\/wiki\/Totems\?.*#Northstar_Borealis_Totem$/);
+});
+
+test("missing regular pages link to an edit URL with the shared source tag", () => {
+    const url = new URL(getPageEditUrl("Example page#Section", WIKI));
+
+    assert.equal(url.pathname, "/wiki/Example_page");
+    assert.equal(url.search, "?action=edit&utm_source=4wiki");
+    assert.equal(url.searchParams.get("action"), "edit");
+    assert.equal(url.searchParams.get("utm_source"), "4wiki");
+    assert.equal(url.hash, "");
+});
+
+test("missing Special pages do not get an edit URL", () => {
+    assert.equal(getPageEditUrl("special:Random"), null);
+    assert.equal(getPageEditUrl("Special:Missing#section", WIKI), null);
 });
 
 test("page links use the bucket emoji when the page contains Bucket:", () => {

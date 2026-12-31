@@ -823,6 +823,17 @@ function getPageUrl(title, wikiConfig) {
     return `${wikiConfig.articlePath}${encodeWikiTitle(pageOnly)}${utmJoin}utm_source=${encodeURIComponent(getBotName())}${anchor}`;
 }
 
+function getPageEditUrl(title, wikiConfig) {
+    const pageTitle = String(title || "").split("#", 1)[0].trim();
+    if (!pageTitle || /^special\s*:/i.test(pageTitle)) return null;
+
+    const url = new URL(getPageUrl(pageTitle, wikiConfig));
+    url.searchParams.delete("utm_source");
+    url.searchParams.set("action", "edit");
+    url.searchParams.set("utm_source", "4wiki");
+    return url.href;
+}
+
 function buildPageEmbed(title, content, imageUrl, wikiConfig, gallery = null, buttonEmoji = null, guildId = null) {
     const container = newContainer(guildId);
 
@@ -926,7 +937,8 @@ module.exports = {
     linkIntroductionPageName,
     resolveInterwikiPage,
     buildPageEmbed,
-    getPageUrl
+    getPageUrl,
+    getPageEditUrl
 };
 
 

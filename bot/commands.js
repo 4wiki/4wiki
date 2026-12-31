@@ -455,9 +455,9 @@ function stripEphemeral(options) {
 function scopeCommand(command, dm) {
     return {
         ...command,
-        // private channels need user installation; guild registration stays guild-only.
+        // global user-installed commands are available in guilds, DMs and private channels.
         integrationTypes: dm ? [0, 1] : [0],
-        contexts: dm ? [1, 2] : [0]
+        contexts: dm ? [0, 1, 2] : [0]
     };
 }
 

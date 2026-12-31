@@ -1,4 +1,4 @@
-const { findCanonicalTitle, getPageData, getSectionContent, getSectionChoices, linkIntroductionPageName, resolveInterwikiPage, buildPageEmbed, getPageUrl } = require("../functions/page.js");
+const { findCanonicalTitle, getPageData, getSectionContent, getSectionChoices, linkIntroductionPageName, resolveInterwikiPage, buildPageEmbed, getPageUrl, getPageEditUrl } = require("../functions/page.js");
 const { getRandomPage, getRandomRootPage, getRandomCategoryMember } = require("../functions/random.js");
 const { getUserProfile, buildUserEmbed } = require("../functions/user.js");
 const { getEditCountExtensionStatus, getUserEditCounts, buildEditCountContainer } = require("../functions/editCountNeue.js");
@@ -85,6 +85,11 @@ function getEphemeralReplyOptions(interaction) {
 
 function getWikiDisplayName(wikiConfig) {
     return String(wikiConfig.name || '').replace(/\s+Wiki$/i, '');
+}
+
+function getCreatePageLink(pageName, wikiConfig) {
+    const url = getPageEditUrl(pageName, wikiConfig);
+    return url ? `[**Create one?**](<${url}>)` : null;
 }
 
 function nextRandomWikiKey(guildId) {
@@ -791,8 +796,11 @@ async function handleMultiplePageRequests(pageRequests, messageOrInteraction, bo
         const subject = pageNames.length === 1
             ? `Page "${pageNames[0]}"`
             : `Pages "${pageNames.join(', ')}"`;
+        const createLinks = pageNames
+            .map(pageName => getCreatePageLink(pageName, wikiConfig))
+            .filter(Boolean);
         const notice = {
-            content: `${subject} not found on [${getWikiDisplayName(wikiConfig)}](<${wikiConfig.baseUrl}>).`,
+            content: `${subject} not found on [${getWikiDisplayName(wikiConfig)}](<${wikiConfig.baseUrl}>).${createLinks.length ? ` ${createLinks.join(" ")}` : ""}`,
             components: [],
             flags: MessageFlags.Ephemeral,
             allowedMentions: { parse: [] }
@@ -1276,7 +1284,13 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
             }
             return response;
         } else {
-            const response = await smartReply({ content: `Page "${rawPageName}" not found on [${getWikiDisplayName(wikiConfig)}](<${wikiConfig.baseUrl}>).`, components: [], flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] }});
+            const createLink = getCreatePageLink(rawPageName, wikiConfig);
+            const response = await smartReply({
+                content: `Page "${rawPageName}" not found on [${getWikiDisplayName(wikiConfig)}](<${wikiConfig.baseUrl}>).${createLink ? ` ${createLink}` : ""}`,
+                components: [],
+                flags: MessageFlags.Ephemeral,
+                allowedMentions: { parse: [] }
+            });
             scheduleNotFoundDeletion(response, messageOrInteraction, publication);
             return response;
         }

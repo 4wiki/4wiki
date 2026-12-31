@@ -26,6 +26,27 @@ test("deployment-disabled commands are not registered in private contexts", () =
     assert.equal(privateCommandNames.has("parse"), getServerCommandEnabled(null, "parse"));
 });
 
+test("user-installed commands are available in guild contexts and parse accepts URL overrides", () => {
+    const hadParseDefault = Object.hasOwn(config.editMe.default.commands, "parse");
+    const previousParse = config.editMe.default.commands.parse;
+    try {
+        config.editMe.default.commands.parse = true;
+        const parse = buildDmCommands().find(command => command.name === "parse");
+        assert.ok(parse);
+        assert.deepEqual(parse.contexts, [0, 1, 2]);
+        assert.deepEqual(parse.integrationTypes, [0, 1]);
+
+        for (const subcommandName of ["page", "file"]) {
+            const subcommand = parse.options.find(option => option.name === subcommandName);
+            const url = subcommand.options.find(option => option.name === "url");
+            assert.equal(url?.autocomplete, true);
+        }
+    } finally {
+        if (hadParseDefault) config.editMe.default.commands.parse = previousParse;
+        else delete config.editMe.default.commands.parse;
+    }
+});
+
 test("editcount and heatmap commands are gated by their separate features", () => {
     const guildId = "999999999999999997";
     const previousState = structuredClone(getSavedState());
