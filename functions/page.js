@@ -19,6 +19,8 @@ const CANONICAL_CACHE = createCache({ ttlMs: PAGE_CACHE_MS });
 const PAGE_DATA_CACHE = createCache({ ttlMs: PAGE_CACHE_MS });
 const REDIRECT_FRAGMENT_CACHE = createCache({ ttlMs: PAGE_CACHE_MS });
 const INTERWIKI_CACHE = createCache({ ttlMs: PAGE_CACHE_MS });
+const INTERWIKI_REDIRECT_CACHE = createCache({ ttlMs: PAGE_CACHE_MS });
+const INTERWIKI_API_CACHE = createCache({ ttlMs: PAGE_CACHE_MS });
 
 // --- utilities ---
 function getRedirectFragment(json) {
@@ -334,6 +336,11 @@ async function getPageData(input, wikiConfig, { allowSearch = true } = {}) {
     const wikiKey = wikiConfig.apiEndpoint || wikiConfig.baseUrl;
     const cacheKey = `${wikiKey}:${raw.toLowerCase()}`;
 
+    const cachedInterwikiTarget = INTERWIKI_REDIRECT_CACHE.get(cacheKey);
+    if (cachedInterwikiTarget !== undefined) {
+        return { canonical: null, interwikiTarget: cachedInterwikiTarget };
+    }
+
     // 1. check cache
     const cachedCanonical = CANONICAL_CACHE.get(cacheKey);
     if (cachedCanonical !== undefined) {
@@ -356,6 +363,7 @@ async function getPageData(input, wikiConfig, { allowSearch = true } = {}) {
             exintro: "1",
             pithumbsize: "512",
             redirects: "1",
+            iwurl: "1",
             indexpageids: "1"
         });
 
@@ -364,6 +372,12 @@ async function getPageData(input, wikiConfig, { allowSearch = true } = {}) {
         });
         await assertJsonResponse(res);
         const json = await res.json();
+
+        const interwikiTarget = json.query?.interwiki?.[0]?.title;
+        if (interwikiTarget) {
+            INTERWIKI_REDIRECT_CACHE.set(cacheKey, interwikiTarget);
+            return { canonical: null, interwikiTarget };
+        }
 
         let pageId = json.query?.pageids?.[0];
         let page = json.query?.pages?.[pageId];
@@ -523,6 +537,39 @@ function expandInterwikiTemplate(template, pageName) {
     });
 }
 
+async function discoverInterwikiApiEndpoint(pageUrl, cacheKey, fallbackUrl) {
+    const cachedEndpoint = INTERWIKI_API_CACHE.get(cacheKey);
+    if (cachedEndpoint !== undefined) return cachedEndpoint;
+
+    let apiEndpoint = null;
+    try {
+        const res = await fetch(pageUrl, {
+            headers: { 'User-Agent': getBotUserAgent() }
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}${res.statusText ? ` ${res.statusText}` : ""}`);
+
+        const $ = cheerio.load(await res.text());
+        const editUri = $("link").toArray().find(link =>
+            String($(link).attr("rel") || "").split(/\s+/).some(rel => rel.toLowerCase() === "edituri")
+        );
+        const href = editUri && $(editUri).attr("href");
+        if (href) {
+            const endpoint = new URL(href, pageUrl);
+            if (endpoint.protocol === "http:" || endpoint.protocol === "https:") {
+                endpoint.search = "";
+                endpoint.hash = "";
+                apiEndpoint = endpoint.href;
+            }
+        }
+    } catch (error) {
+        console.warn(`Could not discover the MediaWiki API for ${pageUrl}:`, error.message);
+    }
+
+    if (!apiEndpoint) apiEndpoint = fallbackUrl;
+    INTERWIKI_API_CACHE.set(cacheKey, apiEndpoint);
+    return apiEndpoint;
+}
+
 async function resolveInterwikiPage(input, sourceWikiConfig, depth = 0) {
     const parsed = getInterwikiPrefix(input);
     if (!parsed || !sourceWikiConfig) return null;
@@ -554,7 +601,13 @@ async function resolveInterwikiPage(input, sourceWikiConfig, depth = 0) {
         return null;
     }
 
-    const apiEndpoint = interwiki.api || interwiki.iw_api || `${targetBaseUrl}/w/api.php`;
+    const suppliedApiEndpoint = interwiki.api || interwiki.iw_api;
+    const targetPageUrl = expandedTemplate.replace('$1', encodeWikiTitle(resolvedPageName));
+    const apiEndpoint = suppliedApiEndpoint || await discoverInterwikiApiEndpoint(
+        targetPageUrl,
+        `${sourceWikiConfig.apiEndpoint || sourceWikiConfig.baseUrl}:${articleTemplate}`,
+        `${targetBaseUrl}/w/api.php`
+    );
     const targetWikiConfig = {
         name: interwiki.name || interwiki.sitename || interwiki.prefix || parsed.prefix,
         baseUrl: targetBaseUrl,

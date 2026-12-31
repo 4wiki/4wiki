@@ -492,6 +492,17 @@ function canUseInterwiki(source) {
     return Boolean(member.roles?.cache?.some(role => roles.includes(role.id)));
 }
 
+function getInterwikiResolutionInput(pageData, rawPageName) {
+    if (!pageData?.interwikiTarget) return pageData ? null : rawPageName;
+
+    const raw = String(rawPageName || "");
+    const fragmentIndex = raw.indexOf("#");
+    if (fragmentIndex === -1) return pageData.interwikiTarget;
+
+    const fragment = raw.slice(fragmentIndex + 1);
+    return `${pageData.interwikiTarget.split("#", 1)[0]}#${fragment}`;
+}
+
 // resolves a discord username (from wiki socials) to a user id. cached users
 // first, then a member search when the GuildMembers intent allows it; with no
 // match the caller keeps the normal wiki link.
@@ -707,15 +718,16 @@ async function handleMultiplePageRequests(pageRequests, messageOrInteraction, bo
         const fragment = hashIndex === -1 ? '' : rawName.slice(hashIndex + 1).trim();
 
         const localPage = await getPageData(pageNameOnly, request.wikiConfig);
-        if (localPage) {
+        if (localPage && !localPage.interwikiTarget) {
             return {
                 request,
                 label: `${localPage.canonical}${fragment ? `#${fragment}` : ''}`
             };
         }
 
-        const interwikiPage = canUseInterwiki(messageOrInteraction)
-            ? await resolveInterwikiPage(request.rawPageName, request.wikiConfig)
+        const interwikiInput = getInterwikiResolutionInput(localPage, request.rawPageName);
+        const interwikiPage = canUseInterwiki(messageOrInteraction) && interwikiInput
+            ? await resolveInterwikiPage(interwikiInput, request.wikiConfig)
             : null;
         if (!interwikiPage) return { request, label: null };
 
@@ -846,9 +858,10 @@ async function handleUserRequest(wikiConfig, rawPageName, messageOrInteraction, 
             const localPageName = String(rawPageName).split('#', 1)[0].trim();
             const localPage = await getPageData(localPageName, wikiConfig, { allowSearch: false });
 
-            if (!localPage) {
+            const interwikiInput = getInterwikiResolutionInput(localPage, rawPageName);
+            if (interwikiInput) {
                 const interwikiPage = canUseInterwiki(messageOrInteraction)
-                    ? await resolveInterwikiPage(rawPageName, wikiConfig)
+                    ? await resolveInterwikiPage(interwikiInput, wikiConfig)
                     : null;
                 if (interwikiPage) {
                     wikiConfig = interwikiPage.wikiConfig;
