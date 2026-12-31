@@ -30,7 +30,8 @@ test("user-installed commands are available in guild contexts and parse accepts 
     const hadParseDefault = Object.hasOwn(config.editMe.default.commands, "parse");
     const previousParse = config.editMe.default.commands.parse;
     try {
-        config.editMe.default.commands.parse = true;
+        delete config.editMe.default.commands.parse;
+        assert.equal(getServerCommandEnabled(null, "parse"), true);
         const parse = buildDmCommands().find(command => command.name === "parse");
         assert.ok(parse);
         assert.deepEqual(parse.contexts, [0, 1, 2]);

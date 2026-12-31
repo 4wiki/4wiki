@@ -28,7 +28,7 @@ const COMMANDS = {
     contribs: false,
     wiki: true,
     game: true,
-    parse: false,
+    parse: true,
     user: false,
     random: false,
     stats: true,
