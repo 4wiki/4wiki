@@ -75,9 +75,9 @@ const commands = [
                     },
                     {
                         name: 'version',
-                        description: 'The version to view',
+                        description: 'Only applies to Individual map; full-game runs use Version 13',
                         type: 3, // string
-                        required: true,
+                        required: false,
                         choices: SR_VERSION_CHOICES
                     },
                     {

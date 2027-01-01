@@ -15,7 +15,7 @@ const {
 const { getWikiStats, buildWikiStatsContainer } = require("../functions/wikiStats.js");
 const { handleFileRequest } = require("../functions/file.js");
 const { handleContribScoresRequest } = require("../functions/contribs.js");
-const { handleSpeedrunRequest, SB64_VARIABLES, SB64_DEFAULTS, SR_CATEGORY_IDS, SR_VARIABLES, SR_DEFAULTS, UTG_VARIABLES } = require("../integrations/speedrun/speedrun.js");
+const { handleSpeedrunRequest, SB64_VARIABLES, SB64_DEFAULTS, SR_DEFAULTS, getSrLeaderboardOptions, UTG_VARIABLES } = require("../integrations/speedrun/speedrun.js");
 const { findOutfit, getOutfitChoices, buildOutfitResponse } = require("../exclusive/utgwiki/cosmetic.js");
 const { resolveGameInput, searchRobloxGames, fetchRobloxGame, buildGameMessage, fetchUniversePlaces, fetchPlaceIcon, buildPlaceDetailsMessage } = require("../functions/robloxGame.js");
 const { handleAdminInteraction, buildModal } = require("./adminPanel.js");
@@ -1687,43 +1687,20 @@ async function handleInteraction(interaction) {
             } else if (subCommand === 'sr') {
                 const filter = interaction.options.getString('filter');
                 const version = interaction.options.getString('version');
-                let levelId = interaction.options.getString('level');
+                const levelId = interaction.options.getString('level');
                 const events = interaction.options.getString('events') || SR_DEFAULTS.EVENTS; // default to no events
 
-                const variables = {};
-                variables[SR_VARIABLES.EVENTS] = events;
-
-                let categoryId;
                 if (filter === 'individual_map') {
                     if (!levelId) {
                         return interaction.reply({ content: 'You must select a level when using the "Individual map" filter.', flags: MessageFlags.Ephemeral });
                     }
-                    if (version === 'v13') {
-                        categoryId = SR_CATEGORY_IDS.INDIVIDUAL_LEVELS_V13;
-                    } else if (version === 'v12') {
-                        categoryId = SR_CATEGORY_IDS.INDIVIDUAL_LEVELS_V12;
-                    } else if (version === 'v10') {
-                        categoryId = SR_CATEGORY_IDS.INDIVIDUAL_LEVELS_V10;
-                    }
-                } else {
-                    // full game or full game with lobby
-                    categoryId = SR_CATEGORY_IDS.ALL_MAPS;
-                    levelId = null; // ensure levelId is cleared for full-game categories
-
-                    if (filter === 'full_game_lobby') {
-                        variables[SR_VARIABLES.VERSIONS] = SR_DEFAULTS.VERSION_LOBBY;
-                    } else {
-                        if (version === 'v13') {
-                            variables[SR_VARIABLES.VERSIONS] = SR_DEFAULTS.VERSION_V13;
-                        } else if (version === 'v12') {
-                            variables[SR_VARIABLES.VERSIONS] = SR_DEFAULTS.VERSION_V12;
-                        } else if (version === 'v10') {
-                            variables[SR_VARIABLES.VERSIONS] = SR_DEFAULTS.VERSION_V11; // map V10 to V11 for full game
-                        }
+                    if (!version) {
+                        return interaction.reply({ content: 'You must select a version when using the "Individual map" filter.', flags: MessageFlags.Ephemeral });
                     }
                 }
 
-                response = await handleSpeedrunRequest(interaction, 'sr', categoryId, levelId, variables);
+                const { categoryId, levelId: selectedLevelId, variables } = getSrLeaderboardOptions(filter, version, levelId, events);
+                response = await handleSpeedrunRequest(interaction, 'sr', categoryId, selectedLevelId, variables);
             } else if (subCommand === 'abj') {
                 const categoryId = interaction.options.getString('category');
                 response = await handleSpeedrunRequest(interaction, 'abj', categoryId);

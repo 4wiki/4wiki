@@ -56,7 +56,6 @@ const SR_CATEGORY_IDS = {
 
 const SR_FILTER_CHOICES = [
     { name: 'Full game', value: 'full_game' },
-    { name: 'Full game with lobby', value: 'full_game_lobby' },
     { name: 'Individual map', value: 'individual_map' }
 ];
 
@@ -135,11 +134,33 @@ const SB64_DEFAULTS = {
 
 const SR_DEFAULTS = {
     EVENTS: 'qkem56nq',
-    VERSION_V13: 'qox9wdxq',
-    VERSION_V12: 'ln8w8p0l',
-    VERSION_V11: 'lmojmn81',
-    VERSION_LOBBY: '12vm002q'
+    VERSION_V13: 'qox9wdxq'
 };
+
+function getSrLeaderboardOptions(filter, version, levelId, events = SR_DEFAULTS.EVENTS) {
+    const variables = { [SR_VARIABLES.EVENTS]: events };
+    if (filter === 'individual_map') {
+        const categoryByVersion = {
+            v13: SR_CATEGORY_IDS.INDIVIDUAL_LEVELS_V13,
+            v12: SR_CATEGORY_IDS.INDIVIDUAL_LEVELS_V12,
+            v10: SR_CATEGORY_IDS.INDIVIDUAL_LEVELS_V10
+        };
+        return {
+            categoryId: categoryByVersion[version],
+            levelId,
+            variables
+        };
+    }
+
+    return {
+        categoryId: SR_CATEGORY_IDS.ALL_MAPS,
+        levelId: null,
+        variables: {
+            ...variables,
+            [SR_VARIABLES.VERSIONS]: SR_DEFAULTS.VERSION_V13
+        }
+    };
+}
 
 const ABJ_CATEGORY_IDS = {
     ALL_ORBS: 'jdr3v4gd',
@@ -321,10 +342,7 @@ async function handleSpeedrunRequest(interaction, gameKey, categoryId, levelId =
             }
         });
 
-        let categoryName = leaderboard.category.data.name;
-        if (gameKey === 'sr' && variables[SR_VARIABLES.VERSIONS] === SR_DEFAULTS.VERSION_LOBBY) {
-            categoryName = "All Maps (Lobby)";
-        }
+        const categoryName = leaderboard.category.data.name;
         const levelName = leaderboard.level?.data?.name;
 
         const mainTitle = levelName ? levelName : game.name;
@@ -438,6 +456,7 @@ module.exports = {
     SR_CATEGORY_IDS,
     SR_FILTER_CHOICES,
     SR_VERSION_CHOICES,
+    getSrLeaderboardOptions,
     SR_LEVEL_IDS,
     SR_LEVELS,
     SR_VARIABLES,
