@@ -16,6 +16,7 @@ const { findSyntaxMatches } = require("./bot/messageParser.js");
 const { resolveGameInput, fetchRobloxGame, buildGameMessage } = require("./functions/robloxGame.js");
 const { startDeletionWatch } = require("./functions/watchers/deletionWatch.js");
 const { startTalkWatch } = require("./functions/watchers/talkWatch.js");
+const { startRecentChangesWatch, stopRecentChangesWatch } = require("./functions/watchers/recentChanges.js");
 const { startTwitterWatch } = require("./integrations/twitter/twitterWatch.js");
 const { startTracker } = require("./functions/tracker.js");
 const { startEventTracker } = require("./functions/eventTracker.js");
@@ -76,6 +77,11 @@ client.once("ready", async () => {
 
     startDeletionWatch(client);
     startTalkWatch(client);
+    try {
+        startRecentChangesWatch();
+    } catch (error) {
+        console.error("Failed to start Recent Changes monitoring:", error.message);
+    }
     startTwitterWatch(client);
     startConfigBackups();
 
@@ -94,6 +100,8 @@ client.once("ready", async () => {
     }
     console.log("✅ Registered slash commands.");
 });
+
+process.once("exit", stopRecentChangesWatch);
 
 client.on("guildCreate", async guild => {
     if (restoreServerConfig(guild.id)) {

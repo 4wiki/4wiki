@@ -32,7 +32,8 @@ const COMMANDS = {
     editcount: true,
     cosmetic: true,
     panel: true,
-    upload: true
+    upload: true,
+    "recent-changes": true
 };
 
 // background features. servers can override these with editMe or /panel.
