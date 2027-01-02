@@ -302,6 +302,68 @@ const commands = [
         options: []
     },
     {
+        name: 'recent-changes',
+        description: 'Manage MediaWiki Recent Changes notifications for this server',
+        integrationTypes: [0],
+        contexts: [0],
+        options: [
+            {
+                name: 'add',
+                description: 'Subscribe a channel to a MediaWiki wiki',
+                type: 1,
+                options: [
+                    { name: 'wiki', description: 'Wiki URL or api.php URL', type: 3, required: true },
+                    { name: 'channel', description: 'Notification destination (defaults to this channel)', type: 7, required: false },
+                    {
+                        name: 'format',
+                        description: 'Notification format',
+                        type: 3,
+                        required: false,
+                        choices: [{ name: 'Embed', value: 'embed' }, { name: 'Compact', value: 'compact' }]
+                    },
+                    { name: 'namespaces', description: 'Comma-separated namespace IDs, or all', type: 3, required: false },
+                    { name: 'users', description: 'Comma-separated editor names, or all', type: 3, required: false },
+                    { name: 'types', description: 'Comma-separated change types, or all', type: 3, required: false },
+                    { name: 'ignore-bots', description: 'Ignore edits marked as bot edits by the wiki API', type: 5, required: false },
+                    { name: 'ignore-minor', description: 'Ignore minor edits', type: 5, required: false }
+                ]
+            },
+            {
+                name: 'remove',
+                description: 'Remove a subscription',
+                type: 1,
+                options: [{ name: 'id', description: 'Subscription ID from /recent-changes list', type: 4, required: true, min_value: 1 }]
+            },
+            {
+                name: 'list',
+                description: 'List this server subscriptions',
+                type: 1,
+                options: []
+            },
+            {
+                name: 'set',
+                description: 'Change a subscription destination, format or filters',
+                type: 1,
+                options: [
+                    { name: 'id', description: 'Subscription ID from /recent-changes list', type: 4, required: true, min_value: 1 },
+                    { name: 'channel', description: 'New notification destination', type: 7, required: false },
+                    {
+                        name: 'format',
+                        description: 'Notification format',
+                        type: 3,
+                        required: false,
+                        choices: [{ name: 'Embed', value: 'embed' }, { name: 'Compact', value: 'compact' }]
+                    },
+                    { name: 'namespaces', description: 'Comma-separated namespace IDs, or all', type: 3, required: false },
+                    { name: 'users', description: 'Comma-separated editor names, or all', type: 3, required: false },
+                    { name: 'types', description: 'Comma-separated change types, or all', type: 3, required: false },
+                    { name: 'ignore-bots', description: 'Ignore edits marked as bot edits by the wiki API', type: 5, required: false },
+                    { name: 'ignore-minor', description: 'Ignore minor edits', type: 5, required: false }
+                ]
+            }
+        ]
+    },
+    {
         name: 'editcount',
         description: "View a user's EditCountNeue edits",
         integrationTypes: [0, 1],
@@ -487,7 +549,9 @@ function buildGuildCommands(guildId) {
         const keepWhenSingle = ['contribs', 'editcount', 'heatmap'].includes(base.name) &&
             wikiChoices.length === 1 &&
             (base.name === 'heatmap' || wikiChoices[0].value !== getDefaultWikiKey(guildId));
-        command.options = applyWikiChoices(command.options, wikiChoices, command.name !== 'random', keepWhenSingle);
+        command.options = command.name === 'recent-changes'
+            ? command.options
+            : applyWikiChoices(command.options, wikiChoices, command.name !== 'random', keepWhenSingle);
         if (command.name === 'speedrun') {
             command.options = command.options.filter(option => isSpeedrunGameEnabled(guildId, option.name));
             // discord rejects a command with no options left.
@@ -532,6 +596,7 @@ function buildDmCommands() {
 
     for (const base of commands) {
         if (base.name === 'panel') continue;
+        if (base.name === 'recent-changes') continue;
         if (!getServerCommandEnabled(null, base.name)) continue;
         if (base.name === 'game' && !getServerFeature(null, 'robloxGame')) continue;
         if (base.name === 'contribs' && !getServerFeature(null, 'contributionScores')) continue;

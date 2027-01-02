@@ -19,6 +19,7 @@ const { handleSpeedrunRequest, SB64_VARIABLES, SB64_DEFAULTS, SR_DEFAULTS, getSr
 const { findOutfit, getOutfitChoices, buildOutfitResponse } = require("../exclusive/utgwiki/cosmetic.js");
 const { resolveGameInput, searchRobloxGames, fetchRobloxGame, buildGameMessage, fetchUniversePlaces, fetchPlaceIcon, buildPlaceDetailsMessage } = require("../functions/robloxGame.js");
 const { handleAdminInteraction, buildModal } = require("./adminPanel.js");
+const { handleRecentChangesCommand } = require("./recentChangesCommand.js");
 const { handleUploadInteraction } = require("../exclusive/doorswiki/uploadfile.js");
 const { getWikiChoicesFor } = require("./commands.js");
 const { getServerCommandEnabled, isSpeedrunGameEnabled, getEnabledWikiKeys, getDefaultWikiKey, getServerWiki, getServerWikis, getServerWikiMap, getServerConfig, getSavedConfig, getContribsEmoji, getGameShortcuts, getUserLookupConfig, getInterwikiRoles, getServerFeature, isWikiEnabled } = require("../functions/serverConfig.js");
@@ -1502,6 +1503,10 @@ async function handleInteraction(interaction) {
     }
 
     if (!interaction.isCommand()) return;
+
+    if (interaction.commandName === "recent-changes") {
+        return handleRecentChangesCommand(interaction);
+    }
 
     // Public export of the server's saved configuration (same code as the panel).
     if (interaction.commandName === 'config') {

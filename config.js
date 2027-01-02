@@ -37,7 +37,8 @@ const COMMANDS = {
     heatmap: true,
     cosmetic: false,
     panel: true,
-    upload: false
+    upload: false,
+    "recent-changes": true
 };
 
 // background features. servers can override these with `editMe` or /panel.

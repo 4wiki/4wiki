@@ -35,6 +35,7 @@ coverage
 data/
 monitor/*.json
 monitor/*.json.tmp
+monitor/**/*.db*
 !monitor/.gitkeep
 
 # OS clutter
